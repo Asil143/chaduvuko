@@ -348,16 +348,17 @@ print(make_output_filename('orders', date(2026, 3, 17), run_id, 1))`}</CodeBox>
           hierarchy based on column values. When a query filters on a partition
           column, the query engine reads only the directories matching that filter
           and skips all others. A query for last week&rsquo;s orders on a dataset
-          partitioned by date reads 7 directories out of 1,000 — 99.3% of files
-          never open. This is called partition pruning and it is the most
-          impactful performance optimisation in a data lake.
+          partitioned by date may read 7 directories out of 1,000 when the
+          engine recognizes the filter and partition metadata is available.
+          This is partition pruning; byte savings depend on partition sizes,
+          data distribution and other optimizations.
         </Para>
 
         <SubSubTitle>Hive-style partitioning — the standard</SubSubTitle>
 
         <CodeBox label="Hive-style partitioning — directory structure">{`# Hive-style partitioning uses key=value directory names.
 # Query engines (Spark, Athena, Presto, BigQuery external tables)
-# understand this structure natively and prune partitions automatically.
+# can understand this structure when configured and registered appropriately.
 
 s3://freshcart-lake/silver/orders/
   date=2026-03-15/
@@ -377,8 +378,9 @@ s3://freshcart-lake/silver/orders/
     store=ST002/part-00001.parquet`}</CodeBox>
 
         <Output>{`-- Query: SELECT COUNT(*) FROM orders WHERE date = '2026-03-17'
--- Without partitioning:   reads ALL files  → 100% I/O
--- With date partitioning: reads ONLY date=2026-03-17/ → ~0.3% I/O (1 of 365 days)
+-- Without partitioning, other file statistics may still reduce reads.
+-- With date partitioning, matching partitions can be selected before reading.
+-- 1 of 365 days is ~0.3% of partitions, not necessarily 0.3% of bytes.
 
 -- Query: WHERE year=2026 AND month=03 AND store='ST001'
 -- Reads: ONLY year=2026/month=03/*/store=ST001/ files`}</Output>
@@ -390,29 +392,29 @@ import pyarrow.parquet as pq
 df['date'] = pd.to_datetime(df['created_at']).dt.date.astype(str)
 table = pa.Table.from_pandas(df)
 pq.write_to_dataset(
-    table, root_path='s3://freshcart-lake/silver/orders',
+    table, root_path='s3://freshcart-lake/staging/orders/run-unique/',
     partition_cols=['date'],            # creates date=YYYY-MM-DD/ dirs
     filesystem=s3_filesystem, compression='snappy',
-    existing_data_behavior='overwrite_or_ignore',
+    existing_data_behavior='error',     # choose a new run prefix
 )
 
-# PySpark:
-df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silver/orders')`}</CodeBox>
+# PySpark: use a separate new staging path; validate before publication.
+df.write.mode('errorifexists').partitionBy('date').parquet('s3://freshcart-lake/staging/orders/run-unique/')`}</CodeBox>
 
         <SubSubTitle>Choosing the right partition key — the most important decision</SubSubTitle>
 
         <Para>
-          The partition key must match the most common query filter. If analysts
+          A useful partition key often matches a common query filter. If analysts
           almost always filter by date, partition by date. If they filter by store,
-          partition by store. The wrong partition key means partition pruning never
-          fires and you get no benefit from the overhead of managing partitions.
+          consider partitioning by store. Verify pruning in an actual query plan
+          and measure file sizes and metadata costs before deciding.
         </Para>
 
         {[
           {
             scenario: 'Time-series data (orders, events, transactions)',
             bestKey: 'date (YYYY-MM-DD) — by far the most common filter in analytics',
-            why: 'Nearly every analytical query has a date range filter. Date partitioning reduces I/O by 90%+ for typical last-30-days queries. Avoid partitioning by timestamp — too granular, creates too many tiny directories.',
+            why: 'Date partitioning can reduce I/O when queries filter on date. Actual savings depend on distribution, engine and workload. Very fine timestamps may create too many tiny directories.',
             avoid: 'hour or minute — creates thousands of tiny partitions daily',
           },
           {
@@ -430,8 +432,8 @@ df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silv
           {
             scenario: 'Slowly changing dimension tables (customers, products)',
             bestKey: 'No partitioning OR snapshot_date for SCD2 tables',
-            why: 'Small tables (< 1 GB) do not benefit from partitioning — overhead exceeds gain. SCD2 tables with historical versions are naturally queried by valid_from/valid_to dates.',
-            avoid: 'Partitioning tables with < 1 GB total size — more overhead than benefit',
+            why: 'For small tables, partition overhead can outweigh pruning benefits. SCD2 queries may filter by valid_from/valid_to; benchmark the actual access patterns.',
+            avoid: 'Over-partitioning a small table without measuring its workload',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -469,12 +471,10 @@ df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silv
 
         <Callout type="warning">
           <strong>High-cardinality partition columns are a common mistake.</strong> Partitioning by
-          customer_id when you have 10 million customers creates 10 million directories.
-          Listing those directories takes minutes. Each directory contains one tiny file.
-          Query engines struggle with millions of partition entries. The rule: partition
-          columns should have low-to-medium cardinality — days of the year (365),
-          store IDs (10–1,000), product categories (10–100). Never partition by a
-          column with more than ~10,000 distinct values.
+          customer_id for 10 million active customers can create millions of
+          prefixes and small files. The impact depends on distribution, query
+          patterns and the engine. Consider cardinality jointly with bytes per
+          partition and catalog costs; no single threshold fits every workload.
         </Callout>
       </section>
 
@@ -486,7 +486,7 @@ df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silv
         <SectionTitle>Compression Codecs — Choosing the Right One for Each Situation</SectionTitle>
 
         <Para>
-          Every Parquet and Avro file is compressed. The codec choice affects
+          Parquet and Avro support compressed and uncompressed data. The codec choice affects
           storage cost, read speed, write speed, and CPU usage during
           compression/decompression. There is no universal best choice —
           different workloads have different optimal codecs.
@@ -505,12 +505,14 @@ df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silv
           rows={[
             { codec: 'SNAPPY', ratio: '2–3× (moderate)', compress: 'Very fast', decompress: 'Very fast', splittable: 'Yes (Parquet/Avro blocks)', best: 'Default for data lake Parquet — best balance of speed and ratio' },
             { codec: 'GZIP / DEFLATE', ratio: '4–6× (good)', compress: 'Slow', decompress: 'Moderate', splittable: 'No (as raw .gz file)', best: 'Archival storage, landing zone CSVs, when size matters more than speed' },
-            { codec: 'ZSTD', ratio: '3–5× (very good)', compress: 'Fast (tunable levels)', decompress: 'Very fast', splittable: 'Yes (Parquet/Avro blocks)', best: 'Modern default — better ratio than Snappy at similar speed. Parquet 1.5+ default' },
+            { codec: 'ZSTD', ratio: 'Data dependent', compress: 'Tunable', decompress: 'Fast', splittable: 'Format dependent', best: 'Evaluate against Snappy for your data and readers' },
             { codec: 'LZ4', ratio: '1.5–2× (low)', compress: 'Extremely fast', decompress: 'Extremely fast', splittable: 'Yes', best: 'Real-time streaming, Kafka messages — CPU cost matters more than ratio' },
             { codec: 'BROTLI', ratio: '5–7× (excellent)', compress: 'Very slow', decompress: 'Moderate', splittable: 'Yes', best: 'Cold archival storage, rarely read files' },
-            { codec: 'UNCOMPRESSED', ratio: '1× (none)', compress: 'N/A', decompress: 'N/A', splittable: 'Yes', best: 'Development/testing only — never use in production data lake' },
+            { codec: 'UNCOMPRESSED', ratio: '1× (none)', compress: 'N/A', decompress: 'N/A', splittable: 'Format dependent', best: 'Useful when CPU or compatibility outweighs storage cost' },
           ]}
         />
+        <Para>Ratios and relative speeds above are illustrative, not guarantees; benchmark
+          representative data, hardware, codec levels and reader compatibility.</Para>
 
         <SubSubTitle>Splittability — why it matters for Spark performance</SubSubTitle>
 
@@ -522,25 +524,24 @@ df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silv
         </Para>
 
         <CodeBox label="The same 500 MB file, two codecs, two very different read times">{`# SPLITTABLE: Parquet with Snappy, ZSTD, or LZ4
-# Each row group is compressed independently — Spark assigns one row
-# group per task, so all executors work in parallel.
+# Readers can split work at row-group boundaries; actual task grouping varies.
 s3://freshcart-lake/silver/orders/date=2026-03-17/part-00001.parquet
 
 # NON-SPLITTABLE: plain .gz CSV
-# One executor must decompress the ENTIRE file before splitting; the
-# rest sit idle.
+# A conventional gzip CSV is generally unsplittable for parallel reading;
+# other files and downstream stages can still execute in parallel.
 s3://freshcart-lake/landing/orders_20260317.csv.gz`}</CodeBox>
 
         <Output>{`500 MB Parquet + Snappy, 10 row groups, 10 executors:
-→ read time: ~5 seconds (true parallel read)
+→ illustrative read time: ~5 seconds (depends on data and cluster)
 
 500 MB .csv.gz, same 10 executors:
-→ read time: ~50 seconds (one executor decompresses alone, others idle)`}</Output>
+→ illustrative read time: ~50 seconds (not a measured benchmark)`}</Output>
 
         <Para>
-          Rule of thumb: for data lake storage, always use Parquet (inherently
-          splittable regardless of codec) or Avro. Never store large raw{' '}
-          <code>.gz</code> CSV files in the analytical layer.
+          Parquet row groups and Avro blocks can support parallel reads depending
+          on the reader. A large raw <code>.gz</code> CSV may limit parallelism;
+          choose formats using your workload and compatibility requirements.
         </Para>
 
         <SubSubTitle>Codec selection by use case</SubSubTitle>
@@ -595,20 +596,19 @@ s3://freshcart-lake/silver/orders/date=2026-03-17/
   part-00001.parquet  (480 MB)
   part-00002.parquet  (520 MB)
   part-00003.parquet  (495 MB)
-# 3 files, ~500 MB each → 3 Spark tasks, each reads one large file efficiently
+# 3 files, ~500 MB each; task grouping depends on the engine and row groups.
 
 # SMALL FILE PROBLEM: many tiny files per partition
 s3://freshcart-lake/silver/orders/date=2026-03-17/
-  part-00001.parquet  (2.1 KB)   ← written by 5-minute micro-batch 00:05
-  part-00002.parquet  (1.8 KB)   ← written by 5-minute micro-batch 00:10
+  part-00001.parquet  (5.2 MB)   ← written by 5-minute micro-batch 00:05
+  part-00002.parquet  (5.1 MB)   ← written by 5-minute micro-batch 00:10
   ... (286 more files) ...
-  part-00288.parquet  (1.9 KB)   ← written by 5-minute micro-batch 23:55
-# 288 files, ~576 KB total (same data!) → 288 Spark tasks, 288× overhead`}</CodeBox>
+  part-00288.parquet  (5.2 MB)   ← written by 5-minute micro-batch 23:55
+# 288 files, ~1.5 GB total: similar data size but many more file opens.`}</CodeBox>
 
-        <Output>{`S3 LIST calls:       3 files <10ms  •  288 files ~100ms  •  50,000 files 5-10s
-Spark task overhead: ~100ms/task × 288 tasks = ~29s of pure scheduling overhead
-                      (vs. ~300ms for the 3-file layout — 97× more overhead)
-Parquet footer reads: 288 separate S3 GET requests just for file metadata
+        <Output>{`Illustrative costs to measure (not fixed timings):
+S3 LIST pagination, object requests, Parquet footer reads and query planning.
+Spark may combine small files into tasks; scheduling and I/O can overlap.
 
 Scale of the problem: a pipeline writing every 5 minutes across 10 store
 partitions produces 2,880 files/day → 1,051,200 files/year. Most systems
@@ -616,23 +616,31 @@ start struggling well before 1M files.`}</Output>
 
         <SubSubTitle>Solution 1 — compact existing small files</SubSubTitle>
 
-        <CodeBox label="Compaction — rewriting a partition's small files as fewer large ones">{`from pyspark.sql import SparkSession
+        <CodeBox label="Compaction — writing a partition to a separate staging location">{`import math
+from pyspark.sql import SparkSession
 
-def compact_partition(spark: SparkSession, path: str, date: str, target_file_size_mb: int = 512) -> None:
-    """Read all small files in a partition and rewrite as fewer large files."""
-    partition_path = f"{path}/date={date}"
+def compact_partition(spark: SparkSession, path: str, staging_path: str, date: str, target_file_size_mb: int = 512) -> None:
+    """Write a candidate to a new location; validate before publishing."""
+    if target_file_size_mb <= 0:
+        raise ValueError("target_file_size_mb must be positive")
+    source, staging = path.rstrip('/'), staging_path.rstrip('/')
+    if source == staging or staging.startswith(source + '/') or source.startswith(staging + '/'):
+        raise ValueError("source and staging locations must not overlap")
+    partition_path = f"{source}/date={date}"
     df = spark.read.parquet(partition_path)
     row_count = df.count()
 
-    # Rough estimate: 1M rows ≈ 100 MB compressed Parquet
+    # Illustrative estimate only; calibrate bytes per row using actual files.
     estimated_mb  = row_count / 10_000
-    target_files  = max(1, int(estimated_mb / target_file_size_mb))
+    target_files  = max(1, math.ceil(estimated_mb / target_file_size_mb))
 
-    df.coalesce(target_files).write.mode('overwrite').parquet(partition_path)
-    print(f"Compacted date={date}: {row_count:,} rows → {target_files} files")`}</CodeBox>
+    df.repartition(target_files).write.mode('errorifexists').parquet(staging)
+    print(f"Staged date={date}: {row_count:,} rows; target partitions={target_files}")
+    # Reconcile rows, keys and schema before a coordinated publication.
+    # Never overwrite the source being read; protect concurrent readers/writers.`}</CodeBox>
 
-        <Output>{`Compacted date=2026-03-17: 48,200,000 rows → 6 files
-# 288 tiny files → 6 files of ~500 MB each, same data, same query results`}</Output>
+        <Output>{`Staged date=2026-03-17: 48,200,000 rows; target partitions=10
+# The estimated target is not a guarantee of output file count or size.`}</Output>
 
         <SubSubTitle>Solution 2 — prevent small files at write time</SubSubTitle>
 
@@ -641,10 +649,11 @@ def write_compact_parquet(df, output_path: str, partition_col: str = 'date') -> 
     row_count    = df.count()
     target_mb    = 512
     rows_per_mb  = 10_000
-    target_files = max(1, int(row_count / (target_mb * rows_per_mb)))
+    target_files = max(1, math.ceil(row_count / (target_mb * rows_per_mb)))
 
-    df.repartition(target_files, partition_col) \\
-      .write.mode('overwrite').partitionBy(partition_col).parquet(output_path)
+    # output_path must be a new staging location outside the source tree.
+    df.repartition(target_files) \\
+      .write.mode('errorifexists').partitionBy(partition_col).parquet(output_path)
 
 
 # Delta Lake / Iceberg have built-in compaction — run on a schedule instead:
@@ -653,18 +662,19 @@ from delta.tables import DeltaTable
 delta_table = DeltaTable.forPath(spark, 's3://freshcart-lake/silver/orders')
 delta_table.optimize().where("date = '2026-03-17'").executeCompaction()
 # OPTIMIZE does not change table content, only file organisation —
-# run VACUUM afterward to reclaim space from the old small files`}</CodeBox>
+# Only consider VACUUM after the approved retention and recovery window.`}</CodeBox>
 
         <SubSubTitle>Solution 3 — batch streaming writes into larger intervals</SubSubTitle>
 
         <CodeBox label="Structured Streaming — controlling output file size at the source">{`streamDf.writeStream \\
     .trigger(processingTime='1 hour') \\
     .option('maxRecordsPerFile', 500_000) \\
+            .option('checkpointLocation', 's3://freshcart-lake/checkpoints/orders/') \\
     .partitionBy('date') \\
     .parquet('s3://freshcart-lake/silver/orders')
 
 # processingTime='1 hour' batches an hour of data before writing:
-# → 24 files/day instead of 288 files/day (12× improvement)
+# → Fewer triggers may reduce file count; actual count depends on partitions and volume.
 # maxRecordsPerFile caps the maximum records per output file`}</CodeBox>
 
         <TryThis>
@@ -699,26 +709,31 @@ delta_table.optimize().where("date = '2026-03-17'").executeCompaction()
 
 # TOO LARGE (> 2 GB): single-executor bottleneck
 #   Spark cannot split a single file across tasks by bytes, only by row group
-#   One 4 GB file  → one executor reads all 4 GB serially
-#   Four 1 GB files → four executors read 1 GB each in parallel
+#   A large file with many row groups may still be read by multiple tasks.
+#   Parallelism depends on the engine, layout and available resources.
 #   A failed write of 4 GB also wastes 4 GB of work; 512 MB wastes far less
 
-# THE SWEET SPOT: 256 MB – 1 GB per file (compressed Parquet)
-# minimum 128 MB, maximum 1-2 GB`}</CodeBox>
+# STARTING POINT: test sizes such as 256 MB – 1 GB compressed Parquet.
+# Measure latency, memory, pruning and throughput for your workload.`}</CodeBox>
 
         <SubSubTitle>Calibrating your own target</SubSubTitle>
 
         <CodeBox label="Reading Parquet metadata to calibrate target_files calculations">{`import pyarrow.parquet as pq
+import pyarrow.fs as fs
 
-metadata = pq.read_metadata('s3://freshcart-lake/silver/orders/date=2026-03-17/part-00001.parquet')
-file_size_mb   = metadata.serialized_size / (1024 * 1024)
+filesystem, path = fs.FileSystem.from_uri('s3://freshcart-lake/silver/orders/date=2026-03-17/part-00001.parquet')
+metadata = pq.read_metadata(path, filesystem=filesystem)
+file_size_mb   = filesystem.get_file_info(path).size / (1024 * 1024)
 row_count      = metadata.num_rows
 num_row_groups = metadata.num_row_groups
 
 print(f"File size: {file_size_mb:.1f} MB")
 print(f"Row count: {row_count:,}")
 print(f"Row groups: {num_row_groups}")
-print(f"MB per million rows: {file_size_mb / row_count * 1_000_000:.1f}")`}</CodeBox>
+if row_count:
+    print(f"MB per million rows: {file_size_mb / row_count * 1_000_000:.1f}")
+else:
+    print("MB per million rows: unavailable for an empty file")`}</CodeBox>
 
         <Output>{`File size: 487.3 MB
 Row count: 3,842,900
@@ -743,20 +758,18 @@ MB per million rows: 126.8
         <Para>
           A bloom filter is a probabilistic structure that answers &ldquo;is value X
           definitely NOT in this row group?&rdquo; If yes, the row group is skipped
-          entirely with zero reads — useful specifically for point lookups on
-          high-cardinality columns, not for date filters that partition pruning
-          already handles.
+          for a supported point lookup — useful for
+          high-cardinality columns when both writer and reader support them.
+          Bloom filters may require metadata or filter reads; a skipped row group
+          does not imply zero I/O overall.
         </Para>
 
-        <CodeBox label="Adding bloom filters with PyArrow">{`pq.write_table(
-    table, 'output.parquet', compression='zstd',
-    write_bloom_filter=True,
-    bloom_filter_columns=['payment_id', 'order_id'],   # high-cardinality point-lookup columns
-    bloom_filter_false_positive_rate=0.05,              # lower rate → larger filter, better pruning
-)
-
-# Snowflake / BigQuery achieve a similar effect via table clustering:
-# ALTER TABLE silver.orders CLUSTER BY (date, store_id);`}</CodeBox>
+        <CodeBox label="Bloom-filter compatibility and clustering">{`# Bloom filter options differ across writer versions and query engines.
+# Check the installed PyArrow write_table signature and its official documentation.
+# Verify that the reader uses the filters before depending on pruning.
+#
+# Clustering is a separate table-layout technique with engine-specific SQL.
+# Configure it according to your platform's documentation, then benchmark.`}</CodeBox>
       </section>
 
       <Divider />
@@ -793,6 +806,7 @@ ORDERS_SCHEMA = pa.schema([
     pa.field('status',      pa.string(),                  nullable=False),
     pa.field('created_at',  pa.timestamp('us', tz='UTC'), nullable=False),
     pa.field('ingested_at', pa.timestamp('us', tz='UTC'), nullable=False),
+    pa.field('source_date', pa.string(),                  nullable=False),
 ])
 
 
@@ -803,105 +817,145 @@ def detect_encoding(filepath: str, sample_bytes: int = 100_000) -> str:
     result = chardet.detect(raw)
     encoding, confidence = result.get('encoding') or 'utf-8', result.get('confidence', 0)
     log.info(f'Detected encoding: {encoding} (confidence: {confidence:.0%})')
-    return encoding if confidence > 0.7 else 'utf-8'
+    if confidence <= 0.7:
+        raise ValueError('Encoding confidence too low; specify the source encoding explicitly')
+    return encoding
 
 
 def read_csv_chunked(filepath: str, chunk_size: int = 200_000) -> Iterator[pd.DataFrame]:
-    """Read CSV in chunks, with detected encoding and bad-line tolerance."""
+    """Read CSV in chunks; fail rather than silently replace or skip input."""
     encoding = detect_encoding(filepath)
     try:
         for chunk in pd.read_csv(
-            filepath, chunksize=chunk_size, encoding=encoding, encoding_errors='replace',
+            filepath, chunksize=chunk_size, encoding=encoding, encoding_errors='strict',
             dtype=str, na_values=['', 'NULL', 'null', 'N/A', 'n/a', 'NA', '-'],
-            on_bad_lines='warn',
+            on_bad_lines='error',
         ):
             yield chunk
-    except Exception as e:
+    except (OSError, UnicodeError, pd.errors.ParserError) as e:
         log.error('Failed to read CSV %s: %s', filepath, str(e))
         raise`}</CodeBox>
 
         <SubSubTitle>Casting and cleaning each chunk</SubSubTitle>
 
         <CodeBox label="csv_to_parquet.py — cast_chunk()">{`from datetime import date
+from decimal import Decimal, InvalidOperation
+
+def parse_amount(value):
+    if pd.isna(value):
+        raise ValueError('amount is required')
+    try:
+        amount = Decimal(value)
+        if not amount.is_finite() or amount != amount.quantize(Decimal('0.01')):
+            raise ValueError('amount must have at most two decimal places')
+        return amount
+    except InvalidOperation as exc:
+        raise ValueError('invalid decimal amount') from exc
 
 def cast_chunk(chunk: pd.DataFrame, source_date: date) -> pd.DataFrame:
-    """Apply type casting and add pipeline metadata columns."""
+    """Apply the source contract; reject the chunk on invalid required values."""
     df = chunk.copy()
 
     for col in ['order_id', 'customer_id']:
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors='coerce').astype('Int64')
+        df[col] = pd.to_numeric(df[col], errors='raise').astype('Int64')
 
-    if 'amount' in df.columns:
-        df['amount'] = pd.to_numeric(df['amount'].str.replace(',', '', regex=False), errors='coerce').round(2)
-
-    if 'created_at' in df.columns:
-        df['created_at'] = pd.to_datetime(df['created_at'], utc=True, errors='coerce')
+    df['amount'] = df['amount'].map(parse_amount)
+    df['created_at'] = pd.to_datetime(df['created_at'], utc=True, errors='raise')
 
     df['ingested_at'] = pd.Timestamp.now(tz='UTC')
     df['source_date']  = source_date.isoformat()   # partition column
 
-    bad_mask = df['order_id'].isna()
-    if bad_mask.any():
-        log.warning('Dropping %d rows with NULL order_id', bad_mask.sum())
-        df = df[~bad_mask]
+    required = ['order_id', 'store_id', 'amount', 'status', 'created_at']
+    if df[required].isna().any().any():
+        raise ValueError('required field is missing')
+    if df['store_id'].str.strip().eq('').any() or df['status'].str.strip().eq('').any():
+        raise ValueError('store_id and status must not be empty')
 
     return df`}</CodeBox>
+        <Para>
+          This contract expects ungrouped decimal amounts and treats naive
+          timestamps as UTC. Confirm both assumptions with the source. It fails
+          a bad chunk instead of silently dropping rows; production quarantine
+          needs durable rejected-record storage and explicit incomplete-run reporting.
+        </Para>
 
         <SubSubTitle>Assembling the conversion pipeline</SubSubTitle>
 
         <CodeBox label="csv_to_parquet.py — convert_csv_to_parquet()">{`import pyarrow.parquet as pq
 import pyarrow.fs as pafs
 from pathlib import Path
+from uuid import uuid4
 
 def convert_csv_to_parquet(input_path: str, output_root: str, source_date: date, s3_bucket: str | None = None) -> dict:
-    """Convert a CSV file to partitioned Parquet. Returns rows_written/rows_rejected/files_written."""
-    stats = {'rows_written': 0, 'rows_rejected': 0, 'files_written': 0}
-    all_tables = []
+    """Write chunks to a fresh staging prefix; publish only after validation."""
+    run_id = uuid4().hex
+    output_path = f"{s3_bucket}/bronze/orders/run-{run_id}" if s3_bucket else str(Path(output_root) / "orders" / f"run-{run_id}")
+    filesystem = pafs.S3FileSystem(region='us-east-1') if s3_bucket else pafs.LocalFileSystem()
+    if not s3_bucket:
+        Path(output_path).mkdir(parents=True, exist_ok=False)
+    stats = {'rows_written': 0, 'rows_rejected': 0, 'files_written': 0, 'staging_path': output_path}
+
+    def count_file(_):
+        stats['files_written'] += 1
 
     for chunk_idx, chunk in enumerate(read_csv_chunked(input_path)):
-        original_rows = len(chunk)
-        cast    = cast_chunk(chunk, source_date)
-        dropped = original_rows - len(cast)
-        if dropped:
-            stats['rows_rejected'] += dropped
-            log.warning('Chunk %d: dropped %d invalid rows', chunk_idx, dropped)
-
-        if len(cast) > 0:
-            try:
-                all_tables.append(pa.Table.from_pandas(cast, schema=ORDERS_SCHEMA, safe=False))
-            except Exception as e:
-                log.error('Schema cast failed on chunk %d: %s', chunk_idx, str(e))
-                raise
+        cast = cast_chunk(chunk, source_date)
+        table = pa.Table.from_pandas(cast, schema=ORDERS_SCHEMA, preserve_index=False, safe=True)
+        pq.write_to_dataset(
+            table, root_path=output_path, partition_cols=['source_date'],
+            filesystem=filesystem, compression='zstd', row_group_size=500_000,
+            basename_template=f"chunk-{chunk_idx}-{{i}}.parquet",
+            file_visitor=count_file, use_threads=False,
+            existing_data_behavior='overwrite_or_ignore',
+        )
         stats['rows_written'] += len(cast)
 
-    if not all_tables:
-        log.warning('No valid rows to write')
-        return stats
-
-    full_table  = pa.concat_tables(all_tables)
-    output_path = f"{s3_bucket}/bronze/orders" if s3_bucket else output_root + "/orders"
-    filesystem  = pafs.S3FileSystem(region='us-east-1') if s3_bucket else pafs.LocalFileSystem()
-    if not s3_bucket:
-        Path(output_path).mkdir(parents=True, exist_ok=True)
-
-    pq.write_to_dataset(
-        full_table, root_path=output_path, partition_cols=['source_date'],
-        filesystem=filesystem, compression='zstd', row_group_size=500_000,
-        write_statistics=True, existing_data_behavior='overwrite_or_ignore',
-    )
-
-    log.info(f"Conversion complete: {stats['rows_written']:,} rows written, "
-             f"{stats['rows_rejected']:,} rejected, source_date={source_date.isoformat()}")
+    log.info("Staged %d rows in %d files at %s", stats['rows_written'], stats['files_written'], output_path)
     return stats`}</CodeBox>
 
         <Output>{`INFO Detected encoding: utf-8 (confidence: 99%)
-WARNING Chunk 3: dropped 12 invalid rows
-INFO Conversion complete: 199,988 rows written, 12 rejected, source_date=2026-03-17`}</Output>
+INFO Staged 199988 rows in 1 files at .../orders/run-...
+# Illustrative output; file count depends on input chunks and partitions.`}</Output>
+        <Para>
+          Each run writes a unique staging prefix. Validate row counts, schema and
+          file inventory before publishing via a catalog or table-format transaction.
+          A failure can leave partial staged files; do not expose them as complete.
+          Clean abandoned runs only under an approved retention policy. This example
+          does not automatically publish or deduplicate repeated input runs.
+        </Para>
+        <SubSubTitle>Production checks before publishing a converted batch</SubSubTitle>
+        <Para>
+          First, record the input object identity or immutable version, the run ID,
+          source date, schema version and expected row count when the provider
+          supplies one. A mutable path by itself cannot establish which bytes were
+          processed. Compare the observed input count with staged output and any
+          separately quarantined records. If the source count includes a header,
+          deleted rows or filtered records, document those differences instead of
+          forcing the numbers to agree.
+        </Para>
+        <Para>
+          Second, test empty inputs, malformed quoting, unexpected encodings,
+          missing required fields, duplicate IDs, decimal precision and timestamps
+          around midnight. Confirm the currency and timezone contract with the
+          producer; a value such as 1,234.50 is not interchangeable with 1.234,50.
+          Invalid records must fail the run or be written to a durable, access-controlled
+          quarantine with counts and a remediation process. Do not silently replace
+          characters or infer monetary units from their appearance.
+        </Para>
+        <Para>
+          Finally, read the staged Parquet files back with the intended consumer
+          and compare schema, keys, counts and representative totals. Publish using
+          a catalog or table format that provides the required atomicity; an object
+          storage prefix rename is not a general transaction. Record the published
+          dataset version, monitor downstream readers and retain the prior version
+          for the approved recovery period. If a job fails after writing a chunk,
+          its staging prefix is incomplete, not a successful partial result.
+        </Para>
 
         <SubSubTitle>JSON-to-Parquet with nested-structure flattening</SubSubTitle>
 
         <CodeBox label="json_to_parquet.py — flattening nested vendor JSON">{`import json
+from decimal import Decimal
 from typing import Iterator
 
 def read_ndjson(filepath: str) -> Iterator[dict]:
@@ -912,9 +966,9 @@ def read_ndjson(filepath: str) -> Iterator[dict]:
             if not line:
                 continue
             try:
-                yield json.loads(line)
+                yield json.loads(line, parse_float=Decimal)
             except json.JSONDecodeError as e:
-                log.warning('Invalid JSON on line %d: %s', line_num, str(e))
+                raise ValueError(f'Invalid JSON on line {line_num}') from e
 
 
 def flatten_order(raw: dict) -> dict:
@@ -929,39 +983,48 @@ def flatten_order(raw: dict) -> dict:
         'item_count':      len(raw.get('items', [])),
         'status':          raw.get('status'),
         'created_at':      raw.get('created_at'),
-        '_raw_items':      json.dumps(raw.get('items', [])),   # kept for reference
+        '_raw_items':      json.dumps(raw.get('items', []), default=str),  # reserialized, not original bytes
     }`}</CodeBox>
 
         <CodeBox label="json_to_parquet.py — streaming write with ParquetWriter">{`import pyarrow.parquet as pq
 
+JSON_SCHEMA = pa.schema([
+    ('order_id', pa.string()), ('customer_id', pa.string()), ('customer_city', pa.string()),
+    ('restaurant_id', pa.string()), ('order_amount', pa.decimal128(10, 2)),
+    ('payment_method', pa.string()), ('item_count', pa.int64()),
+    ('status', pa.string()), ('created_at', pa.string()), ('_raw_items', pa.string()),
+])
+
 def json_to_parquet(input_path: str, output_path: str, batch_size: int = 100_000) -> int:
-    """Convert NDJSON to Parquet with flattening. Returns total rows written."""
-    total, batch, writer = 0, [], None
-
-    for record in read_ndjson(input_path):
-        batch.append(flatten_order(record))
-        if len(batch) >= batch_size:
-            table = pa.Table.from_pandas(pd.DataFrame(batch))
-            if writer is None:
-                writer = pq.ParquetWriter(output_path, table.schema, compression='zstd')
-            writer.write_table(table)
-            total += len(batch)
-            batch = []
-
-    if batch:
-        table = pa.Table.from_pandas(pd.DataFrame(batch))
-        if writer is None:
-            writer = pq.ParquetWriter(output_path, table.schema, compression='zstd')
-        writer.write_table(table)
-        total += len(batch)
-
-    if writer:
-        writer.close()
-    log.info(f"Wrote {total:,} rows to {output_path}")
+    """Write to a new local staging file using a fixed source schema."""
+    if batch_size < 1:
+        raise ValueError('batch_size must be positive')
+    total, batch = 0, []
+    with open(output_path, 'xb') as sink:
+        with pq.ParquetWriter(sink, JSON_SCHEMA, compression='zstd') as writer:
+            for record in read_ndjson(input_path):
+                row = flatten_order(record)
+                if row['order_amount'] is not None:
+                    row['order_amount'] = parse_amount(str(row['order_amount']))
+                batch.append(row)
+                if len(batch) >= batch_size:
+                    writer.write_table(pa.Table.from_pylist(batch, schema=JSON_SCHEMA))
+                    total += len(batch)
+                    batch = []
+            if batch:
+                writer.write_table(pa.Table.from_pylist(batch, schema=JSON_SCHEMA))
+                total += len(batch)
+    log.info("Staged %d rows at %s", total, output_path)
     return total`}</CodeBox>
 
-        <Output>{`WARNING Invalid JSON on line 40218: Expecting ',' delimiter: line 1 column 812
-INFO Wrote 199,999 rows to s3://freshcart-lake/bronze/orders_json/2026-03-17.parquet`}</Output>
+        <Output>{`INFO Staged 199999 rows at /staging/orders-2026-03-17.parquet
+# Invalid JSON raises an error with its line number instead of being skipped.`}</Output>
+        <Para>
+          This illustrative JSON schema expects string IDs and decimal amounts;
+          configure types and flattening for the source contract. A failed write
+          may leave a partial staging file: validate before publishing and remove
+          abandoned staging files only through an approved cleanup process.
+        </Para>
       </section>
 
       <Divider />
@@ -982,69 +1045,83 @@ INFO Wrote 199,999 rows to s3://freshcart-lake/bronze/orders_json/2026-03-17.par
         <CodeBox label="Terraform — landing zone and Bronze lifecycle rules">{`resource "aws_s3_bucket_lifecycle_configuration" "freshcart_lake" {
   bucket = "freshcart-data-lake"
 
-  # Landing zone — raw files only needed until converted to Bronze
+  # Illustrative rules are disabled until retention and recovery are approved.
   rule {
     id     = "landing-zone-cleanup"
-    status = "Enabled"
+    status = "Disabled"
     filter { prefix = "landing/" }
-    transition { days = 7  storage_class = "STANDARD_IA" }
-    expiration { days = 30 }
+    transition {
+      days          = 30
+      storage_class = "STANDARD_IA"
+    }
+    expiration { days = 90 }
   }
 
   # Bronze — keep 1 year in Standard, then archive
   rule {
     id     = "bronze-archive"
-    status = "Enabled"
+    status = "Disabled"
     filter { prefix = "bronze/" }
-    transition { days = 90  storage_class = "STANDARD_IA" }
-    transition { days = 365 storage_class = "GLACIER_IR" }
+    transition {
+      days          = 90
+      storage_class = "STANDARD_IA"
+    }
+    transition {
+      days          = 365
+      storage_class = "GLACIER_IR"
+    }
   }
-}`}</CodeBox>
 
-        <CodeBox label="Terraform — Silver lifecycle rule">{`resource "aws_s3_bucket_lifecycle_configuration" "freshcart_lake_silver" {
-  bucket = "freshcart-data-lake"
-
+  # Silver is another rule in the same bucket lifecycle configuration.
   rule {
     id     = "silver-lifecycle"
-    status = "Enabled"
+    status = "Disabled"
     filter { prefix = "silver/" }
-    transition { days = 180 storage_class = "STANDARD_IA" }
-    transition { days = 730 storage_class = "GLACIER" }   # 2 years
+    transition {
+      days          = 180
+      storage_class = "STANDARD_IA"
+    }
+    transition {
+      days          = 730
+      storage_class = "GLACIER"
+    }
   }
-
-  # Gold layer — choose retention and storage class for its consumers and recovery needs
 }`}</CodeBox>
+        <Para>
+          S3 has one lifecycle configuration per bucket containing multiple rules.
+          These disabled examples are not a recommendation to expire or archive
+          active datasets. Review minimum storage duration, transition costs,
+          object-size rules, versioning, query access and recovery before enabling.
+        </Para>
 
         <CompareTable
-          headers={[{ label: 'Storage class' }, { label: '$/GB/month', color: '#00e676' }, { label: 'Savings vs Standard', color: '#f97316' }, { label: 'Retrieval' }]}
+          headers={[{ label: 'Storage class' }, { label: 'Pricing', color: '#00e676' }, { label: 'Considerations', color: '#f97316' }, { label: 'Retrieval' }]}
           keys={['tier', 'cost', 'savings', 'retrieval']}
           rows={[
-            { tier: 'S3 Standard', cost: '$0.023', savings: '—', retrieval: 'Instant' },
-            { tier: 'Standard-IA', cost: '$0.0125', savings: '45% cheaper', retrieval: 'Instant (30-day min)' },
-            { tier: 'Glacier Instant', cost: '$0.004', savings: '83% cheaper', retrieval: 'Milliseconds' },
-            { tier: 'Glacier Flexible', cost: '$0.0036', savings: '84% cheaper', retrieval: '3–5 hours' },
-            { tier: 'Glacier Deep Archive', cost: '$0.00099', savings: '96% cheaper', retrieval: '12+ hours' },
+            { tier: 'S3 Standard', cost: 'See regional pricing', savings: 'Frequent access', retrieval: 'Immediate' },
+            { tier: 'Standard-IA', cost: 'See regional pricing', savings: 'Retrieval and minimum-duration charges', retrieval: 'Immediate' },
+            { tier: 'Glacier Instant', cost: 'See regional pricing', savings: 'Retrieval and minimum-duration charges', retrieval: 'Milliseconds' },
+            { tier: 'Glacier Flexible', cost: 'See regional pricing', savings: 'Restore charges and duration', retrieval: 'Restore required; tier varies' },
+            { tier: 'Glacier Deep Archive', cost: 'See regional pricing', savings: 'Restore charges and duration', retrieval: 'Restore required; tier varies' },
           ]}
         />
 
         <SubSubTitle>Delta Lake VACUUM — cleaning up old file versions</SubSubTitle>
 
         <Para>
-          Delta Lake writes new Parquet files for every UPDATE, DELETE, and
-          OPTIMIZE. Old files are kept for time travel but cost real money —
-          VACUUM removes files no longer needed for that.
+          Delta Lake operations can create replacement files while older files
+          remain available for retained snapshots. VACUUM removes eligible
+          unreferenced files and can limit time travel or interrupt long-running
+          readers if retention is too short.
         </Para>
 
-        <CodeBox label="Running VACUUM safely">{`-- Default retention: 7 days (safe minimum for active transactions)
-VACUUM silver.orders RETAIN 168 HOURS;
+        <CodeBox label="Reviewing VACUUM before deletion">{`-- Default retention is commonly 7 days; it may be too short for your workload.
+-- First inspect candidates where SQL DRY RUN is supported by your Delta version:
+VACUUM silver.orders RETAIN 168 HOURS DRY RUN;
 
--- Python API, with a dry run first:
-from delta.tables import DeltaTable
-dt = DeltaTable.forPath(spark, 's3://freshcart-lake/silver/orders')
-dt.vacuum(retentionHours=168, dry_run=True)   # shows what WOULD be deleted
-dt.vacuum(retentionHours=168)                  # then actually delete
-
-# Schedule weekly on all Silver/Gold tables: 0 3 * * 0 (Sunday 3 AM)`}</CodeBox>
+-- Only after review and approval, use the platform's documented VACUUM command.
+-- Choose retention for long-running readers, writers, recovery and time travel.
+-- The Python DeltaTable.vacuum API does not provide a dry_run parameter.`}</CodeBox>
 
         <SubSubTitle>Auditing what you actually have</SubSubTitle>
 
@@ -1101,7 +1178,7 @@ def audit_s3_prefix(bucket: str, prefix: str) -> dict:
           },
           {
             wrong: '"ZSTD or Snappy — the codec choice barely matters once files are in Parquet"',
-            right: 'Codec affects both storage cost and query speed, not just one or the other, and the two goals sometimes pull in opposite directions. Part 04\'s comparison shows GZIP achieving a much better compression ratio than Snappy while decompressing over 2× slower — the wrong choice for a frequently-queried Silver table quietly taxes every single read.',
+            right: 'Codec affects storage cost, write CPU and query speed. Ratios and throughput depend on data, settings and hardware; benchmark a representative workload rather than assuming fixed speedups.',
           },
           {
             wrong: '"The small file problem only matters at truly massive scale — millions of files"',
@@ -1109,7 +1186,7 @@ def audit_s3_prefix(bucket: str, prefix: str) -> dict:
           },
           {
             wrong: '"Compression and splittability are the same property"',
-            right: 'They are independent. GZIP compresses well but a raw .gz file is not splittable; Parquet is splittable at the row group level no matter which of Snappy, ZSTD, GZIP, or LZ4 compresses it. Part 04\'s side-by-side (5 seconds vs 50 seconds for the same 500 MB) is a splittability difference, not a compression-ratio difference.',
+            right: 'Compression and splitting are different properties. A raw gzip CSV is generally unsplittable, while compatible readers can split Parquet by row group. The timing comparison is illustrative; actual parallelism and speed depend on the reader and workload.',
           },
           {
             wrong: '"An explicit Parquet schema is optional — type inference works fine"',
@@ -1163,7 +1240,7 @@ def audit_s3_prefix(bucket: str, prefix: str) -> dict:
           </Para>
 
           <CodeBox label="Diagnosis — checking the execution details and the catalog">{`# Step 1: Athena console → query execution detail
-# Data scanned: 4.2 TB  ← the problem signal (expected ~400 GB for 90 days)
+# Data scanned: 4.2 TB across repeated table scans ← investigate the plan
 
 # Step 2: check partition count in the catalog
 $ aws glue get-partitions --database-name freshcart_silver --table-name events \\
@@ -1178,14 +1255,16 @@ $ aws glue get-partitions --database-name freshcart_silver --table-name events \
 # → the pipeline was accidentally partitioning by MINUTE
 
 $ aws s3 ls s3://freshcart-lake/silver/events/ --recursive | awk '{print $4}' | wc -l
-# 4,847,293 files — each ~1 KB (one minute of events)`}</CodeBox>
+# 4,847,293 files — roughly 100 KB on average (illustrative)`}</CodeBox>
 
           <CodeBox label="Fix — rewrite with date-only partitioning">{`from pyspark.sql import SparkSession
 spark = SparkSession.builder.getOrCreate()
 
 df = spark.read.parquet('s3://freshcart-lake/silver/events/')
-df.write.mode('overwrite').partitionBy('date').parquet('s3://freshcart-lake/silver/events_v2/')
+df.write.mode('errorifexists').partitionBy('date').parquet('s3://freshcart-lake/silver/events_v2/')
 
+# Create and verify events_v2 in the catalog before registering its partitions.
+# Reconcile data and coordinate cutover; keep the original available for recovery.
 spark.sql('MSCK REPAIR TABLE freshcart_silver.events_v2')`}</CodeBox>
 
           <Output>{`Before → After
@@ -1199,9 +1278,9 @@ Data scanned:     4.2 TB  →  412 GB   (10× reduction)`}</Output>
             The root cause was a single line in the Spark write configuration that
             added <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>minute</code> as a
             partition column alongside <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>date</code>.
-            This turned 1,095 daily partitions into 1.5 million minute partitions —
-            all valid, all correct data, but completely unusable for analytics.
-            Two hours of investigation and a Spark rewrite job fixed it permanently.
+            In this hypothetical example, overly fine partitioning and many small
+            files increased planning and scan overhead. The reported counts and
+            timings illustrate possible outcomes, not guaranteed improvements.
           </Para>
         </div>
       </section>
@@ -1218,23 +1297,23 @@ Data scanned:     4.2 TB  →  412 GB   (10× reduction)`}</Output>
             q: 'Q1. What is the small file problem in a data lake and how do you solve it?',
             a: `The small file problem occurs when a data lake accumulates millions of tiny files — each correct in content, but collectively making every operation slow.
 
-The performance impact has four dimensions. First, object storage LIST operations: S3 lists objects in pages of 1,000. A partition with 50,000 files requires 50 API calls to enumerate, adding seconds of latency before any query even begins. Second, Spark task overhead: each file in Spark becomes a task with approximately 100 milliseconds of JVM scheduling overhead. A partition with 10,000 tiny files has 1,000 seconds of pure overhead — more than the actual read time. Third, Parquet footer reads: every Parquet file requires reading its footer to get statistics. 10,000 footer reads are 10,000 separate S3 GET requests. Fourth, metadata catalog bloat: the Glue catalog or Hive Metastore stores one entry per file, and large catalogs make query planning slow.
+The performance impact has several dimensions. Listing can require multiple paginated S3 requests; many files can increase opens, footer reads, planning and task overhead. Spark may group files into tasks and operations can overlap. Glue and Hive commonly track partitions rather than one catalog entry per file. Measure the actual query plan, request count and latency.
 
 The causes are usually streaming or micro-batch pipelines writing frequently, or high-cardinality partition columns that spread data across too many directories.
 
-The solutions depend on whether you are preventing or fixing. For prevention: use larger trigger intervals in streaming jobs (process hourly not every 5 minutes), use coalesce before writing to control output file count, and choose partition columns with low-to-medium cardinality. For fixing existing small files: run compaction — either a Spark job that reads the partition, coalesces to fewer partitions, and overwrites, or Delta Lake's OPTIMIZE command which handles this automatically. For Delta Lake tables, OPTIMIZE runs in the background and can be scheduled daily.
+The solutions depend on whether you are preventing or fixing. Consider larger trigger intervals, appropriate repartitioning and partition design. For existing files, use a supported table-aware compaction operation or write to a separate staging location, reconcile and publish with reader and writer coordination. OPTIMIZE must be explicitly invoked or scheduled according to the platform; retention and cleanup are separate decisions.
 
-Target file sizes: 128 MB minimum, 256 MB to 1 GB ideal, 2 GB maximum for Parquet in a data lake.`,
+Target file sizes such as 128 MB to 1 GB are starting points, not universal limits; measure pruning, resource usage and task behavior.`,
           },
           {
-            q: 'Q2. Why should you never partition a data lake table by a high-cardinality column like customer_id?',
+            q: 'Q2. What are the risks of partitioning a data lake table by a high-cardinality column like customer_id?',
             a: `Partitioning creates one directory per distinct value of the partition column. If customer_id has 10 million distinct values, partitioning by customer_id creates 10 million directories.
 
 The first problem is that each directory would contain almost no data. If you have 100 million orders across 10 million customers, each customer directory would average 10 rows — one tiny file per customer. The small file problem at its most extreme: 10 million files, each a few kilobytes.
 
 The second problem is metadata overhead. Listing 10 million S3 directories requires 10,000 API calls (S3 paginates at 1,000 objects per call). The Glue catalog would have 10 million partition entries. Query planning, which must read the catalog to determine which partitions to prune, takes minutes instead of milliseconds.
 
-The third problem is that partition pruning rarely helps for customer_id in practice. Analytical queries almost never say WHERE customer_id = 4201938. They say WHERE city = 'Seattle' or WHERE date BETWEEN '2026-01-01' AND '2026-03-17'. The customer_id column does not appear in the WHERE clauses of the queries that would benefit from partition pruning.
+The third question is whether queries actually filter by customer_id. A customer lookup might benefit from pruning, while broad city or date reports might not. Measure actual filters, size per partition and catalog behavior; high cardinality is a warning, not an absolute prohibition.
 
 The rule for choosing partition columns: they should have low-to-medium cardinality (date has 365 values per year, store_id might have 10–1,000 values, product_category might have 50–100 values), they should be the most common filter in analytical queries, and they should produce partitions large enough to avoid the small file problem (each partition should ideally have at least 100 MB of data).`,
           },
@@ -1242,13 +1321,13 @@ The rule for choosing partition columns: they should have low-to-medium cardinal
             q: 'Q3. What is the difference between Snappy and GZIP compression for Parquet files, and when would you choose each?',
             a: `Snappy and GZIP are both compression codecs available for Parquet files but with fundamentally different trade-off profiles.
 
-Snappy is optimised for speed. It compresses at roughly 250 MB/s and decompresses at roughly 500 MB/s on typical hardware. Its compression ratio is moderate — about 2–3× for typical data. The key properties for data engineering: it is the default Parquet codec in Spark and most DE tools, it produces splittable files at the row group level, and the fast decompression means query engines can read Parquet files very quickly. Every second a Spark executor spends decompressing is a second not spent doing computation — Snappy minimises this.
+Snappy is often chosen for speed and broad support. Some tools use it by default. Parquet's row-group layout, not the codec alone, enables splitting by compatible readers. Ratios and throughput depend on the data, reader and hardware.
 
-GZIP achieves better compression — typically 4–6× — but compresses about 10× slower than Snappy and decompresses 2–3× slower. The higher compression ratio means lower storage costs, but the CPU cost during both write and read is significantly higher.
+GZIP may produce smaller files at a higher CPU cost. Compare actual file sizes and end-to-end read and write performance before choosing.
 
-The practical guideline: use Snappy (or ZSTD, which achieves better ratio than Snappy at similar speed and is the modern recommendation) for data lake files in the Bronze, Silver, and Gold layers where read performance matters and files are queried regularly. Use GZIP for archival files and landing zone CSV/JSON files where storage cost matters more than read performance, and for files that will rarely be read. For new projects in 2026, ZSTD at the default compression level gives better ratio than Snappy at similar speed and is the correct modern default.
+The practical guideline: compare Snappy and ZSTD for frequently read data, and consider GZIP where storage is important. Verify consumer support and benchmark the actual dataset and codec levels; there is no universal best codec.
 
-The worst outcome is using GZIP on plain CSV files without Parquet wrapping — a gzip CSV is not splittable at all (unlike Parquet with GZIP which is splittable at the row group level), meaning Spark must assign one executor to decompress the entire file before any parallelism is possible.`,
+An individual gzip CSV is generally unsplittable, unlike Parquet with GZIP where compatible readers can split by row group. Other input files and downstream stages may still run in parallel.`,
           },
           {
             q: 'Q4. How does Hive-style partitioning improve query performance? What is partition pruning?',
@@ -1256,11 +1335,11 @@ The worst outcome is using GZIP on plain CSV files without Parquet wrapping — 
 
 Partition pruning is the query engine's ability to skip entire directories that cannot possibly contain rows matching the query's WHERE clause, based solely on the directory names. If a query says WHERE date = '2026-03-17', the engine reads the directory listing, finds only the date=2026-03-17 directory, and reads only the files within it — skipping all other date directories without opening any files.
 
-For a three-year historical table with daily partitioning, a query for a single day reads 1 of 1,095 directories — roughly 0.1% of the total data. A query for the last 30 days reads 30 of 1,095 directories — about 2.7% of the total. Without partitioning, both queries would read 100% of the data.
+For a three-year historical table with daily partitioning, a query for a single day can select 1 of 1,095 partitions; 30 days can select 30. Those fractions describe partitions, not necessarily bytes. Other pruning techniques can also reduce reads without directory partitioning.
 
 The performance benefit is multiplicative. A query for last month's data on a table partitioned by date and store_id reads only the 30 × 10 = 300 relevant directories out of 10,950 total, reading about 2.7% of the data. Without partitioning, the same query reads everything.
 
-Partition pruning works only when the filter is on the partition column. A filter on a non-partition column (WHERE amount > 1000) triggers a full table scan — no partitions can be pruned because the column is not encoded in the directory structure. This is why choosing the right partition column — the one most queries filter on — is so important. The Parquet row group statistics (min/max per column) handle sub-partition filtering through predicate pushdown.`,
+Partition pruning depends on the engine recognizing a suitable partition predicate. A non-partition filter may not prune directories, but file or row-group statistics and other optimizations can still reduce reads. Validate actual pruning in the plan.`,
           },
           {
             q: 'Q5. You inherit a data lake where queries are slow. What are the first five things you would check?',
@@ -1350,13 +1429,13 @@ Fifth, check for missing or stale statistics. Query optimisers use column statis
           },
           {
             error: `Spark job reads 50,000 tasks for a 10 GB Parquet table — job takes 90 minutes instead of expected 5 minutes`,
-            cause: 'The Parquet table has 50,000 small files — one task per file is Spark\'s default behaviour. With 100ms task scheduling overhead per task, 50,000 tasks add 83 minutes of pure scheduling overhead before any data is read. This is the small file problem manifesting as extreme Spark job slowness.',
-            fix: 'Run a compaction job before the slow job: spark.read.parquet(path).coalesce(target_files).write.mode("overwrite").parquet(path). For ongoing prevention, use Delta Lake OPTIMIZE to compact the table and schedule it daily. Immediately for the current job, set spark.sql.files.maxPartitionBytes = 536870912 (512 MB) and spark.sql.files.openCostInBytes = 4194304 (4 MB) to make Spark combine small files into larger tasks without a full rewrite.',
+            cause: 'Many small files can increase listing, metadata, opening and scheduling overhead. Spark may group multiple files into a task, and execution overlaps; inspect the plan and task metrics instead of assuming one task per file.',
+            fix: 'Consider table-aware compaction or write a candidate to a separate staging location, reconcile it, and publish under a coordinated plan. Never overwrite the path currently being read. Measure Spark file grouping settings and test them against the actual workload before changing production configuration.',
           },
           {
             error: `S3 ListObjectsV2 returns an empty Contents list despite files existing — pipeline cannot find its own output files`,
-            cause: 'S3 is eventually consistent for certain operations in some older SDK versions, or more commonly, the prefix being listed does not exactly match the prefix where files were written. A trailing slash difference, a case difference in the prefix, or writing to a slightly different path than expected causes ListObjects to return nothing.',
-            fix: 'Verify the exact S3 path by logging the full path at write time and at read time and comparing them character by character. Check for trailing slash discrepancies: s3://bucket/prefix/ vs s3://bucket/prefix are different prefixes for ListObjects. Use aws s3 ls s3://bucket/prefix/ --recursive to manually confirm files exist at the exact path. If using boto3, add a small delay (2–3 seconds) after writing and before listing in tests — eventual consistency delays are real in some regions.',
+            cause: 'The bucket, account, region, permissions or exact prefix may differ from the intended output. S3 provides strong read-after-write and list consistency; an arbitrary sleep is not a general fix.',
+            fix: 'Verify the exact bucket, prefix, region and credentials; inspect pagination and the output of the write operation. Compare s3://bucket/prefix/ with s3://bucket/prefix carefully, and use an authorized listing or inventory to diagnose discrepancies.',
           },
           {
             error: `Delta Lake AnalysisException: The schema of your Delta table has changed — cannot write because column 'delivery_fee' in the data does not match the table schema`,
@@ -1413,7 +1492,7 @@ print(f"avg_uncompressed_MiB_per_file={daily_bytes / files / 2**20:.2f}")`}</Wor
           <p>The reader's snapshot may still reference those files. Use the table format's maintenance operations and retention rules, accounting for the longest active reads, replay and recovery needs. Do not manually remove files referenced by a valid table snapshot. Reconcile row counts and keyed contents before and after compaction; fewer files alone does not establish correctness.</p>
           <p>Assessment: show an actual query plan proving partition or row-group pruning, and compare scanned bytes and listing overhead before accepting a new layout.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://parquet.apache.org/docs/file-format/">Parquet file layout</a> and <a href="/learn/data-engineering/lakehouse-architecture">table snapshot maintenance</a>.</p>
+        <p>References: <a href="https://parquet.apache.org/docs/file-format/">Parquet file layout</a>, <a href="https://arrow.apache.org/docs/python/generated/pyarrow.parquet.write_table.html">PyArrow writer options</a>, <a href="https://docs.delta.io/delta-utility/">Delta table maintenance</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html">S3 lifecycle rules</a> and <a href="/learn/data-engineering/lakehouse-architecture">table snapshot maintenance</a>.</p>
       </DEWorkshop>
 
       <section style={{ marginBottom: 64 }}>
@@ -1450,14 +1529,14 @@ df.write.format("delta") \\
 
       <KeyTakeaways items={[
         'File naming must encode source, entity, date (ISO 8601 UTC), and a unique run identifier. ISO 8601 dates (YYYYMMDD) sort lexicographically in chronological order. Include the pipeline run ID in filenames to trace any file back to the run that created it. Never use mutable names like "latest" or "final."',
-        'Hive-style partitioning (date=2026-03-17/ directories) enables partition pruning — query engines skip entire directories that cannot contain matching rows. A date-filtered query on a date-partitioned table reads 0.3% of data instead of 100%. Partition pruning is the single biggest performance lever in a data lake.',
-        'Choose partition columns with low-to-medium cardinality (date: 365/year, store_id: 10–1,000). Never partition by high-cardinality columns like customer_id — 10 million customers creates 10 million directories, making every operation slower. Each partition should hold at least 100 MB of data.',
-        'For data lake Parquet files, choose ZSTD (better ratio than Snappy at similar speed, modern default) or Snappy (widely supported, fast). Use GZIP only for archival and landing zone files where storage cost matters more than read speed. Never store uncompressed files in production.',
-        'Splittability matters for Spark parallelism. Parquet files are splittable at the row group level regardless of codec. Plain .gz CSV files are not splittable — one executor reads the whole file. Always use Parquet (not gzip CSV) in the analytical layer.',
-        'The small file problem occurs when streaming or micro-batch pipelines create millions of tiny files. Performance impact: S3 LIST API overhead, Spark task scheduling waste, and Parquet footer read overhead dominate actual read time. Target 256 MB to 1 GB per Parquet file.',
-        'Fix small files with compaction: Delta Lake OPTIMIZE, Spark coalesce and overwrite, or PyArrow dataset rewrite. Schedule compaction after every batch write or daily. Prevent small files by batching micro-batches (write hourly not every 5 minutes) and using coalesce before writing.',
-        'Bloom filters on high-cardinality string columns (payment_id, order_id) enable fast point lookups in Parquet by allowing the query engine to skip row groups that definitely do not contain a specific value. Add bloom filters to UUID and external ID columns used in WHERE column = value queries.',
-        'File lifecycle management prevents unbounded storage cost growth. Landing zone files delete after 30 days. Bronze and Silver files transition to Infrequent Access after 90 days and Glacier after 2 years. Delta Lake VACUUM removes old file versions after the time travel retention period (7 days default).',
+        'Hive-style partitioning can enable pruning when metadata and predicates are supported. Partition counts do not directly determine bytes scanned; inspect actual query plans.',
+        'Choose partition keys using query filters, data volume, cardinality and metadata overhead. High-cardinality keys may create many small files, but no universal cutoff applies.',
+        'Compare ZSTD, Snappy, GZIP and uncompressed files using representative data, reader support, storage cost and CPU measurements.',
+        'Compatible readers can parallelize Parquet at row-group boundaries; raw gzip CSV is generally unsplittable. Task scheduling depends on the engine and workload.',
+        'Small files increase metadata and open costs. File-size targets are starting points, not guarantees; measure query performance and storage layout.',
+        'Use table-aware compaction or write a separate staging dataset, validate and coordinate publication. Never overwrite a source path while reading it; preserve snapshots through the recovery window.',
+        'Bloom filters can help compatible readers skip row groups for point lookups; verify writer options and reader support before relying on them.',
+        'Review lifecycle rules and VACUUM against active readers, recovery, storage class and retention requirements. One S3 bucket lifecycle configuration can contain multiple rules.',
         'When an Athena or Spark query is suddenly slow: check data scanned (should match partition size), count files per partition (thousands of tiny files = small file problem), verify format is Parquet not CSV/JSON, confirm partition pruning is firing (no functions on partition columns in WHERE), and check if MSCK REPAIR TABLE needs to be run to register new partitions.',
       ]} />
 
