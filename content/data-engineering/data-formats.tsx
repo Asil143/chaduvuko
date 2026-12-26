@@ -190,23 +190,25 @@ export default function DataFormatsModule() {
         <SectionTitle>The Format Decision That Changed Everything</SectionTitle>
 
         <Para>
-          In 2013, engineers at Twitter and Cloudera were both wrestling with the
-          same problem: analytical queries against billions of events per day meant
-          reading entire rows from CSV and JSON files just to get the value of two
-          or three columns. Queries that should have taken seconds took minutes or
-          hours, and storage costs kept climbing. Twitter and Cloudera engineers
-          came together and created a new columnar format — Parquet — designed
-          specifically so a query could read only the columns it needed. The
-          industry took notice, and columnar formats became the default for
-          analytical storage.
+          Analytical workloads often need a few columns from many records. Columnar
+          formats such as Parquet and ORC organize data to make selective reads
+          possible. Parquet's design separates column chunks and file metadata so
+          compatible readers can locate the columns they need. The actual savings
+          depend on data, encoding, query, storage and reader.
+        </Para>
+        <Para>
+          Parquet began as a collaboration between Twitter and Cloudera engineers;
+          an <a href="https://lists.apache.org/thread/m0fqcmqhxh8nph7l6otdomz84yvw5j1r">Apache mailing-list discussion</a>
+          {' '}describes their contribution to the Hadoop ecosystem. Its design was
+          motivated in part by making efficient columnar representation available
+          across processing frameworks, including for nested data.
         </Para>
 
         <Para>
-          The file format you choose determines four things: how much disk space your
-          data takes, how fast queries run against it, whether your pipeline can handle
-          schema changes, and whether different tools can read it. Choosing the wrong
-          format does not cause an error — it causes slow pipelines, high cloud bills,
-          and architectural pain that compounds over years.
+          The file format affects storage size, query performance, schema handling
+          and interoperability alongside the engine, configuration and workload.
+          An unsuitable choice can produce errors, slow pipelines, higher costs or
+          operational complexity. Benchmark representative data before deciding.
         </Para>
 
         <Para>
@@ -232,8 +234,9 @@ export default function DataFormatsModule() {
                 textTransform: 'uppercase', marginBottom: 8,
               }}>Row-Oriented Formats</div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.8, marginBottom: 6 }}>
-                All values for one record are stored together. Reading a record is fast.
-                Scanning one column across many records is slow — you must read every column just to get one.
+                Values for a record are stored together. Reading complete records can
+                be convenient; accessing one field across many records often requires
+                reading or parsing other fields too.
               </div>
               <div style={{
                 fontSize: 12, color: '#00e676', fontFamily: 'var(--font-mono)',
@@ -249,9 +252,9 @@ export default function DataFormatsModule() {
                 textTransform: 'uppercase', marginBottom: 8,
               }}>Columnar Formats</div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.8, marginBottom: 6 }}>
-                All values for one column are stored together. Reading one column
-                across millions of rows is extremely fast. Reading one complete record requires
-                stitching together values from multiple column chunks.
+                Values are organized by column within file groups or stripes. A compatible
+                reader may read selected chunks; reconstructing records uses multiple
+                columns. Performance depends on implementation and workload.
               </div>
               <div style={{
                 fontSize: 12, color: '#7b61ff', fontFamily: 'var(--font-mono)',
@@ -291,13 +294,14 @@ COLUMNAR FORMAT (Parquet / ORC):
 
   Query: SELECT SUM(amount) FROM orders
   Reads: ONLY the "amount" column = 4 values read, 4 needed
-  10-100× less I/O for analytical queries at scale`}</CodeBox>
+  This simplified value-count example is not a byte or timing benchmark.
+  Encodings, compression, metadata, caching and the engine affect I/O.`}</CodeBox>
 
         <TryThis>
           Pick a table you query regularly and count how many of its columns a typical
-          query actually reads out of the total. That fraction is roughly the I/O
-          reduction a columnar format would give you for that same query — a query
-          reading 3 of 30 columns has a lot more to gain than one reading 25 of 30.
+          query actually reads out of the total. A query reading 3 of 30 columns may
+          benefit more from column projection than one reading 25, but the ratio of
+          columns is not a measured I/O reduction. Compare scanned bytes and runtime.
         </TryThis>
       </section>
 
@@ -321,11 +325,10 @@ COLUMNAR FORMAT (Parquet / ORC):
         </div>
 
         <Para>
-          CSV is the oldest, simplest, and most universal data format. Every system
-          can read and write it. A CSV file is plain text — open it in Notepad and
-          you see exactly what is in it. No binary encoding, no special software
-          needed, no schema file required. This simplicity is why CSV has survived
-          for 50 years and will survive 50 more.
+          CSV is a widely supported family of tabular text formats. A text editor can
+          display it with the correct character encoding, but dialects and parser
+          capabilities differ. It does not carry a standard enforced type schema;
+          producers and consumers still need to agree on the contract.
         </Para>
 
         <SubTitle>How CSV works internally</SubTitle>
@@ -376,10 +379,10 @@ Quoting rule (RFC 4180):
               textTransform: 'uppercase', marginBottom: 10,
             }}>CSV strengths</div>
             {[
-              'Universal — every tool, every language, every OS reads it',
+              'Widely supported across tools and languages, with dialect differences',
               'Human readable — open in any text editor',
               'Simple to generate — any language can write it',
-              'No schema file needed — self-contained',
+              'A separate type contract may be supplied alongside the file',
               'Trivial to inspect and debug',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 4 }}>
@@ -399,8 +402,8 @@ Quoting rule (RFC 4180):
             {[
               'No data types — everything is a string until parsed',
               'No schema enforcement — any garbage can be written',
-              'Poor compression — text is verbose, especially for numbers',
-              'No nested structure — cannot represent arrays or objects',
+              'Text can be verbose; compression results depend on data and codec',
+              'No standard native nesting — embedded values need an agreed convention',
               'Slow for analytics — must read all columns to access one',
               'Delimiter ambiguity — commas in values require quoting',
               'Encoding issues — no way to declare encoding in the file itself',
@@ -414,13 +417,11 @@ Quoting rule (RFC 4180):
 
         <SubTitle>When to use CSV</SubTitle>
         <Para>
-          CSV is the right choice for data exchange between systems where simplicity
-          and universal compatibility matter more than performance. Vendor data exports,
-          finance team reports, government open data, and one-time data loads are all
-          appropriate CSV use cases. Never use CSV as the storage format inside a data
-          lake or warehouse — convert to Parquet at the Bronze layer. Never use CSV
-          for large analytical datasets — query performance is poor and storage cost
-          is high compared to columnar alternatives.
+          CSV can suit vendor exports, finance reports, government open data and
+          data exchange when participants agree on a dialect and type contract.
+          Keeping source CSV in a lake's raw layer may support audit or replay;
+          a separate Parquet or ORC representation may help analytical queries.
+          Compare the costs and operational requirements of the actual workload.
         </Para>
       </section>
 
@@ -444,11 +445,10 @@ Quoting rule (RFC 4180):
         </div>
 
         <Para>
-          JSON is the lingua franca of the internet. Every REST API speaks JSON.
-          Every modern web application exchanges JSON. Every NoSQL database stores
-          JSON. As a data engineer, you will read, parse, validate, flatten, and
-          transform more JSON than any other format. Lesson 07 covered JSON structure
-          in depth — here we focus on JSON as a storage and transfer format.
+          JSON is common in APIs, events and configuration, but APIs and databases
+          also use other representations. Data engineers may parse, validate,
+          flatten or preserve JSON depending on the contract. Lesson 07 covered
+          its structure; here we focus on storage and transfer.
         </Para>
 
         <SubTitle>JSON as a file format — NDJSON and JSON Lines</SubTitle>
@@ -468,7 +468,7 @@ Quoting rule (RFC 4180):
           at a time without loading the entire file.
         </Para>
 
-        <CodeBox label="JSON array vs NDJSON — how large datasets are stored">{`WRONG for large datasets — single JSON array:
+        <CodeBox label="JSON array vs NDJSON — how large datasets are stored">{`Option 1 — single JSON array:
 [
   {"order_id": 9284751, "amount": 380.00, "city": "Seattle"},
   {"order_id": 9284752, "amount": 220.00, "city": "New York"},
@@ -478,29 +478,31 @@ Quoting rule (RFC 4180):
 With json.load: the entire array is materialized in memory.
 With a streaming JSON parser: elements can be processed incrementally.
 
-CORRECT for large datasets — NDJSON / JSON Lines:
+Option 2 — NDJSON / JSON Lines:
 {"order_id": 9284751, "amount": 380.00, "city": "Seattle"}
 {"order_id": 9284752, "amount": 220.00, "city": "New York"}
 {"order_id": 9284753, "amount": 540.00, "city": "Austin"}
 
 Each line is a complete, valid JSON object.
-Parsers read line by line — constant memory regardless of file size.
-Any line can be skipped or processed independently.
-Spark, Pandas, and all major DE tools support NDJSON natively.
+Parsers can process records line by line without materializing the file.
+Memory still depends on the largest record and processing state.
+Individual lines can be processed independently when the application
+and data contract permit; check the chosen reader's options.
 
 Python reading NDJSON efficiently:
   with open("orders.ndjson") as f:
       for line in f:                    # reads one line at a time
           record = json.loads(line)     # parses one object at a time
-          process(record)               # constant memory usage`}</CodeBox>
+          process(record)               # processing may itself use memory`}</CodeBox>
 
         <SubTitle>JSON storage cost — the key overhead</SubTitle>
 
         <Para>
-          JSON stores every key name with every record. In a CSV, column names appear
-          once in the header. In JSON, the key "order_id" is repeated for every single
+          JSON objects store their own key names. In a CSV with a header, column names
+          appear once in that header. In the example below, "order_id" is repeated for every
           record. For a dataset with 20 fields and 100 million records, this key
-          repetition adds hundreds of megabytes of overhead that carries zero information.
+          repetition contributes bytes. These keys describe the values; how much storage
+          they add after compression depends on the dataset and codec.
         </Para>
 
         <CodeBox label="JSON key repetition overhead — the per-record cost">{`10 million order records stored as JSON:
@@ -516,26 +518,26 @@ Key name overhead per record:
   "amount"      = 8 chars
   "status"      = 8 chars
   "created_at"  = 12 chars`}</CodeBox>
-        <Output>{`Total key overhead = 57 chars per record × 10M records
-                   = 570 MB of key names carrying zero data
+        <Output>{`Illustrative arithmetic for these ASCII key names:
+  57 characters per record × 10M records = 570 MB uncompressed
+  using decimal MB and one byte per character; excludes other syntax.
 
-Compared formats for same 10M orders:
+Hypothetical sizes for the same 10M orders — not a measured benchmark:
   JSON (uncompressed):  ~4.2 GB
   JSON (gzip):          ~0.9 GB
   CSV (uncompressed):   ~1.8 GB
   CSV (gzip):           ~0.4 GB
   Parquet:              ~0.3 GB  ← columnar + compression combined
 
-JSON is fine for transfer. It is a poor choice for storage at scale.`}</Output>
+Actual sizes depend on data, schema, writer settings and compression.
+Measure both storage and query behavior for your workload.`}</Output>
 
         <SubTitle>When to use JSON</SubTitle>
         <Para>
-          JSON is the right format for API communication, event streaming payloads,
-          configuration files, and the landing zone where raw API responses are
-          preserved. Convert JSON to Parquet at the Bronze layer for all analytical
-          storage. Never keep large datasets in JSON format in a data lake long-term —
-          the storage cost and query performance are both significantly worse than
-          Parquet.
+          JSON can suit API communication, events, configuration and preserving raw
+          responses. For analytical queries, compare a derived columnar representation
+          with retaining JSON. Raw retention, query requirements, audit needs and
+          cost determine whether to keep either or both.
         </Para>
       </section>
 
@@ -559,11 +561,10 @@ JSON is fine for transfer. It is a poor choice for storage at scale.`}</Output>
         </div>
 
         <Para>
-          Parquet is the workhorse format of modern data engineering. If you work with
-          data lakes — Bronze, Silver, Gold layers — you work with Parquet. It is
-          the default storage format for Spark, dbt, Databricks, and every major cloud
-          data lake. Understanding Parquet's internals explains why it is so much
-          faster and cheaper than CSV or JSON for analytical workloads.
+          Parquet is a widely supported columnar file format in data lakes and analytics.
+          Spark, Databricks and cloud tools can work with it, but a tool or warehouse
+          does not necessarily store all data as Parquet. Its design can improve
+          selective analytical reads; performance and cost must be measured.
         </Para>
 
         <SubTitle>Parquet internals — how it achieves its performance</SubTitle>
@@ -598,7 +599,7 @@ FILE STRUCTURE:
 │   │     [Seattle, New York, Seattle ...]       │
 │   │     Encoding: RLE_DICTIONARY                 │
 │   │     Compression: SNAPPY                      │
-│   │     Min: Seattle  Max: Boston  Nulls: 0     │
+│   │     Min: Boston  Max: Seattle  Nulls: 0     │
 │   └── Column Chunk: status                      │
 │         [delivered, cancelled, delivered ...]    │
 │         Encoding: RLE_DICTIONARY (few values)    │
@@ -613,17 +614,17 @@ FILE STRUCTURE:
 │ Magic bytes: PAR1                               │
 └─────────────────────────────────────────────────┘
 
-The footer contains everything a query engine needs to decide
-which row groups to read — without opening them.`}</CodeBox>
+The footer locates column chunks and can contain statistics.
+Readers can use available, compatible metadata to avoid some reads;
+which metadata exists and is used depends on writer and reader.`}</CodeBox>
 
         <SubTitle>The two mechanisms that make Parquet fast</SubTitle>
 
         <Para>
           <strong>Mechanism 1 — Predicate pushdown using statistics.</strong> The footer
-          of a Parquet file stores the minimum and maximum value for every column in
-          every row group. A query engine reads the footer first — before reading any
-          data — and uses this information to skip row groups that cannot possibly
-          contain matching rows.
+          can contain min/max statistics for column chunks. A compatible engine can
+          use valid statistics to skip row groups that cannot contain matching rows.
+          Statistics may be absent, unsupported, or too broad to exclude any rows.
         </Para>
 
         <CodeBox label="Predicate pushdown — skipping row groups without reading them">{`Query: SELECT SUM(amount) FROM orders WHERE city = 'Seattle'
@@ -631,33 +632,31 @@ which row groups to read — without opening them.`}</CodeBox>
 Parquet file has 10 row groups (1M rows each = 10M total rows)
 
 Footer statistics for "city" column per row group:
-  Row Group 1:  Min=Seattle, Max=Boston      → MAY contain Seattle ✓ read
+  Row Group 1:  Min=Boston,  Max=Seattle     → MAY contain Seattle ✓ read
   Row Group 2:  Min=Chicago,   Max=Miami     → CANNOT contain Seattle ✗ skip
   Row Group 3:  Min=Baltimore, Max=Seattle → MAY contain Seattle ✓ read
-  Row Group 4:  Min=Miami,     Max=Austin → CANNOT contain Seattle ✗ skip
-  ...`}</CodeBox>
+  Row Group 4:  Min=Austin,    Max=Miami     → CANNOT contain Seattle ✗ skip
+  ... assume the remaining 6 groups include 2 read and 4 skipped ...`}</CodeBox>
         <Output>{`Result: 6 of 10 row groups are skipped entirely.
         Only 4 million rows are read, not 10 million.
-        Query is 60% faster before columnar storage even factors in.
+        This example skips 60% of row groups, not necessarily 60% of bytes
+        or elapsed time. The other six groups are hypothetical.
 
 Combined with columnar storage (reading only the amount and city columns):
   Traditional CSV:   Read 10M rows × 5 columns = 50M values
   Parquet:           Read 4M rows × 2 columns  = 8M values
-  Effective speedup: ~6.25× total (10M rows × 5 columns = 50M values read
-                   → 4M rows × 2 columns = 8M values read). Row-group
-                   skipping and column selection aren't separate multipliers
-                   to stack — they're the two components of this one
-                   50M→8M reduction.`}</Output>
+  Simplified value-count ratio: 50M / 8M = 6.25×, not a measured
+  byte reduction or runtime speedup. Encoding and actual file layout
+  affect the bytes read; benchmarking determines elapsed time.`}</Output>
 
         <Para>
           <strong>Mechanism 2 — Encoding and compression per column.</strong> Because
           all values in a column chunk have the same type and often similar values,
           Parquet applies specialised encodings before compression. A column of order
-          statuses containing mostly "delivered" with occasional "cancelled" gets
-          encoded with Run-Length Encoding (RLE) — instead of storing "delivered"
-          800,000 times, it stores "delivered × 800000". Then Snappy compression
-          reduces it further. The result: a column that takes 8 MB as plain text
-          takes 180 KB as Parquet.
+          statuses with long consecutive runs can benefit from run-length encoding;
+          dictionary encoding can represent repeated values using IDs. Writers choose
+          encodings and compression based on configuration and implementation. An
+          illustrative 8 MB to 180 KB result is not a measured or guaranteed ratio.
         </Para>
 
         <CodeBox label="Parquet encoding types — how each column type is compressed">{`ENCODING            WHAT IT DOES                    BEST FOR
@@ -680,9 +679,9 @@ _PACKED             consecutive values               timestamps
                     [9284751, +1, +1, +1, +1]
                     instead of full values
 
-After encoding, SNAPPY or GZIP compression is applied.
-Snappy: very fast compress/decompress, moderate ratio (~2-3×)
-GZIP:   slower, better ratio (~4-5×) — use for archival storage`}</CodeBox>
+After encoding, a configured codec such as Snappy, gzip or Zstandard
+may compress data pages; uncompressed pages are also supported.
+Compression ratio and CPU cost depend on the data and settings.`}</CodeBox>
 
         <SubTitle>Parquet schema evolution</SubTitle>
 
@@ -695,21 +694,19 @@ GZIP:   slower, better ratio (~4-5×) — use for archival storage`}</CodeBox>
 
         <SubTitle>When to use Parquet</SubTitle>
         <Para>
-          Parquet is the default choice for all analytical storage in a data lake —
-          Bronze, Silver, and Gold layers. Use it for any dataset that will be
-          queried with SQL, processed with Spark, or stored in S3/ADLS for
-          analytical purposes. The only reasons not to use Parquet are: you need
-          human-readable files (use CSV), you need to stream individual records
-          through a message broker (use Avro), or you are working in a Hive/MapReduce
-          ecosystem that prefers ORC.
+          Parquet is a common option for analytical lake files, including datasets
+          queried with SQL or Spark. ORC, Avro, source formats and native warehouse
+          tables may be appropriate for other requirements. Compare interoperability,
+          update behavior, file sizes, latency, costs and the chosen table layer.
         </Para>
 
         <TryThis>
           Check a query engine's scan statistics (Snowflake's query profile, Athena's
           "Data scanned", or Spark's SQL tab) on a Parquet table you use regularly.
-          Confirm predicate pushdown is actually pruning row groups for your common
-          filters — if the bytes scanned barely change with a selective WHERE clause,
-          pushdown isn't working the way this Part describes.
+          Check whether a filter reduces scan work and whether the engine reports
+          row-group pruning. Little change may reflect absent or broad statistics,
+          layout, caching, engine behavior or other factors; investigate before
+          concluding that pushdown is broken.
         </TryThis>
       </section>
 
@@ -752,7 +749,7 @@ GZIP:   slower, better ratio (~4-5×) — use for archival storage`}</CodeBox>
         </Para>
 
         <SubSubTitle>The schema, and the binary data it describes</SubSubTitle>
-        <CodeBox label="Avro schema (JSON), and the binary data it governs">{`Avro Schema (written in JSON, stored separately):
+        <CodeBox label="Avro schema (JSON), and the data it governs">{`Avro schema (JSON; embedded in a container file header):
 {
   "type": "record",
   "name": "Order",
@@ -768,14 +765,14 @@ GZIP:   slower, better ratio (~4-5×) — use for archival storage`}</CodeBox>
   ]
 }
 
-Avro binary data (what the file actually stores):
-  No field names. Just values in schema-defined order:
-  [9284751][4201938][9:Seattle][380.00][9:delivered][null]
-  [9284752][1092847][6:New York]   [220.00][9:cancelled][null]
+Logical record values shown for explanation, NOT actual binary bytes:
+  [9284751][4201938][Seattle][380.00][delivered][null]
+  [9284752][1092847][New York][220.00][cancelled][null]
 
-  Field names are looked up from the schema, not stored with data.
-  This makes Avro files smaller than JSON (no key repetition)
-  but requires schema availability to read.`}</CodeBox>
+  Encoded record values use the writer schema rather than repeating
+  field names. Actual binary includes type-specific representations,
+  such as a decimal encoded using its underlying bytes type.
+  File and message size depend on data, framing and compression.`}</CodeBox>
 
         <SubSubTitle>The file layout, and why the schema sits in the header instead of the footer</SubSubTitle>
         <CodeBox label="Avro file format — schema-first, splittable data blocks">{`Avro file format:
@@ -783,14 +780,15 @@ Avro binary data (what the file actually stores):
   │ File header: magic bytes + schema (JSON)     │  ← schema embedded in file
   ├──────────────────────────────────────────────┤
   │ Data block 1                                 │
-  │   sync marker (for splittability)            │
-  │   encoded records (binary, compressed)       │
+  │   count + size + encoded records             │
+  │   sync marker (block boundary)               │
   ├──────────────────────────────────────────────┤
   │ Data block 2 ...                             │
   └──────────────────────────────────────────────┘
 
-Unlike Parquet: schema is in the file header, not the footer.
-This means you can start streaming from the beginning immediately.`}</CodeBox>
+Unlike Parquet: the container writer schema is in the file header.
+Blocks may be compressed depending on the codec. Individual Avro
+messages can use a different framing and schema-discovery convention.`}</CodeBox>
 
         <SubTitle>Schema evolution — Avro's killer feature</SubTitle>
 
@@ -805,10 +803,11 @@ This means you can start streaming from the beginning immediately.`}</CodeBox>
         <CodeBox label="Avro schema compatibility rules — what changes are safe">{`SCHEMA COMPATIBILITY RULES:
 
 BACKWARD COMPATIBLE (new schema can read old data):
-  ✓ Add a new field with a default value
+  ✓ Add a new reader field with a default value
     Old: {order_id, amount, status}
-    New: {order_id, amount, status, delivery_time_mins: default=null}
-    Old consumers reading new data: see null for delivery_time_mins ✓
+    New: {order_id, amount, status, delivery_time_mins: ["null","int"], default=null}
+    New reader reading old data: uses its default for the absent field.
+    Old reader reading new data: does not expose a field it lacks.
 
 FORWARD COMPATIBLE (old schema can read new data):
   ✓ Remove a field that had a default value
@@ -816,41 +815,39 @@ FORWARD COMPATIBLE (old schema can read new data):
     New: {order_id, amount, status}
     Old consumers reading new data: use default for promo_code ✓
 
-BREAKING CHANGES (never do these without coordination):
-  ✗ Rename an existing field
-  ✗ Change a field type (string to int)
-  ✗ Add a field WITHOUT a default value
-  ✗ Remove a field WITHOUT a default value
+CHANGES TO EVALUATE BEFORE DEPLOYMENT:
+  • Rename: aliases and reader/writer schemas affect resolution.
+  • Type change: compatibility depends on types and direction.
+  • Add without a reader default: new readers cannot fill the field
+    when reading old records that lack it.
+  • Remove: an old reader expecting the field needs an applicable
+    default when reading new records without it.
 
 WHY THIS MATTERS:
   In a Kafka pipeline, 50 microservices may consume from one topic.
-  If a producer changes its Avro schema in a non-backward-compatible
-  way, all 50 consumers break simultaneously.
+  The impact depends on which schema each reader uses and whether
+  it reads old or new data. Test the actual combinations.
 
   Schema Registry (Confluent or AWS Glue Schema Registry) enforces
-  compatibility rules automatically — rejects schema changes that
-  would break consumers. Every production Kafka + Avro deployment
-  must use a Schema Registry.`}</CodeBox>
+  configured compatibility checks when schemas are registered through
+  the integration. A registry is optional and does not guarantee that
+  all consumers, messages or semantic changes are safe.`}</CodeBox>
 
         <SubTitle>Avro and Kafka — why they are paired</SubTitle>
 
         <Para>
-          Avro and Kafka are the standard pairing for event streaming because Avro
-          provides exactly what Kafka needs: compact binary serialisation, schema
-          validation, and formal schema evolution semantics. A Kafka topic carries
-          millions of events per second — the overhead of JSON key repetition at
-          that volume is significant. Avro's compact binary format, combined with
-          a Schema Registry that stores schemas centrally, makes Kafka pipelines
-          both efficient and schema-safe.
+          Avro and Kafka are one common pairing: Avro provides compact serialization
+          and schema resolution, while Kafka transports records. JSON, Protobuf and
+          other payload formats can also be used. Event rates, validation, compatibility,
+          buffering and registry integration depend on the actual pipeline.
         </Para>
 
         <SubTitle>When to use Avro</SubTitle>
         <Para>
-          Avro is the right choice for Kafka event payloads, data serialisation between
-          services, and any pipeline where schema evolution is a primary concern.
-          Avro is not the right choice for analytical storage — convert Avro events
-          to Parquet when landing them in a data lake Bronze layer. Avro is for
-          data in motion; Parquet is for data at rest.
+          Avro can suit event payloads, service serialization and file storage when
+          writer/reader schema handling is useful. Parquet can suit selective analytical
+          reads. Avro can also be stored as files, and streaming systems can write
+          Parquet in batches; neither format belongs exclusively to motion or rest.
         </Para>
       </section>
 
@@ -874,11 +871,10 @@ WHY THIS MATTERS:
         </div>
 
         <Para>
-          ORC is Apache Hive's columnar format — created at the same time as Parquet
-          and with very similar goals. ORC is the default format in the Hive ecosystem
-          and is heavily used in Amazon EMR, Apache Hive, and legacy Hadoop-based
-          data platforms. If you join a company with an older big data stack built
-          on Hive, you will work with ORC.
+          ORC is a columnar format developed for Hive and Hadoop workloads.
+          It supports indexed reads, compression and nested types, and remains
+          relevant in systems that support it. Actual defaults and usage depend on
+          the engine, table configuration and deployment.
         </Para>
 
         <SubTitle>ORC vs Parquet — the practical differences</SubTitle>
@@ -899,34 +895,29 @@ WHY THIS MATTERS:
           keys={['dim', 'parquet', 'orc']}
           rows={[
             { dim: 'Origin', parquet: 'Twitter + Cloudera (2013)', orc: 'Hortonworks + Facebook for Hive (2013)' },
-            { dim: 'Default in', parquet: 'Spark, Databricks, dbt, Athena, BigQuery, Snowflake', orc: 'Apache Hive, Amazon EMR (Hive mode), Presto (Hive tables)' },
-            { dim: 'Compression', parquet: 'Snappy (default), GZIP, ZSTD, LZO', orc: 'ZLIB (default), Snappy, LZO — ORC ZLIB often gives better ratios than Parquet Snappy' },
-            { dim: 'Predicate pushdown', parquet: 'Row group level (min/max statistics)', orc: 'Stripe level + row index (more granular, sometimes faster for highly selective filters)' },
-            { dim: 'ACID transactions', parquet: 'Via Delta Lake or Iceberg (not native)', orc: 'Native in Hive with ORC — INSERT, UPDATE, DELETE supported in Hive tables' },
+            { dim: 'Ecosystem', parquet: 'Supported by many Spark and cloud analytics tools', orc: 'Supported by Hive and other compatible analytics engines' },
+            { dim: 'Compression', parquet: 'Codec depends on writer and configuration', orc: 'Codec depends on writer and configuration; benchmark ratios' },
+            { dim: 'Predicate pushdown', parquet: 'Compatible readers can use available statistics and indexes', orc: 'Compatible readers can use stripe and row indexes' },
+            { dim: 'ACID transactions', parquet: 'Requires a compatible table layer and engine', orc: 'Hive ACID is a table/engine feature, not ORC alone' },
             { dim: 'Bloom filters', parquet: 'Supported (opt-in)', orc: 'Supported and widely used' },
-            { dim: 'Nested types', parquet: 'Excellent — designed for deeply nested schemas', orc: 'Good — handles nesting but Parquet is more flexible' },
-            { dim: 'Best ecosystem', parquet: 'Cloud-native, Spark-first, modern lakehouse', orc: 'Hive, legacy Hadoop, Amazon EMR Hive tables' },
+            { dim: 'Nested types', parquet: 'Supports nested schemas; check reader interoperability', orc: 'Supports nested types; check reader interoperability' },
+            { dim: 'Ecosystem fit', parquet: 'Common in cloud analytics and lakehouse tables', orc: 'Common in Hive and supported by additional tools' },
           ]}
         />
 
         <Callout type="tip">
-          <strong>The practical rule for 2026:</strong> if you are building a new data
-          pipeline or data lake from scratch, use Parquet. Parquet has broader ecosystem
-          support, is the default in every modern tool, and is what the industry is
-          converging on. Choose ORC only when you are working in a Hive or legacy
-          Hadoop environment where ORC is already the standard, or when your analysis
-          shows ORC's compression or predicate pushdown performs better for your
-          specific workload.
+          <strong>Practical choice:</strong> consider Parquet and ORC alongside other
+          supported formats. Verify the tools and table features you actually need,
+          then compare representative read, write, storage and maintenance costs.
+          Existing standards are important, but ORC is not limited to legacy systems.
         </Callout>
 
         <SubTitle>When to use ORC</SubTitle>
         <Para>
-          ORC is the right choice when working with Hive tables, Apache Hive on EMR,
-          or any environment where ORC is the established standard. For new projects
-          on AWS, Azure, or GCP with Spark or Databricks, Parquet is the default choice.
-          The performance difference between ORC and Parquet for most analytical
-          workloads is small enough that ecosystem compatibility matters more than
-          raw performance.
+          ORC can be a good fit for Hive tables or other systems that support it.
+          Parquet can also be a strong choice for compatible analytics stacks.
+          Compare ecosystem support and measured workload behavior rather than
+          assuming either format always wins.
         </Para>
       </section>
 
@@ -954,16 +945,16 @@ WHY THIS MATTERS:
           rows={[
             { prop: 'Storage layout', csv: 'Row', json: 'Row', parquet: 'Columnar', avro: 'Row', orc: 'Columnar' },
             { prop: 'Human readable', csv: '✓ Yes', json: '✓ Yes', parquet: '✗ Binary', avro: '✗ Binary', orc: '✗ Binary' },
-            { prop: 'Has schema', csv: 'Informal (header)', json: 'Self-describing', parquet: '✓ Embedded in file', avro: '✓ Embedded + Registry', orc: '✓ Embedded in file' },
-            { prop: 'Schema evolution', csv: 'None', json: 'Flexible (no enforcement)', parquet: 'Add columns safely', avro: 'Formal rules + Registry', orc: 'Add columns safely' },
+            { prop: 'Has schema', csv: 'External contract / optional header', json: 'Structure plus optional external schema', parquet: 'Embedded in file', avro: 'Container header or message schema convention', orc: 'Embedded in file' },
+            { prop: 'Schema evolution', csv: 'Contract and reader dependent', json: 'Contract and reader dependent', parquet: 'Reader / table layer dependent', avro: 'Writer/reader resolution; registry optional', orc: 'Reader / table layer dependent' },
             { prop: 'Supports nesting', csv: '✗ No', json: '✓ Yes (native)', parquet: '✓ Yes', avro: '✓ Yes', orc: '✓ Yes' },
-            { prop: 'Compression', csv: 'Low (gzip external)', json: 'Low (gzip external)', parquet: 'Very high (column-level)', avro: 'Medium (block-level)', orc: 'Very high (column-level)' },
-            { prop: 'Read speed (analytics)', csv: 'Slow', json: 'Slow', parquet: 'Very fast', avro: 'Slow', orc: 'Very fast' },
-            { prop: 'Write speed (streaming)', csv: 'Fast', json: 'Fast', parquet: 'Slow (must buffer)', avro: 'Very fast', orc: 'Slow (must buffer)' },
-            { prop: 'Predicate pushdown', csv: '✗ No', json: '✗ No', parquet: '✓ Row group stats', avro: '✗ No', orc: '✓ Stripe + row index' },
-            { prop: 'Splittable (Spark)', csv: 'Only with codec', json: 'NDJSON only', parquet: '✓ Row groups', avro: '✓ Data blocks', orc: '✓ Stripes' },
+            { prop: 'Compression', csv: 'External codec option', json: 'External codec option', parquet: 'Page codec / encoding options', avro: 'Container block codec options', orc: 'Compression and encoding options' },
+            { prop: 'Read speed (analytics)', csv: 'Workload and engine dependent', json: 'Workload and engine dependent', parquet: 'Column projection can help', avro: 'Record layout; benchmark', orc: 'Column projection can help' },
+            { prop: 'Write speed (streaming)', csv: 'Depends on producer and framing', json: 'Depends on producer and framing', parquet: 'Writers generally batch files', avro: 'Record serialization or container blocks', orc: 'Writers generally batch files' },
+            { prop: 'Predicate pushdown', csv: 'Engine and layout dependent', json: 'Engine and layout dependent', parquet: 'Available statistics / reader dependent', avro: 'Engine and layout dependent', orc: 'Stripe / row indexes where supported' },
+            { prop: 'Splittability', csv: 'Reader, dialect and codec dependent', json: 'Framing, reader and codec dependent', parquet: 'Row groups where supported', avro: 'Container blocks where supported', orc: 'Stripes where supported' },
             { prop: 'Best use case', csv: 'Data exchange, exports', json: 'APIs, events, configs', parquet: 'Data lake storage, analytics', avro: 'Kafka streaming, CDC', orc: 'Hive tables, legacy Hadoop' },
-            { prop: 'Typical size vs CSV', csv: '1×', json: '1.5–2×', parquet: '0.1–0.3×', avro: '0.5–0.7×', orc: '0.1–0.3×' },
+            { prop: 'Size vs CSV', csv: 'Baseline for a chosen sample', json: 'Measure with equivalent data', parquet: 'Measure with equivalent data', avro: 'Measure with equivalent data', orc: 'Measure with equivalent data' },
           ]}
         />
       </section>
@@ -973,16 +964,17 @@ WHY THIS MATTERS:
       {/* ── Part 08 — Storage Size Reality ───────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 08 — Storage Cost Reality" />
-        <SectionTitle>Real Storage Numbers — What Each Format Actually Costs</SectionTitle>
+        <SectionTitle>Illustrative Storage Numbers — How to Compare Costs</SectionTitle>
 
         <Para>
-          These are real-world compression ratios from a 100 million row orders
-          dataset representative of what you would see in production. The differences
-          are not marginal — they directly translate to cloud storage bills.
+          The earlier lesson gave the following 100-million-row sizes without a
+          dataset, measurement method, writer settings or source. Retain them as
+          hypothetical arithmetic inputs, not production benchmarks. Actual size
+          depends on the records, encoding, compression and file layout.
         </Para>
 
         <SubSubTitle>Uncompressed and compressed size, by format</SubSubTitle>
-        <CodeBox label="100 million order records — size by format">{`Dataset: 100M orders, 12 columns
+        <CodeBox label="Hypothetical 100 million order records — not measured sizes">{`Illustrative dataset: 100M orders, 12 columns
   order_id, customer_id, restaurant_id, city, category,
   amount, quantity, status, payment_method, created_at,
   delivered_at, promo_code (50% null)
@@ -993,14 +985,14 @@ CSV                 ~38 GB          ~9 GB (gzip)        Baseline
 JSON (NDJSON)       ~72 GB          ~14 GB (gzip)       Key names repeated
 Avro                ~22 GB          ~11 GB (snappy)     Compact binary,
                                                          no key repetition
-Parquet             N/A (always     ~4.2 GB (snappy)    Columnar + per-column
-                     compressed)    ~2.8 GB (zstd)       encoding + compression
-ORC                 N/A             ~3.9 GB (zlib)      Similar to Parquet,
+Parquet             not specified   ~4.2 GB (snappy)    Columnar encoding
+                                    ~2.8 GB (zstd)      and optional compression
+ORC                 not specified   ~3.9 GB (zlib)      Columnar encoding,
                                     ~3.1 GB (snappy)     slightly different
                                                          compression tradeoffs`}</CodeBox>
 
-        <SubSubTitle>What that difference costs at S3 pricing, and how it scales</SubSubTitle>
-        <CodeBox label="Storage cost at scale, CSV vs Parquet">{`COST AT AWS S3 STANDARD PRICING (~$0.023/GB/month):
+        <SubSubTitle>What the hypothetical sizes cost under an assumed rate</SubSubTitle>
+        <CodeBox label="Illustrative storage-only arithmetic — not a current price quote">{`ASSUMED RATE: $0.023 per decimal GB per month, for illustration only:
   CSV (gzip):    9.0 GB × $0.023 = $0.21/month
   JSON (gzip):   14.0 GB × $0.023 = $0.32/month
   Avro (snappy): 11.0 GB × $0.023 = $0.25/month
@@ -1008,14 +1000,21 @@ ORC                 N/A             ~3.9 GB (zlib)      Similar to Parquet,
   Parquet (zstd):   2.8 GB × $0.023 = $0.064/month
 
 At 1 BILLION rows (10× scale) — annual cost difference:
-  CSV (gzip):     ~$2.10/month → ~$25/year
-  Parquet (zstd): ~$0.64/month → ~$8/year
+  CSV (gzip):     $2.07/month → $24.84/year
+  Parquet (zstd): $0.644/month → $7.728/year
 
 At 100 BILLION rows (1000× scale) — annual cost difference:
-  CSV (gzip):     ~$2,520/year
-  Parquet (zstd): ~$770/year
+  CSV (gzip):     $2,484/year
+  Parquet (zstd): $772.80/year
 
-Format choice is a cost decision as much as a performance decision.`}</CodeBox>
+Assumes size scales linearly and remains stored all year. Excludes
+requests, retrieval, transfer, compute, conversion, replication and
+overlapping copies. Actual rates, units, tiers and regions vary.`}</CodeBox>
+        <Para>
+          Check current <a href="https://aws.amazon.com/s3/pricing/">AWS S3 pricing</a>
+          {' '}and the relevant query-engine pricing for your region, storage class,
+          usage and billing units. The assumed rate above is not a current quote.
+        </Para>
 
         <SubTitle>The format decision for each layer in Medallion Architecture</SubTitle>
 
@@ -1034,32 +1033,33 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
             },
             {
               layer: 'Bronze',
-              format: 'Parquet (partitioned by date)',
-              why: 'Convert from landing format to Parquet for efficient storage and query. Add metadata. Partition by date for fast time-range scans.',
+              format: 'Original format or a derived table, depending on design',
+              why: 'Preserve source data and metadata as needed; use a compatible columnar representation when measurements justify it.',
             },
             {
               layer: 'Silver',
               format: 'Parquet or Delta Lake (Parquet + transaction log)',
-              why: 'Cleaned and structured data. Delta Lake adds ACID transactions, time travel, and safe UPDATE/DELETE for GDPR compliance.',
+              why: 'Cleaned and structured data. A compatible table format can add transaction and history features; retention and deletion obligations need separate review.',
             },
             {
               layer: 'Gold',
               format: 'Parquet in data lake or native warehouse tables',
-              why: 'Aggregated metrics. Load to warehouse (Snowflake/BigQuery) for fast SQL. Keep Parquet copy in lake for backup and Spark access.',
+              why: 'Aggregated metrics can be stored in a warehouse or lake table. Design backup, retention and access independently of file format.',
             },
             {
               layer: 'Kafka Topics (streaming)',
-              format: 'Avro + Schema Registry',
-              why: 'Event streaming requires compact binary with schema evolution guarantees. Avro is the industry standard for Kafka payloads.',
+              format: 'Avro, Protobuf, JSON or another agreed encoding',
+              why: 'Choose payload format, validation, compatibility and optional registry integration for the producer and consumers.',
             },
           ]}
         />
 
         <TryThis>
           Estimate the size of your own team's largest CSV or JSON dataset still
-          sitting in the lake. Using this Part's ratios (Parquet at roughly 0.1–0.3×
-          CSV size), project what converting it to Parquet would save annually in
-          storage cost alone — before even counting the query-cost savings.
+          sitting in the lake. Convert a representative, permitted sample using
+          documented settings, then measure sizes and actual queries. Estimate storage,
+          query, conversion and parallel-run costs using current regional pricing.
+          State sample limits and do not assume the illustrative ratios above apply.
         </TryThis>
       </section>
 
@@ -1073,23 +1073,23 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
         {[
           {
             wrong: '"CSV is fine to keep in the data lake — storage is cheap"',
-            right: 'Part 02\'s "when to use CSV" guidance and Part 08\'s cost numbers both say the opposite: CSV in the lake costs 3–10× more in storage than Parquet at scale, and the query-cost side (full scans, no predicate pushdown) is usually the bigger expense. "Cheap per GB" ignores both the size multiplier and the compute cost of querying it.',
+            right: 'Keeping source CSV may support audit or replay, but analytical storage and scans can have costs. Compare measured data, query patterns, retention requirements and the cost of a derived columnar copy.',
           },
           {
             wrong: '"JSON and Parquet are basically interchangeable — they\'re both just files in the lake"',
-            right: 'Part 03\'s key-repetition breakdown and Part 08\'s size comparison show JSON runs 3–5× larger than Parquet for the same data, with none of Parquet\'s predicate pushdown. The file format determines both storage cost and query speed — it is not an implementation detail.',
+            right: 'JSON and Parquet have different representations and access patterns. Repeated keys and column projection can matter, but the unsourced size examples are hypothetical. Benchmark equivalent records and reader settings.',
           },
           {
             wrong: '"Avro is strictly worse than Parquet since Parquet is faster for analytics"',
-            right: 'Part 05 and Interview Prep Q2 are explicit that Avro\'s row orientation is precisely what makes it fit Kafka\'s one-record-at-a-time write pattern — Parquet requires buffering thousands of rows before writing, which is incompatible with streaming. "Faster for analytics" and "wrong tool for the job" are different claims.',
+            right: 'Avro can be useful for schema-based record serialization, while Parquet can be useful for selective analytical reads. Streaming systems can write columnar files in batches, and other event encodings are possible.',
           },
           {
             wrong: '"Parquet\'s schema evolution means old and new files get automatically reconciled into one clean schema"',
-            right: 'This lesson\'s Error Library ("47 columns but dbt model expects 52") and Part 04\'s schema evolution note both show the real behavior: old files simply return NULL for columns that didn\'t exist when they were written. Nothing is backfilled automatically — the dbt model has to handle the NULLs explicitly with COALESCE.',
+            right: 'Compatible readers or table layers may reconcile schemas and return NULL for fields absent from old files, but others need explicit configuration or fail. Nothing is automatically backfilled; apply a default only if the business meaning supports it.',
           },
           {
             wrong: '"ORC is obsolete now that Parquet has won"',
-            right: 'Part 06\'s comparison table and Callout are explicit that ORC remains the right default in Hive and legacy Hadoop environments, and its ZLIB compression sometimes out-performs Parquet\'s Snappy. The practical rule is "use Parquet for new projects," not "ORC is dead" — ecosystem fit still decides the choice in existing Hive shops.',
+            right: 'ORC remains supported in Hive and other engines. Compare compatible features, actual workload performance and existing operating practices; neither format is automatically the right choice for every project.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1111,7 +1111,7 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>Migrating a CSV Data Lake to Parquet — A Real Scenario</SectionTitle>
+        <SectionTitle>Migrating a CSV Data Lake to Parquet — A Hypothetical Scenario</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1124,11 +1124,13 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — E-commerce Company · Cost and Performance Review
+            Fictional scenario — E-commerce Company · Cost and Performance Review
           </div>
 
           <Para>
-            You join a 3-year-old e-commerce company as their second data engineer.
+            In this fictional exercise, you join a 3-year-old e-commerce company
+            as their second data engineer. The numbers below are invented teaching
+            inputs, not an observed company result or a typical benchmark.
             The data lake on S3 contains 3 years of data — all stored as gzip-compressed
             CSV files. Total size: 4.2 TB. Monthly S3 cost: $97. Monthly Athena query
             cost (pay-per-TB-scanned): $840. The analytics team runs 200+ queries per
@@ -1144,24 +1146,35 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
 
           <Para>
             <strong>The migration plan you propose:</strong> Convert all historical
-            CSV files to Parquet, partitioned by date. Run both formats in parallel
-            for one month while validating row counts and checksums match. Switch
-            all queries to Parquet. Decommission CSV after 90 days.
+            CSV files to Parquet, using date partitioning if the workload supports it.
+            Run both formats in parallel while validating row counts, keys, nulls and
+            canonicalized record-level checksums; raw CSV and Parquet file checksums
+            cannot match because their bytes differ. Review retention and rollback
+            before switching queries or retiring source files.
           </Para>
 
           <Para>
             <strong>The results after migration:</strong> S3 storage drops from
             4.2 TB to 680 GB — a 6.2× reduction. Monthly S3 cost drops from $97
             to $16. Monthly Athena cost drops from $840 to $62. Dashboard refresh
-            time drops from 8–12 minutes to 45–90 seconds. Total annual saving:
-            approximately $10,500 in cloud costs. Migration effort: two weeks.
+            time drops from 8–12 minutes to 45–90 seconds. The illustrative
+            recurring difference is ($97 − $16 + $840 − $62) × 12 = $10,308 per
+            year, before migration, parallel-run and other costs. The fictional
+            migration effort is two weeks.
           </Para>
 
           <Para>
-            This is not an unusual outcome. Parquet migrations at companies still
-            using CSV in their data lake typically produce 5–10× storage reduction
-            and 10–20× query performance improvement. Format choice is one of the
-            highest-leverage decisions a data engineer makes.
+            These values do not establish typical migration outcomes. Test a
+            representative sample and record data equivalence, bytes scanned,
+            latency distribution, costs, risks and rollback criteria.
+          </Para>
+          <Para>
+            For a sourced example, an <a href="https://careersatdoordash.com/blog/2022-summer-intern-projects-article-3/">April 4, 2023 DoorDash engineering article</a>
+            {' '}describes a 2022 project that wrote revenue-platform events as
+            schema-defined Parquet so teams could query them in Spark notebooks
+            without decoding the previous encoded JSON representation. This is
+            a dated project account, not evidence that JSON is generally unqueryable
+            or that the architecture is unchanged today.
           </Para>
         </div>
       </section>
@@ -1176,25 +1189,25 @@ Format choice is a cost decision as much as a performance decision.`}</CodeBox>
         {[
           {
             q: 'Q1. Why is Parquet significantly faster than CSV for analytical queries, even when both are stored on the same hardware?',
-            a: `Parquet is faster than CSV for analytics for two reasons that work together multiplicatively.
+            a: `Parquet can be faster than CSV for some analytical workloads because column projection and statistics can reduce the data a compatible reader needs.
 
-The first is columnar storage. CSV stores all columns for a row together. When a query needs only two columns from a 20-column table, CSV must read all 20 columns for every row just to extract the two needed. Parquet stores each column separately — only the two queried columns are read from disk. For a 100-million-row table, this reduces I/O by 90%.
+The first is columnar storage. CSV stores fields by record, so a reader usually parses the relevant records to find desired fields. Parquet organizes column chunks so a compatible reader can avoid unneeded chunks. A two-of-twenty column count does not prove a 90% byte reduction: column widths, compression and metadata vary.
 
-The second is predicate pushdown using column statistics. Parquet's file footer stores the minimum and maximum value for every column in every row group (a chunk of ~100,000 rows). Before reading any data, a query engine reads the footer and identifies which row groups cannot possibly contain matching rows. A filter on city = 'Seattle' can skip entire row groups where min_city > 'Seattle' or max_city < 'Seattle', without reading those rows at all.
+The second is predicate pushdown using available column statistics. A compatible engine may use valid row-group min/max values to skip groups that cannot match a filter. Row-group sizes, statistics, comparisons and reader support vary; overlapping ranges can prevent pruning.
 
-Combined, these two mechanisms mean a query that reads 50 GB of CSV might read only 300 MB of Parquet — the same query, the same data, the same hardware, 160× less I/O. Less I/O means faster query completion and lower cost in cloud environments that charge per byte scanned.`,
+An illustrative 50 GB versus 300 MB comparison is approximately 167 times fewer bytes, but it is not a measured result or a runtime guarantee. Benchmark equivalent data, filters, caching, scanned bytes, elapsed time and costs.`,
           },
           {
             q: 'Q2. Why would you choose Avro over Parquet for a Kafka pipeline, even though Parquet is generally the better format?',
-            a: `This is a question about choosing the right tool for the right job rather than picking an absolute winner.
+            a: `This is a question about choosing the right tool for the right job rather than picking an absolute winner. A Kafka producer can serialize individual records using Avro, JSON, Protobuf or another agreed encoding.
 
-Parquet is a columnar format optimised for reading many rows of a few columns — analytical queries. Writing Parquet requires buffering a complete row group (typically 100,000–1,000,000 rows) before writing, because the columnar layout requires all values for a column to be stored together. This batching is incompatible with streaming — you cannot write a Kafka event to Parquet as it arrives without buffering thousands of events first.
+Parquet is a columnar file format optimized for selective analytical reads. Streaming applications can write Parquet using file writers and buffering or rolling policies; the resulting file latency, size and resources depend on configuration. It is not incompatible with streaming.
 
-Avro is a row-oriented binary format that writes individual records immediately, one at a time, with no buffering requirement. Each event arriving in Kafka is serialised to Avro and sent — the latency added by serialisation is microseconds. This matches the real-time nature of event streaming.
+Avro supports record serialization and schema resolution. Producers and brokers can still buffer or batch records; latency depends on the system and cannot be inferred from the format alone.
 
-Additionally, Avro has formal schema evolution semantics with a Schema Registry, which solves the practical problem of multiple producer and consumer teams changing their schemas at different times without coordinating every deployment.
+Avro's writer/reader schema rules can help teams manage changes. A registry can enforce configured compatibility at registration, but does not replace consumer testing or coordination.
 
-The typical pattern in production: events flow through Kafka as Avro, Kafka consumers read them and write to a data lake landing zone as NDJSON or Avro files, and a batch pipeline converts those files to Parquet for the Bronze layer. Avro handles the streaming; Parquet handles the storage.`,
+One possible pattern is Avro events in Kafka, a retained raw landing format, and Parquet files for an analytical table. Other combinations are valid; select and test the actual boundaries.`,
           },
           {
             q: 'Q3. What is schema evolution and why does it matter for a long-running data pipeline?',
@@ -1202,21 +1215,21 @@ The typical pattern in production: events flow through Kafka as Avro, Kafka cons
 
 In a real data pipeline, schema changes are inevitable. A development team adds a new field to their API response. A business requirement changes and a new column is needed. A field that was always required is now optional. These changes happen continuously over a multi-year pipeline lifetime.
 
-Without schema evolution support, every schema change requires a migration — rewrite all existing data in the new format and update all consumers simultaneously. This is expensive, risky, and often requires coordinated downtime across multiple teams.
+Without an agreed compatibility strategy, some schema changes require coordinated consumer updates, transformations or historical backfills. Whether a rewrite or downtime is needed depends on the change and system design.
 
-With schema evolution support, the handling depends on the format. Parquet allows adding new columns — old files that lack the new column return NULL when read by new code expecting the column. Avro allows adding fields with default values, removing fields with defaults, and widening types — governed by compatibility rules enforced by a Schema Registry.
+With schema evolution support, handling depends on the format and reader. A compatible Parquet reader or table layer may reconcile old files and supply NULL for an absent optional column; other configurations may need explicit merging or fail. Avro resolves writer and reader schemas using rules for defaults, types and aliases. A configured registry can check schemas, but is not required for the format.
 
-For a long-running pipeline that has processed 3 years of historical data, schema evolution determines whether a new business requirement means "add a column in dbt and new records have the value automatically" or "reprocess 3 years of data at significant cost and time." Getting format choice and schema evolution strategy right at the start of a pipeline avoids enormously expensive rewrites later.`,
+For a long-running pipeline with three years of history, a new field may be available only in new source records. Whether old values can be derived, left missing or must be backfilled depends on the business meaning and available source data. A dbt model cannot invent absent source values. Planning and testing compatibility can reduce unnecessary rewrites.`,
           },
           {
             q: 'Q4. A CSV file from a vendor is causing your pipeline to fail intermittently. What are the five most likely causes you would check first?',
-            a: `CSV's lack of enforcement makes it the most common source of intermittent pipeline failures when the data comes from an external vendor you do not control.
+            a: `            CSV's lack of built-in type enforcement can cause intermittent failures when the producer's contract or data changes. Investigate rather than assuming it is the most common cause.
 
-The first thing I check is the row count and column count. A row with more or fewer columns than the header causes most CSV parsers to either crash or silently produce NULLs depending on configuration. I run a quick check: count the delimiters per line and flag rows that differ from the header count.
+The first thing I check is logical record and field counts using a CSV parser configured for the vendor's dialect. Quoted delimiters and embedded newlines make counting commas or physical lines unreliable. Decide how to report malformed records.
 
-The second is null representation. The vendor may use different null indicators on different days or in different fields — empty string, N/A, NULL, -1, 0, or the literal word "null". My parser's null value configuration must cover all of them. I scan the file for any non-numeric values in numeric columns.
+The second is null representation. Ask which markers are allowed for each field; empty strings, N/A or NULL may be markers, while -1 or 0 can be legitimate numbers. Configure only agreed markers and validate numeric fields.
 
-The third is encoding. If the vendor changes their export system, the encoding can silently change from UTF-8 to latin-1. Files with accented characters, special currency symbols like €, or regional language content will parse incorrectly or crash with UnicodeDecodeError. I read the first 100 bytes with chardet to detect the encoding before passing to the parser.
+The third is encoding. An export can change from UTF-8 to another encoding. Obtain the declared encoding, validate decoding and investigate failures. Detection tools are heuristics, not proof; a 100-byte sample may be insufficient.
 
 The fourth is line endings. Windows systems produce \r\n; Unix produces \n. Some CSV parsers handle both; others do not. A vendor who changes their export system from Windows to Linux (or vice versa) silently changes the line ending. I add universal newline mode to my reader.
 
@@ -1224,19 +1237,19 @@ The fifth is the header row. Some vendors include the header row in some exports
           },
           {
             q: 'Q5. Your data lake has 5 years of historical data stored as CSV. A new analyst joins and complains that her queries take 20 minutes. What is the root cause and what is your solution?',
-            a: `The root cause is a combination of the row-oriented CSV format requiring full file scans for analytical queries, and the lack of partitioning meaning every query scans all 5 years of data regardless of the date range it needs.
+            a: `            The root cause is not established by query duration alone. Inspect the query plan, filters, file layout, scanned bytes, resource use, concurrency and source statistics before attributing the delay.
 
-Analytical queries are almost always either column-selective (read 3 of 20 columns) or time-selective (read last 30 days of 5 years) or both. CSV supports neither optimisation — it must scan all columns for all rows in all files every time.
+            Some queries are column-selective or time-selective. A compatible engine can prune partitions independently of whether files are CSV or Parquet; Parquet may also allow column and row-group pruning when the layout and reader support it.
 
 My solution has three components, in priority order.
 
-First, convert all historical CSV files to Parquet with Hive-style date partitioning. This is the highest-leverage single change. A query that previously scanned 4 TB of CSV files will now scan 300 GB of Parquet files (columnar) and, if it has a date filter, as little as 8 GB (partitioning). I would target a 10–20× query speedup from this change alone.
+First, benchmark a representative sample in Parquet with a suitable partition strategy. Compare logically equivalent results, bytes scanned, elapsed time and total costs against the CSV baseline. Do not promise that 4 TB becomes 8 GB or that a specific speedup will occur.
 
-Second, add partitioning properly. Files should be stored at paths like s3://bucket/orders/date=2026-03-17/ so that query engines like Athena and Spark can skip entire date partitions based on WHERE clauses. Without partitioning, even Parquet files require scanning everything.
+Second, if date filtering is common, consider paths such as s3://bucket/orders/date=2026-03-17/ and register partitions as the engine requires. Confirm pruning with a relevant filter and query plan. Parquet may also use column and row-group pruning without directory partitions.
 
-Third, for the most frequently run queries, create materialised aggregate tables in the Gold layer — pre-computed summaries at daily or weekly grain that analysts can query in seconds rather than scanning raw records. If the analyst runs the same revenue-by-city query every morning, that should be a pre-computed Gold table that refreshes nightly, not a live query over 5 years of raw data.
+Third, evaluate materialized aggregates for frequently run queries, considering freshness, cost and correctness. Revenue-by-city may benefit from a daily summary if its grain and refresh requirements fit.
 
-I would present this to the analyst as a two-week migration project with measurable before-and-after benchmarks to demonstrate the improvement.`,
+I would present an incremental migration plan with validation, access controls, rollback and measured before-and-after results. Duration and benefit depend on the environment.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1266,20 +1279,20 @@ I would present this to the analyst as a two-week migration project with measura
             a: 'This lesson\'s Error Library shows the "Unable to infer schema" exception that results — the path is wrong, the upstream pipeline wrote nothing, or files with conflicting schemas are mixed together. A quick `aws s3 ls --recursive | grep .parquet` before debugging further saves time chasing the wrong cause.',
           },
           {
-            q: 'Removing or renaming an Avro field without a default value and expecting the Schema Registry to allow it',
-            a: 'This lesson\'s Error Library shows exactly this rejection — the Schema Registry is enforcing the backward-compatibility rules from Part 05, not malfunctioning. Evolve schemas additively: add a default to a field before removing it, or add a new field alongside an old one rather than renaming in place.',
+            q: 'Removing or renaming an Avro field without checking compatibility first',
+            a: 'Registry compatibility depends on the configured direction, previous schemas and the proposed change. Inspect the compatibility response and test actual writer/reader combinations; a staged change or alias may help, but adding a default immediately before removal is not a universal fix.',
           },
           {
-            q: 'Storing Parquet files without date partitioning and expecting a WHERE clause to prune automatically',
-            a: 'This lesson\'s Error Library shows a $20.48 Athena query that scanned 4.2 TB for a 7-day filter — with no date-partitioned paths, there\'s nothing for the engine to prune against no matter how selective the WHERE clause looks. Predicate pushdown on row-group statistics (Part 04) and partition pruning are separate mechanisms; you need both.',
+            q: 'Assuming a date filter always prunes Parquet files without checking the plan',
+            a: 'A large scan for a seven-day filter can have several causes. Partition pruning and Parquet row-group pruning are separate mechanisms; either may help depending on layout, filter, metadata and engine support. Inspect the query plan and scanned bytes.',
           },
           {
-            q: 'Writing large Parquet or ORC files directly to their final path instead of write-then-atomic-rename',
-            a: 'This lesson\'s Error Library shows a "Malformed ORC file footer" error from a write that was interrupted mid-file — since both formats store their index in a footer written last, a partial write has no usable footer at all. Write to a temporary key and move it to the final path only once the write completes.',
+            q: 'Publishing incomplete Parquet or ORC output without a supported commit protocol',
+            a: 'An incomplete file can have an unreadable footer. Use the engine and storage system\'s supported commit or table-publication mechanism, validate outputs and make readers observe only committed data. An S3 copy followed by deletion is not an atomic multi-object rename.',
           },
           {
             q: 'Treating NULLs in old Parquet files after a schema change as a bug rather than expected behavior',
-            a: 'This lesson\'s Error Library shows a dbt model expecting 52 columns getting NULLs for 5 of them from older files with only 47 — Part 04 is explicit that this is Parquet schema evolution working correctly, not corruption. Handle it with COALESCE and sensible defaults in the transformation, or backfill old files through the new pipeline logic if uniform NULLs are unacceptable.',
+            a: 'A compatible configured reader may return NULL for fields absent from older files, but other readers can fail or need schema reconciliation. Investigate the source and contract; use COALESCE only when a default has the correct business meaning, or plan a validated backfill.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1302,28 +1315,28 @@ I would present this to the analyst as a two-week migration project with measura
         {[
           {
             error: `Spark AnalysisException: Unable to infer schema for Parquet. It must be specified manually.`,
-            cause: 'Spark is trying to read a Parquet directory that either contains no .parquet files (the path is wrong or the upstream pipeline did not write anything), or contains Parquet files with conflicting schemas written by different pipeline versions. Spark cannot reconcile the schemas automatically in this case.',
-            fix: 'Verify the S3/ADLS path contains actual .parquet files: aws s3 ls s3://bucket/path/ --recursive | grep .parquet. If files exist but have schema conflicts, use spark.read.option("mergeSchema", "true").parquet("path") to merge compatible schemas. If schemas are incompatible, identify when the schema changed, separate old and new files into different directories, and read them separately before unioning with a common schema.',
+            cause: 'One possible cause is that Spark found no readable Parquet files at the path. Permissions, filters, empty outputs and different schema errors also need investigation; the message alone does not establish a conflicting schema.',
+            fix: 'Verify the path, permissions, input files and writer output. For S3, an appropriate aws s3 ls command can help inspect the prefix. If files exist and schema reconciliation is needed, test spark.read.option("mergeSchema", "true").parquet("path") for compatible schemas. Investigate incompatible types separately; merging is not guaranteed to resolve them.',
           },
           {
             error: `ConfluentSchemaRegistryException: Schema being registered is incompatible with an earlier schema for subject "orders-value"`,
-            cause: 'A Kafka producer is attempting to register a new Avro schema that violates the backward compatibility rules configured for that topic in the Schema Registry. This typically happens when a developer removes a field without a default value, renames a field, or changes a field\'s type — all of which are breaking changes for existing consumers.',
-            fix: 'The Schema Registry is doing its job — preventing a breaking change from reaching production consumers. Do not bypass it. Review the schema diff: which field changed? If a field was removed, add a default value to it first and deploy, then remove it in a second schema version. If a field type changed, add a new field with the new type alongside the old field, migrate consumers to use the new field, then remove the old field. Always evolve schemas additively.',
+            cause: 'A proposed schema is incompatible with the configured subject policy and the relevant prior schema versions. Whether removal, renaming or a type change is allowed depends on direction, field defaults, aliases, format and configuration.',
+            fix: 'Inspect the subject compatibility mode and schema diff, then test the actual old/new writer and reader combinations. Coordinate a staged migration if needed; adding a new field, retaining an old one or using a supported alias may be options. Registration checks do not prove every consumer or semantic change is safe.',
           },
           {
             error: `Athena query scanned 4.2 TB and cost $20.48 for a query that should only need last 7 days of data`,
-            cause: 'The Parquet files in S3 are not partitioned by date, so Athena has no way to skip historical data. Even though the query has WHERE created_date >= CURRENT_DATE - 7, Athena must scan all files to find matching rows because there are no partition directories to prune. This is the classic "partition pruning not working" problem.',
-            fix: 'Repartition the data using Hive-style date partitioning: store files at s3://bucket/orders/date=2026-03-17/ instead of s3://bucket/orders/. Recreate the Athena table with PARTITIONED BY (date STRING) and run MSCK REPAIR TABLE to discover existing partitions. For new data, the pipeline must write to the correct partition path. Verify partition pruning is working by checking the "Data scanned" metric in the Athena console — it should drop dramatically for date-filtered queries.',
+            cause: 'Missing partition pruning is one possible cause. Incorrect filters, unregistered partitions, broad row-group statistics, file layout or the query itself may also affect scanning. The $20.48 figure is illustrative, not a current pricing quote.',
+            fix: 'Inspect the table definition, partition keys, query plan, filters and scan metrics. If date partitioning fits, use an appropriate layout and catalog registration such as Hive-style paths and supported partition discovery. Filter the actual partition key and measure the result; do not assume a particular reduction.',
           },
           {
             error: `ORC file: java.io.IOException: Malformed ORC file footer. Cannot read file.`,
-            cause: 'An ORC file is corrupt — the file was partially written when the writing process was interrupted (cluster failure, spot instance termination, out-of-disk error during write). Unlike row formats where partial files might be parseable, ORC stores its index and statistics in a footer written at the end. A file that did not finish writing has no footer and cannot be read.',
-            fix: 'Delete the corrupt file and re-run the pipeline step that wrote it. To prevent this: always write ORC/Parquet files to a temporary path first, then rename (move) to the final path atomically once writing is complete. Object stores like S3 support atomic PUT operations — write to a temp key then copy to the final key. This ensures readers never see a partially-written file.',
+            cause: 'A malformed footer can result from an incomplete write, corruption, an incorrect file type or an incompatible reader. The error alone does not identify which cause occurred.',
+            fix: 'Quarantine the affected object under the recovery policy, inspect logs and validate a replacement before publishing it. Use the engine and storage system\'s supported commit protocol or transactional table layer; S3 copy plus delete is not an atomic multi-file rename. Avoid exposing uncommitted outputs and test concurrent-reader behavior.',
           },
           {
             error: `Parquet file has 47 columns but dbt model expects 52 — 5 columns return NULL for all rows after pipeline upgrade`,
-            cause: 'A pipeline was upgraded and the new version writes Parquet files with a different schema than the old version. Old Parquet files have 47 columns. New files have 52. When Spark or Athena reads a mix of old and new files (common during a rolling migration), records from old files return NULL for the 5 new columns that did not exist when they were written.',
-            fix: 'This is Parquet schema evolution working as designed — NULL for missing columns in older files is correct behaviour. For the dbt model: use COALESCE(new_column, default_value) where NULLs from old files should be handled with a default. Update the pipeline documentation to note the schema change date. If NULLs from old files are unacceptable, backfill: reprocess old Parquet files through the new pipeline logic to write them with the new schema. This is expensive but produces a clean uniform schema across all historical data.',
+            cause: 'A schema change is one possible explanation. Compatible configured readers can supply NULL for fields absent from older files, while other readers may need explicit reconciliation or fail. Verify file schemas, reader options and which dates are affected.',
+            fix: 'Document the change and agree what missing historical values mean. Apply COALESCE only when the default is valid; otherwise retain NULL or plan a tested backfill from reliable source data. Validate the result and consider backfill cost, lineage and rollback.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1381,20 +1394,28 @@ print(f"amount={Decimal(rows[0]['amount']):.2f}")`}</WorkshopCode>
           <p>CSV can fit an agreed human-facing export; Avro, Protobuf or validated JSON can fit events; Parquet or ORC can fit analytical files. A transactional lake table also needs a table format and compatible engine. Test both old-reader/new-writer and new-reader/old-writer combinations. Reader defaults, nullable fields and registry compatibility are distinct from simply adding a field to a JSON object.</p>
           <p>Assessment: explain why NDJSON supports simple record streaming, why specialized parsers can stream a large JSON array too, and why compression ratio alone cannot predict query latency.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://docs.python.org/3/library/csv.html">Python CSV dialects</a>, <a href="https://parquet.apache.org/docs/">Apache Parquet</a> and <a href="https://avro.apache.org/docs/current/specification/">Avro specification</a>.</p>
+        <h3>Practice: decide which row groups might match</h3>
+        <p>The following uses simple Python string ordering to illustrate the earlier city example. A range containing Seattle only <em>might</em> match; it does not prove a record exists. Real pruning depends on the engine, valid statistics and the applicable ordering.</p>
+        <WorkshopCode language="python" expectedOutput={"group 1: read\ngroup 2: skip\ngroup 3: read\ngroup 4: skip"}>{`target = "Seattle"
+groups = [("Boston", "Seattle"), ("Chicago", "Miami"),
+          ("Baltimore", "Seattle"), ("Austin", "Miami")]
+for number, (minimum, maximum) in enumerate(groups, start=1):
+    decision = "read" if minimum <= target <= maximum else "skip"
+    print(f"group {number}: {decision}")`}</WorkshopCode>
+        <p>References: <a href="https://docs.python.org/3/library/csv.html">Python CSV dialects</a>, <a href="https://parquet.apache.org/docs/file-format/">Apache Parquet file format</a>, <a href="https://avro.apache.org/docs/1.12.0/specification/">Avro specification</a>, <a href="https://orc.apache.org/docs/">Apache ORC</a>, <a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">schema compatibility</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/copy-object.html">S3 copying and moving</a>, and <a href="https://docs.aws.amazon.com/athena/latest/ug/partitions.html">Athena partitioning</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'The single most important format decision is row-oriented vs columnar. CSV, JSON, and Avro are row-oriented — fast for writing individual records. Parquet and ORC are columnar — fast for reading specific columns across millions of rows. Analytical queries need columnar. Streaming needs row-oriented.',
-        'Parquet achieves its performance through two mechanisms working together: columnar storage (read only the columns a query needs) and predicate pushdown using row group statistics (skip entire chunks of rows that cannot match the filter). Combined, these can reduce I/O by 95%+ versus CSV for typical analytical queries.',
-        'CSV is for data exchange between systems, not for data lake storage. Convert CSV to Parquet at the Bronze layer. Keeping CSV in a data lake for analytical use is expensive in storage, slow in query performance, and produces high cloud query costs.',
-        'JSON is for APIs, events, and configs — not for data lake storage at scale. The key repetition overhead makes JSON 3–5× larger than equivalent Parquet. Convert JSON to Parquet when landing in the Bronze layer. Store as NDJSON (one record per line) in the landing zone to enable streaming reads.',
-        'Avro is the right choice for Kafka event streaming because it writes individual records immediately without buffering, has a compact binary format, and has formal schema evolution semantics enforced by a Schema Registry. Never use Parquet for Kafka payloads — it requires buffering thousands of records before writing.',
-        'ORC and Parquet have very similar performance. Choose Parquet for new cloud-native projects — it has broader ecosystem support (Spark, Databricks, dbt, Athena, BigQuery, Snowflake). Use ORC when working in Hive or legacy Hadoop environments where ORC is already the standard.',
-        'Parquet schema evolution works by adding columns — old files without the new column return NULL when read by new readers. This is correct and expected behaviour. Design your transformations to handle NULLs from old files using COALESCE with appropriate defaults.',
-        'Avro schema evolution requires a Schema Registry in Kafka pipelines. Backward-compatible changes (adding fields with defaults) are safe. Breaking changes (removing required fields, renaming, changing types) are rejected by the Registry. This enforcement is the Registry\'s primary value.',
-        'Partitioning is as important as format choice for query performance. A Parquet file without date partitioning requires scanning all years of data for a last-7-days query. With date partitioning (files stored at date=2026-03-17/ paths), only the relevant date directories are scanned. Always partition by the most common filter column.',
-        'Format choice is a cost decision. At 100 million rows, CSV costs 3× more in S3 storage than Parquet. At 10 billion rows, the annual cost difference between CSV and Parquet can exceed $10,000. Format migrations at companies still using CSV in their data lakes typically produce 5–10× storage reduction and pay back migration effort in weeks.',
+        'Row-oriented and columnar layouts suit different access patterns; analytics and streaming can use multiple formats depending on the engine, workload and contract.',
+        'Parquet projection and statistics can reduce scan work when a reader supports them. Available metadata, data layout and the query affect pruning; value counts are not runtime measurements.',
+        'CSV can support data exchange or raw retention. Agree on dialect, encoding, null markers and type validation; use a CSV parser for quoted delimiters and multiline records.',
+        'JSON can represent nested records and serve APIs, events or raw storage. NDJSON permits independent line-oriented records; actual memory use depends on record size and processing.',
+        'Avro supports record serialization and schema resolution. Kafka supports multiple encodings, and streaming writers can produce Parquet files in batches.',
+        'Parquet and ORC both support columnar analytics. Choose using compatible engines, features, operational needs and representative benchmarks.',
+        'Parquet schema reconciliation depends on the reader or table layer. Some configurations supply NULL for absent fields; validate meaning before substituting defaults or backfilling.',
+        'Avro compatibility depends on writer and reader schemas, defaults, aliases and direction. Registry checks are configurable and optional; they do not replace consumer testing.',
+        'Partition pruning and row-group pruning are distinct. Inspect the table definition, query filters and plan to determine which scan work is actually avoided.',
+        'The storage and migration figures in this lesson are hypothetical. Estimate from measured sample sizes and current prices, including query, conversion, retention and operational costs.',
       ]} />
 
 
