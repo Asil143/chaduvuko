@@ -198,12 +198,14 @@ export default function LinuxShellModule() {
       {/* ── Part 01 — Why Linux ───────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 01 — Why Linux Matters for Data Engineers" />
-        <SectionTitle>Every Data Pipeline Runs on Linux</SectionTitle>
+        <SectionTitle>Why Linux Matters for Data Pipelines</SectionTitle>
 
         <Para>
-          Almost every server that runs a data pipeline — cloud VMs, Docker containers,
-          Kubernetes pods, Airflow workers, Spark executors — runs Linux. When a
-          pipeline fails at 3 AM, you SSH into a Linux box and diagnose it. When
+          Many data pipelines run on Linux — cloud VMs, containers, Kubernetes
+          workloads, Airflow workers, and Spark executors are common examples, though
+          Windows and managed or serverless platforms are also used. When a
+          pipeline fails at 3 AM, authorized access might be through SSH, an
+          orchestrator, or managed logs rather than a host shell. When
           a disk fills up and kills a pipeline, you find the culprit with Linux commands.
           When you need to quickly inspect a 10 GB log file without loading it into
           Python, you use Linux tools that do it in seconds.
@@ -214,8 +216,8 @@ export default function LinuxShellModule() {
           It is about being comfortable in a terminal, knowing which tools solve which
           problems, and being able to write shell scripts that automate the repetitive
           operational tasks that surround every data pipeline. This lesson is built
-          around a single thread you will follow the whole way through: a real orders
-          pipeline for a company called FreshCart, and every tool introduced along
+          around a single thread you will follow the whole way through: a fictional
+          orders pipeline for a company called FreshCart, and the tools introduced along
           the way is one you will actually use on it — not a detached command reference
           you have to mentally translate into a real situation later.
         </Para>
@@ -228,10 +230,11 @@ export default function LinuxShellModule() {
             What this lesson builds toward
           </div>
           <Para>
-            By the end, you will have written a complete, production-grade bash
+            By the end, you will have assembled an illustrative bash
             wrapper script for the FreshCart orders pipeline — piece by piece, understanding
-            every line — and diagnosed a real 6:47 AM pipeline failure end to end using
-            nothing but the commands from this lesson.
+            every line — and followed a fictional 6:47 AM pipeline incident. A real
+            deployment still needs environment-specific security, recovery, monitoring,
+            and operational review.
           </Para>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
             {[
@@ -330,18 +333,20 @@ drwxr-x--- 2 pipeline_user data_team 4.0K Mar 16 23:00 pipeline`}</Output>
           more variations you will reach for constantly:
         </Para>
 
-        <CodeBox label="Command">{`find /data -size +1G                         # files larger than 1 GB
+        <CodeBox label="Command">{`find /data -size +1G                         # GNU find: size rounded up in GiB units
 find /data -empty                            # empty files — often a sign something failed
-find /tmp -name "*.tmp" -mtime +7 -delete    # delete .tmp files older than 7 days`}</CodeBox>
+find /data/pipeline-tmp -type f -name "*.tmp" -mtime +7 -print  # preview candidates`}</CodeBox>
 
         <Callout type="warning">
-          Notice <code>+7</code> above means <em>more than</em> 7 days, the opposite of
-          the <code>-1</code> you just saw. <code>find</code>'s plus/minus convention
+          GNU <code>find</code> rounds elapsed 24-hour periods down for{' '}
+          <code>-mtime</code>: <code>+7</code> selects an age of at least eight
+          complete 24-hour periods, not simply more than 168 hours. Its plus/minus convention
           trips up almost everyone once — plus is "more than", minus is "less than",
           no sign at all is "exactly". Get this backwards on a <code>-delete</code>{' '}
           command and you can delete far more (or far less) than you meant to. Always
           run the search without <code>-delete</code> first and read the file list
-          before adding it.
+          before adding it. Never clean a shared temporary directory without an
+          approved ownership and retention policy; protect against concurrent changes.
         </Callout>
 
         <SubSubTitle>Viewing file content without opening an editor</SubSubTitle>
@@ -496,8 +501,15 @@ uid=1001(pipeline_user) gid=1002(data_team) groups=1002(data_team)`}</Output>
           the ownership entirely:
         </Para>
 
-        <CodeBox label="Command">{`chown pipeline_user:data_team orders.parquet     # change owner and group
-chmod -R 750 /data/secrets/                      # recursively set 750 on a whole tree`}</CodeBox>
+        <CodeBox label="Command">{`# Examples for an authorized administrator, after reviewing the access policy:
+chown pipeline_user:data_team orders.parquet     # change owner and group
+chmod g+w orders.parquet                         # grant group write when appropriate`}</CodeBox>
+        <Para>
+          Directory traversal permissions, ACLs, mount options, security policies,
+          and ownership may also affect access. Avoid recursively changing a secrets
+          tree: doing so can expose credentials to a group or make files executable.
+          Use least privilege and make changes only with authorization.
+        </Para>
       </section>
 
       <Divider />
@@ -607,8 +619,9 @@ fi`}</CodeBox>
 
         <Para>
           Where <code>grep</code> finds lines, <code>awk</code> works with{' '}
-          <em>columns</em> inside those lines — exactly what you need for a CSV or
-          any consistently-delimited text.
+          <em>columns</em> inside those lines. The following examples assume a
+          simple comma-delimited file without quoted commas, embedded newlines, or
+          escaped fields; ordinary CSV can contain all of these.
         </Para>
 
         <SubSubTitle>awk — column extraction and calculation</SubSubTitle>
@@ -634,9 +647,9 @@ fi`}</CodeBox>
           <code>NR</code> is the current line number, so <code>NR{'>'}1</code> skips
           the header row; <code>sum += $3</code> runs on every remaining line;{' '}
           <code>END</code> marks a block that runs once, after every line has been
-          processed. This one-liner is doing the same thing a full Python script with
-          a CSV reader and an accumulator variable would do — in a single terminal
-          command.
+          processed. This is a quick estimate for the stated simple format, not a
+          general CSV parser or a reliable monetary calculation: awk arithmetic is
+          typically floating point, and malformed values require explicit handling.
         </Para>
 
         <CodeBox label="Command — count how many orders have each status">{`awk -F',' 'NR>1 {counts[$4]++} END {for (s in counts) print s, counts[s]}' orders.csv`}</CodeBox>
@@ -686,6 +699,12 @@ sed -n '10,20p' pipeline.log              # print ONLY lines 10 through 20`}</Co
         <Output>{`id,amount
 1001,24.99
 1002,89.50`}</Output>
+        <Para>
+          For real CSV, use a CSV-aware parser that understands quoting and
+          multiline records. <code>wc -l</code> counts physical newline characters,
+          not necessarily logical CSV records. Validate the source contract before
+          using these text-processing shortcuts for data-quality or financial decisions.
+        </Para>
       </section>
 
       <Divider />
@@ -725,13 +744,14 @@ sed -n '10,20p' pipeline.log              # print ONLY lines 10 through 20`}</Co
           entire module — it turns any column into a ranked frequency count:
         </Para>
 
-        <CodeBox label="Command — which order status appears most often?">{`cut -d',' -f4 orders.csv | sort | uniq -c | sort -rn`}</CodeBox>
+        <CodeBox label="Command — which order status appears most often?">{`awk -F',' 'NR > 1 {print $4}' orders.csv | sort | uniq -c | sort -rn`}</CodeBox>
         <Output>{`  412 delivered
    31 pending
    18 cancelled`}</Output>
 
         <Para>
-          Read left to right: <code>cut</code> pulls out just the status column,{' '}
+          Read left to right: <code>awk</code> skips the header and extracts the
+          status column under the simple-file assumption,{' '}
           <code>sort</code> groups identical values next to each other (required
           before <code>uniq</code> can work), <code>uniq -c</code> collapses each
           run of duplicates into one line prefixed with its count, and the final{' '}
@@ -743,9 +763,10 @@ sed -n '10,20p' pipeline.log              # print ONLY lines 10 through 20`}</Co
         <CodeBox label="Command — the same pattern, a different question">{`awk '{print $1}' access.log | sort | uniq -c | sort -rn | head -10   # top 10 IPs hitting a server`}</CodeBox>
 
         <TryThis>
-          Take any CSV or log file you have and run{' '}
+          Take a simple comma-delimited file you have and run{' '}
           <code>{`cut -d',' -f<N> file.csv | sort | uniq -c | sort -rn`}</code> on
-          whichever column looks categorical (a status, a country code, a type). This
+          whichever column looks categorical (a status, a country code, a type).
+          Skip its header if present; for quoted CSV, use a proper parser. This
           single pattern answers "what's the distribution of this column" faster than
           almost any other approach.
         </TryThis>
@@ -771,10 +792,11 @@ sed -n '10,20p' pipeline.log              # print ONLY lines 10 through 20`}</Co
 
         <Para>
           <code>ps aux</code> lists every process; piping through <code>grep</code>{' '}
-          narrows it to the one you care about. That <code>98.2</code> is the CPU
-          percentage — worth watching, because a healthy pipeline batch job is
-          usually well under 100%, and a number pinned there for a long stretch is
-          a signal something is spinning instead of progressing. To see exactly how
+          narrows it to possible matches, including sometimes <code>grep</code> itself;
+          verify PID, owner, command and start time before acting. That <code>98.2</code>{' '}
+          is the reported CPU percentage. High CPU can be healthy computation or a
+          problem; compare progress and a workload baseline before concluding.
+          To see how
           long it has actually been running:
         </Para>
 
@@ -795,27 +817,27 @@ sed -n '10,20p' pipeline.log              # print ONLY lines 10 through 20`}</Co
           rows={[
             ['SIGTERM (15)', 'kill 18734', 'graceful — the process can catch this, finish its current batch, and clean up'],
             ['SIGKILL (9)', 'kill -9 18734', 'immediate — cannot be caught or ignored; no cleanup; files being written may be corrupted'],
-            ['SIGINT (2)', 'Ctrl+C', 'same as SIGTERM in practice — Python raises KeyboardInterrupt'],
+            ['SIGINT (2)', 'Ctrl+C', 'terminal interrupt to the foreground process group; handling differs from SIGTERM'],
           ]}
         />
 
         <Callout type="warning">
-          Always send <code>SIGTERM</code> first and only escalate to{' '}
-          <code>SIGKILL</code> if the process is still alive a few seconds later. A
-          well-written pipeline catches SIGTERM and flushes its write buffer before
-          exiting; SIGKILL gives it no chance to do that, and a parquet file being
-          written when SIGKILL arrives is left truncated and unreadable.
+          Verify the process identity and follow the service runbook before sending{' '}
+          <code>SIGTERM</code>. Allow an appropriate graceful-shutdown interval and
+          investigate before escalating to <code>SIGKILL</code>. SIGTERM can be
+          handled, but cleanup is not guaranteed; SIGKILL cannot be handled and may
+          leave partial output that needs validation or recovery.
         </Callout>
 
-        <CodeBox label="Command — the correct kill sequence in practice">{`kill 18734              # SIGTERM — ask nicely
-sleep 5
-kill -0 18734 2>/dev/null && kill -9 18734    # still alive? force it`}</CodeBox>
+        <CodeBox label="Command — inspect before sending a signal">{`ps -p 18734 -o pid,lstart,user,args    # verify the intended process and owner
+kill -TERM 18734                      # only if authorized and the identity matches
+# Wait according to the runbook. Re-check identity and status before any escalation.`}</CodeBox>
 
         <Para>
           <code>kill -0</code> is a neat trick worth knowing on its own — it sends no
-          signal at all and only checks whether the process still exists, which is
-          exactly what you need before deciding whether escalation to SIGKILL is
-          actually necessary.
+          signal at all and checks existence and permission to signal. A failure does
+          not prove the PID is absent, and PID reuse means a later check alone does
+          not establish process identity.
         </Para>
 
         <SubSubTitle>Running something that survives you logging out</SubSubTitle>
@@ -827,7 +849,8 @@ echo $!`}</CodeBox>
 
         <Para>
           Four things are happening on that first line: <code>nohup</code> means the
-          process keeps running even after you close the SSH session; <code>&gt;
+          process ignores hangup signals, but the service manager or other signals
+          can still stop it; <code>&gt;
           output.log</code> redirects normal output to a file; <code>2&gt;&1</code>{' '}
           sends error output to that same place instead of the screen; and the
           trailing <code>&amp;</code> runs it in the background so your terminal is
@@ -892,9 +915,9 @@ ssh -o IdentitiesOnly=yes -i ~/.ssh/id_ed25519_pipeline user@pipeline-01`}</Code
         <SubSubTitle>rsync — the right choice for anything repeated or large</SubSubTitle>
 
         <Para>
-          rsync only transfers files that have actually changed, which is the
-          difference between a nightly sync taking 40 minutes versus 40 seconds
-          once most of the data is already in place.
+          rsync can skip files it considers unchanged, reducing transfer for a
+          repeated sync. Its default quick check uses size and modification time,
+          not a full content comparison; timings depend on the files and network.
         </Para>
 
         <CodeBox label="Command">{`rsync -avz --dry-run /data/local/ user@server:/data/remote/    # preview first — nothing moves
@@ -911,7 +934,14 @@ rsync -avz /data/local/ user@server:/data/remote/               # then actually 
 
         <SubSubTitle>curl — for APIs and HTTP downloads</SubSubTitle>
 
-        <CodeBox label="Command">{`curl -H "Authorization: Bearer $API_TOKEN" https://api.example.com/data > data.json`}</CodeBox>
+        <CodeBox label="Command">{`# Public example: fail on HTTP errors and keep an explicit time limit.
+curl --fail --show-error --silent --max-time 30 https://api.example.com/data -o data.json`}</CodeBox>
+        <Para>
+          For authenticated requests, use your organization&rsquo;s approved
+          credential-handling mechanism; command-line arguments can be visible in
+          process listings. Verify the response before replacing a trusted destination:
+          even a successful request can return invalid or incomplete data.
+        </Para>
 
         <SubSubTitle>Moving data to and from S3</SubSubTitle>
 
@@ -919,8 +949,10 @@ rsync -avz /data/local/ user@server:/data/remote/               # then actually 
 aws s3 sync /data/local/ s3://freshcart-data/processed/`}</CodeBox>
 
         <Para>
-          <code>cp</code> moves one object; <code>sync</code> behaves like rsync for
-          an entire prefix — only uploading what's new or changed.
+          <code>cp</code> copies a file or object; <code>sync</code> compares objects
+          across a prefix and transfers those it considers changed. Its comparison
+          rules differ from rsync; consult the AWS CLI documentation for the direction
+          and options you use.
         </Para>
       </section>
 
@@ -933,7 +965,7 @@ aws s3 sync /data/local/ s3://freshcart-data/processed/`}</CodeBox>
 
         <Para>
           For a pipeline that doesn't yet warrant a full orchestration tool like
-          Airflow, cron is the fastest, most reliable way to schedule it. And even
+          Airflow, cron can be a simple way to schedule it. And even
           once you <em>are</em> using Airflow, its schedule strings use this exact
           same syntax — so cron is never wasted knowledge.
         </Para>
@@ -992,11 +1024,11 @@ crontab -l      # list what's currently scheduled`}</CodeBox>
         <CodeBox label="Command — the difference between a fragile entry and a production one">{`# Fragile — will likely fail silently under cron:
 0 6 * * * run_orders.sh
 
-# Production-ready:
+# More explicit; the service account must be able to write the log:
 0 6 * * * /data/pipelines/run_orders.sh >> /var/log/pipelines/orders.log 2>&1`}</CodeBox>
 
         <Para>
-          Three specific things changed: an absolute path to the script (cron does
+          Two specific things changed: an absolute path to the script (cron does
           not use your normal shell's PATH — more on exactly why in Part 12), and
           output redirected to a real log file so a failure leaves a trace instead
           of vanishing. This exact gap — a script that runs fine by hand but fails
@@ -1026,10 +1058,9 @@ grep CRON /var/log/syslog | tail -20     # what has cron actually attempted?`}</
 
         <Para>
           Bash scripts wrap a pipeline with the operational logic Python alone
-          doesn't handle well: checking preconditions, logging, alerting on failure,
-          preventing duplicate runs. Every production pipeline is wrapped in at
-          least a basic bash script — the rest of this lesson builds one, piece
-          by piece.
+          may need around it: checking preconditions, logging, alerting on failure,
+          and preventing duplicate runs. Python, schedulers, and orchestrators can
+          provide these controls too; the rest of this lesson builds a Bash example.
         </Para>
 
         <SubSubTitle>Variables</SubSubTitle>
@@ -1084,34 +1115,45 @@ for store in "\${stores[@]}"; do
     echo "Processing store: $store"
 done`}</CodeBox>
 
-        <CodeBox label="Command — retry with backoff, a genuinely common pipeline pattern">{`retry=0
-max_retries=3
-while [[ $retry -lt $max_retries ]]; do
+        <CodeBox label="Command — retry a documented temporary failure">{`# Contract for this example: exit 75 means temporary failure.
+# Retry only when the operation is safe to replay.
+max_attempts=3
+for ((attempt=1; attempt<=max_attempts; attempt++)); do
     if python3 pipeline.py; then
-        echo "Success on attempt $((retry+1))"
+        echo "Success on attempt $attempt"
         break
+    else
+        status=$?
     fi
-    retry=$((retry+1))
-    echo "Attempt $retry failed — retrying in $((2**retry))s"
-    sleep $((2**retry))
+    if (( status != 75 || attempt == max_attempts )); then
+        echo "Pipeline failed with status $status after attempt $attempt" >&2
+        exit "$status"
+    fi
+    echo "Temporary failure — retrying in $((2**attempt))s" >&2
+    sleep "$((2**attempt))"
 done`}</CodeBox>
 
         <Para>
-          <code>$((2**retry))</code> is exponential backoff written directly in
-          bash arithmetic — 2, 4, 8 seconds — the same pattern you'd reach for in
-          Python, expressed in the shell.
+          <code>$((2**attempt))</code> is exponential backoff written directly in
+          bash arithmetic. For three attempts, the two waits are 2 and 4 seconds;
+          the last failure exits without another sleep. Exit code 75 is meaningful
+          only if the called program documents that contract. A real retry policy
+          also needs an overall deadline, jitter where appropriate, and replay safety.
         </Para>
 
         <SubSubTitle>Functions</SubSubTitle>
 
         <CodeBox label="Command">{`check_disk_space() {
     local path="\${1:-/data}"
-    local min_gb="\${2:-10}"
-    local free_gb
-    free_gb=$(df -BG "$path" | awk 'NR==2 {print $4}' | tr -d 'G')
+    local min_gib="\${2:-10}"
+    local df_output free_kib
+    [[ "$min_gib" =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "Invalid minimum" >&2; return 1; }
+    df_output=$(LC_ALL=C df -Pk -- "$path") || { echo "df failed for $path" >&2; return 1; }
+    free_kib=$(printf '%s\\n' "$df_output" | awk 'NR==2 {print $4}')
+    [[ "$free_kib" =~ ^[0-9]+$ ]] || { echo "Cannot parse free space" >&2; return 1; }
 
-    if [[ $free_gb -lt $min_gb ]]; then
-        echo "ERROR: only \${free_gb}GB free at $path (need \${min_gb}GB)"
+    if (( free_kib < min_gib * 1024 * 1024 )); then
+        echo "ERROR: only \${free_kib} KiB free at $path (need \${min_gib} GiB)" >&2
         return 1
     fi
     return 0
@@ -1125,7 +1167,8 @@ check_disk_space /data 10 || exit 1`}</CodeBox>
           function you write. Notice this function also reuses the exact{' '}
           <code>df</code> + <code>awk</code> combination from Part 02 — a small sign
           of how a handful of core tools recombine into everything else in this
-          module.
+          module. Free space is a snapshot, not a reservation: another process can
+          consume it before a write, and quotas or inode exhaustion can still fail.
         </Para>
       </section>
 
@@ -1160,7 +1203,8 @@ echo "\${filename##*.}"     # csv — just the extension`}</CodeBox>
 yesterday=$(date -d 'yesterday' +%Y-%m-%d)     # Linux
 # yesterday=$(date -v-1d +%Y-%m-%d)            # macOS — different flag, same result
 log_suffix=$(date +%Y%m%d_%H%M%S)`}</CodeBox>
-        <Output>{`today: 2026-03-17
+        <Output>{`# Illustrative values after printing the variables:
+today: 2026-03-17
 yesterday: 2026-03-16
 log_suffix: 20260317_081432`}</Output>
 
@@ -1181,10 +1225,9 @@ log_suffix: 20260317_081432`}</Output>
         <SectionTitle>Why a Script That Works By Hand Can Fail Under Cron</SectionTitle>
 
         <Para>
-          This is the single most common "it works on my machine" problem a data
-          engineer hits, and it has one root cause: cron runs your script in a
-          <em>minimal</em> environment, not the rich one your interactive shell sets
-          up for you.
+          A common "it works on my machine" problem is a difference between the
+          cron environment and an interactive shell. PATH, working directory,
+          account, timezone, permissions, and installed dependencies can all matter.
         </Para>
 
         <CodeBox label="Command — run this both by hand and inside a cron job, compare">{`echo $PATH`}</CodeBox>
@@ -1221,7 +1264,9 @@ set +a              # stop auto-exporting`}</CodeBox>
           This pattern — <code>set -a</code>, source the file, <code>set +a</code> —
           is the cleanest way to load a whole file of configuration into a script's
           environment without hand-writing an <code>export</code> line for every
-          single variable in it.
+          single variable in it. Sourcing executes shell code, not just data: use
+          only trusted files protected from unauthorized writes, and avoid logging
+          or exposing secrets through shell tracing or process arguments.
         </Para>
       </section>
 
@@ -1234,9 +1279,11 @@ set +a              # stop auto-exporting`}</CodeBox>
 
         <Para>
           Every tool in this lesson so far has been a piece. Now they come together —
-          the same FreshCart orders pipeline, wrapped in a real production-grade
-          bash script, built up one addition at a time so each piece is understood
-          before the next one lands on top of it.
+          the same fictional FreshCart orders pipeline, wrapped in an illustrative
+          Bash script, built up one addition at a time so each piece is understood
+          before the next one lands on top of it. Provision the log and lock
+          directories for the service account and include the function definition
+          from Part 10 in the assembled file; omit its standalone example call.
         </Para>
 
         <SubSubTitle>Step 1 — the non-negotiable first line</SubSubTitle>
@@ -1281,15 +1328,27 @@ error() { log "ERROR" "$@"; }`}</CodeBox>
 
         <SubSubTitle>Step 3 — an atomic OS lock for one Linux host</SubSubTitle>
 
-        <CodeBox label="orders_pipeline.sh — prevent overlapping runs">{`readonly LOCK_FILE="/tmp/orders_pipeline.lock"
+        <CodeBox label="orders_pipeline.sh — prevent overlapping runs">{`readonly LOCK_DIR="/run/lock/freshcart"
+readonly LOCK_FILE="\${LOCK_DIR}/orders_pipeline.lock"
 
-exec 9>"$LOCK_FILE"
-if ! flock -n 9; then
-    error "Another instance holds the pipeline lock. Exiting."
+[[ -d "$LOCK_DIR" && -w "$LOCK_DIR" ]] || {
+    echo "Lock directory is unavailable: $LOCK_DIR" >&2
     exit 1
+}
+exec 9>"$LOCK_FILE"
+if flock -n -E 75 9; then
+    : # acquired
+else
+    lock_status=$?
+    if [[ $lock_status -eq 75 ]]; then
+        error "Another instance holds the pipeline lock. Exiting."
+    else
+        error "Lock acquisition failed with status $lock_status."
+    fi
+    exit "$lock_status"
 fi
 # Keep descriptor 9 open while the protected work runs.
-# The lock file lives in a directory writable only by the pipeline service.
+# Provision LOCK_DIR so only the pipeline service can modify it.
 # Multiple hosts require a shared coordination mechanism.`}</CodeBox>
 
         <Para>
@@ -1301,14 +1360,16 @@ fi
           both pass the check. Use an orchestrator or distributed lock for writers on several hosts.
         </Para>
 
-        <SubSubTitle>Step 4 — cleanup that always runs, success or failure</SubSubTitle>
+        <SubSubTitle>Step 4 — cleanup on normal shell exit</SubSubTitle>
 
-        <CodeBox label="orders_pipeline.sh — a trap that fires no matter how the script exits">{`cleanup() {
+        <CodeBox label="orders_pipeline.sh — an EXIT trap for ordinary shell exits">{`cleanup() {
     local exit_code=$?
     # Do not unlink a flock file: a new inode could permit a second lock.
     if [[ $exit_code -ne 0 ]]; then
-        error "Script exited with code $exit_code"
+                error "Script exited with code $exit_code" ||
+                    printf 'Could not write failure to log; original exit code: %s\\n' "$exit_code" >&2
     fi
+            return "$exit_code"
 }
 trap cleanup EXIT`}</CodeBox>
 
@@ -1316,7 +1377,8 @@ trap cleanup EXIT`}</CodeBox>
           <code>trap cleanup EXIT</code> registers <code>cleanup</code> to run
           on normal shell exit, including many error paths. It cannot run after SIGKILL or
           a machine failure. The OS releases the lock when all descriptors holding it close;
-          keep the lock file and do not unlink it during cleanup.
+          keep the lock file and do not unlink it during cleanup. Log failure is
+          reported to standard error without replacing the original failure status.
         </Para>
 
         <SubSubTitle>Step 5 — preconditions, then the actual pipeline</SubSubTitle>
@@ -1350,11 +1412,12 @@ main "$@"`}</CodeBox>
         </Para>
 
         <Callout type="tip">
-          This five-step build is the actual shape of almost every production
-          pipeline wrapper you will encounter in a real job: strict mode, logging,
+          This five-step build demonstrates common wrapper concerns: strict mode, logging,
           a lock file, a cleanup trap, then preconditions before the real work. Once
           you've built one by hand like this, recognising (and extending) one you
-          find in an existing codebase becomes far easier.
+          find in an existing codebase becomes far easier. The pipeline&rsquo;s own
+          output may contain sensitive data; configure redaction, log permissions,
+          retention, and rotation before deploying.
         </Callout>
       </section>
 
@@ -1408,7 +1471,10 @@ main "$@"`}</CodeBox>
           <CodeBox label="Command">{`df -h /data`}</CodeBox>
           <Output>{`Filesystem  Size  Used  Avail  Use%  Mounted on
 /dev/sdb1   500G  499G   512M   99%  /data`}</Output>
-          <Para><strong>Disk is full.</strong> 512 MB free. This alone explains a hung process — writes block indefinitely once a filesystem has no space left.</Para>
+          <Para><strong>Disk space is critically low.</strong> 512 MB remains.
+            This is a strong lead, not proof of the cause: a full filesystem can
+            return ENOSPC, while applications may retry, fail, or exhibit other behavior.
+            Check errors, inodes, quotas, and the relevant filesystem.</Para>
 
           <SubSubTitle>Step 4 — find what's actually consuming the space</SubSubTitle>
           <CodeBox label="Command">{`du -sh /data/raw/2026/03/* | sort -rh`}</CodeBox>
@@ -1417,28 +1483,34 @@ main "$@"`}</CodeBox>
           <Para>Today's partition is 288 GB — roughly twelve times a normal day. Something is writing far more than it should.</Para>
 
           <SubSubTitle>Step 5 — find the exact file</SubSubTitle>
-          <CodeBox label="Command">{`ls -lth /data/raw/2026/03/17/ | head -5`}</CodeBox>
+          <CodeBox label="Command">{`ls -lhS /data/raw/2026/03/17/ | head -5`}</CodeBox>
           <Output>{`-rw-r--r-- 1 pipeline pipeline 288G Mar 17 06:28 orders_debug_dump.csv`}</Output>
           <Para>A 288 GB debug dump file. Confirm it in the log:</Para>
           <CodeBox label="Command">{`grep -i debug orders_20260317.log`}</CodeBox>
-          <Output>{`2026-03-17 04:32:14 WARNING DEBUG_MODE=true detected — writing full row dump`}</Output>
+          <Output>{`2026-03-17 06:07:12 WARNING DEBUG_MODE=true detected — writing full row dump`}</Output>
           <Para>
             That's the exact same warning line spotted in the log excerpt back in
             Part 02 — it wasn't a red herring, it was the root cause, sitting there
-            for two hours before anyone looked closely.
+            before anyone looked closely. Confirm the writer and the log configuration
+            before treating this as a proven root cause.
           </Para>
 
-          <SubSubTitle>Steps 6–8 — kill it cleanly, free the disk, fix the config, restart</SubSubTitle>
-          <CodeBox label="Command">{`kill 18734                              # SIGTERM first
-sleep 5
-kill -0 18734 2>/dev/null && kill -9 18734
-
-rm /data/raw/2026/03/17/orders_debug_dump.csv
-sed -i 's/DEBUG_MODE=true/DEBUG_MODE=false/' /etc/pipelines/orders.env
-
-nohup python3 /data/pipelines/pipeline/orders_ingestion.py --date 2026-03-17 \\
-    >> orders_20260317.log 2>&1 &
-echo "Restarted with PID $!"`}</CodeBox>
+          <SubSubTitle>Steps 6–8 — stop safely, recover space, correct configuration, restart</SubSubTitle>
+          <CodeBox label="Read-only checks before any recovery action">{`ps -p 18734 -o pid,lstart,user,args
+ls -lh /data/raw/2026/03/17/orders_debug_dump.csv
+df -h /data
+df -i /data
+# Verify the writer and process identity; follow the authorized stop procedure.
+# Confirm ownership, retention, backups and whether the file is still open.
+# Only an approved cleanup or archive can reclaim space; verify df afterward.
+# Review and back up configuration, disable DEBUG_MODE through the change process.
+# Check checkpoints and replay safety before restarting via the approved wrapper.`}</CodeBox>
+          <Para>
+            Do not delete the dump or force-kill a PID solely because this fictional
+            example says to. An open deleted file may continue consuming space, and
+            restarting without idempotency or checkpoint checks may duplicate data.
+            The authorized operator chooses and verifies each action for that system.
+          </Para>
 
           <SubSubTitle>Step 9 — watch it actually recover</SubSubTitle>
           <CodeBox label="Command">{`tail -f orders_20260317.log | grep -E "INFO|ERROR"`}</CodeBox>
@@ -1446,10 +1518,10 @@ echo "Restarted with PID $!"`}</CodeBox>
 07:04:28 INFO Batch 2 complete: 10000 rows`}</Output>
 
           <Para>
-            Total time from alert to resolution: 22 minutes, and every command used
-            was already covered in this lesson. A data engineer who knows these
-            tools reaches root cause in minutes. One who does not might spend hours
-            opening tickets and waiting for escalations instead.
+            In this illustrative timeline, the 07:04 progress message appears about
+            17 minutes after the 06:47 alert. Batch progress alone does not prove full
+            recovery: verify completion, record counts, data quality, and downstream
+            dependencies before closing the incident.
           </Para>
         </div>
       </section>
@@ -1472,11 +1544,11 @@ echo "Restarted with PID $!"`}</CodeBox>
           },
           {
             wrong: '"kill -9 is the normal way to stop a process"',
-            right: 'kill (SIGTERM) should always be tried first — it gives a well-written process the chance to finish its current unit of work and close files cleanly. kill -9 (SIGKILL) skips all of that; a parquet file being written when SIGKILL lands is left truncated and unreadable. Reserve -9 for a process that ignored SIGTERM.',
+            right: 'Verify the PID and follow the runbook. SIGTERM can allow a process to shut down cleanly, but does not guarantee cleanup. SIGKILL cannot be handled and may leave partial output; escalate only after investigation and authorization.',
           },
           {
             wrong: '"set -e makes a bash script fail on any error, no exceptions"',
-            right: 'set -e has real, documented gaps — it does NOT trigger inside an if condition, before || or &&, or inside most subshell contexts. A command that fails inside if some_command; then ... will NOT stop the script even with set -e active. Critical commands still need explicit error checking regardless.',
+            right: 'set -e has documented exceptions, including commands tested by if and non-final commands in &&/|| lists. Subshells, functions, pipelines, and command substitutions have context-dependent behavior. Critical commands need explicit error checking and tests.',
           },
           {
             wrong: '"grep, awk, and sed are old tools that a modern data engineer doesn\'t really need"',
@@ -1509,31 +1581,31 @@ echo "Restarted with PID $!"`}</CodeBox>
 
 First, verify the process is actually running and check its resource usage: ps aux | grep pipeline_name or watch it in top. Look at CPU percentage (near 0% might mean it is waiting for I/O or a lock; near 100% might mean it is in a compute loop), memory usage (high and growing might mean a memory leak or unexpectedly large data), and the process state in the STAT column (D means waiting for disk I/O, S means sleeping, R means actively running).
 
-Second, check disk space: df -h. A full disk is the single most common cause of pipelines that appear running but are actually stuck — write operations block indefinitely when the filesystem is full. Find the space consumer with du -sh /data/* | sort -rh.
+Second, check disk space and inodes: df -h and df -i. A full filesystem can return ENOSPC; whether a process fails, retries, or appears stuck depends on the application. Find space consumers with du -sh /data/* | sort -rh, and investigate quotas or deleted-but-open files if df and du disagree.
 
-Third, check the process's file handles to see what it is waiting on: lsof -p PID. If it has a file open with no recent modification time, it may be waiting for a read that never completes.
+Third, inspect open file handles with lsof -p PID where authorized. Open files alone do not prove what the process is waiting on; use application metrics, process state, and appropriate platform tools to investigate further.
 
 Fourth, look at the pipeline's own log file: tail -f /var/log/pipelines/pipeline.log. A well-instrumented pipeline logs its progress — if the last entry was 90 minutes ago for a batch that normally logs every 5 minutes, that tells you exactly where it stalled.
 
 Fifth, if the pipeline connects to a database, check for lock waits on the database side using pg_stat_activity — the process may be blocked waiting for a database lock held by another transaction.`,
           },
           {
-            q: 'Q2. What does set -euo pipefail do in a bash script and why should every production script use it?',
+            q: 'Q2. What does set -euo pipefail do in a bash script, and what are its limitations?',
             a: `These three settings change bash's default error handling from "permissive and silent" to "strict and loud" — the correct behaviour for production pipeline scripts.
 
--e (errexit) causes the script to exit immediately when any command returns a non-zero exit code. Without this, bash continues executing the next line even after a failure — a database migration step that fails would, without -e, still run every step after it while appearing to succeed.
+-e (errexit) exits for many unhandled non-zero statuses, but not every one. Conditions, non-final commands in &&/|| lists, pipelines, functions, and command substitutions have important context-dependent exceptions. Check critical operations explicitly.
 
 -u (nounset) causes the script to exit with an error when it tries to use an undefined variable, instead of silently substituting an empty string. A typo like $DATABSE_URL instead of $DATABASE_URL would otherwise pass an empty string into a connection string, producing a confusing error far from the actual typo.
 
 -o pipefail changes how pipes report failure. By default, command1 | command2 succeeds if the last command succeeds, even if command1 failed silently and produced no output. With pipefail, the whole pipe fails if any stage of it fails.
 
-Together, set -euo pipefail — the second line of every production bash script, right after the shebang — ensures a script stops at the first sign of trouble with a clear error instead of continuing through failures silently.`,
+Together, set -euo pipefail can be a useful starting point, not a guarantee of correct failure handling. Test important success and failure paths, and handle expected nonzero results deliberately.`,
           },
           {
             q: 'Q3. How do you find the top 10 largest files on a server, and delete files older than 7 days from a temp directory?',
-            a: `For the top 10 largest files: find /data -type f | xargs du -sh | sort -rh | head -10. -type f restricts to regular files, sort -rh sorts by human-readable size in reverse, head -10 limits the result. For a faster directory-level summary instead of individual files: du -sh /data/* | sort -rh | head -10.
+            a: `            For a quick GNU/Linux estimate: find /data -type f -exec du -h {} + | sort -rh | head -10. This reports allocated disk usage, not necessarily logical file size. Output parsing can be ambiguous for unusual filenames containing newlines; use a filename-safe tool or purpose-built script when correctness matters. For a directory-level summary: du -sh /data/* | sort -rh | head -10.
 
-To delete files older than 7 days from /data/tmp: find /data/tmp -type f -mtime +7 -delete. mtime +7 means "modified more than 7 days ago" — the plus sign matters, since a minus sign there would mean the opposite. I would always run the same find without -delete first to see exactly what would be removed before committing to it, and for a production cleanup job I'd use -exec rm -v {} \\; instead of -delete so each deletion is logged for an audit trail.`,
+For cleanup, first establish ownership, retention and authorization, and preview candidates in the approved directory: find /data/tmp -type f -mtime +7 -print. GNU find rounds down whole 24-hour periods, so +7 selects at least eight complete days. Verify exact boundaries and concurrency with the runbook before any deletion; listing candidates is not itself a safe cleanup policy.`,
           },
           {
             q: 'Q4. A cron job that works fine when run manually fails when run by cron. What are the most common causes?',
@@ -1553,13 +1625,13 @@ The fourth is output with nowhere to go — cron tries to email stdout/stderr, b
 
 First, confirm the file exists and isn't empty: ls -lah shows size and modification time immediately.
 
-Second, check every row has the same column count: awk -F',' '{print NF}' orders.csv | sort | uniq -c should return exactly one distinct count. Multiple values mean malformed rows.
+Second, check column counts with a CSV-aware parser, since quoted commas and embedded newlines make awk -F',' and physical line counts unreliable. For a documented simple format that forbids these features, awk -F',' '{print NF}' orders.csv | sort | uniq -c can be a preliminary check.
 
 Third, look at the header and a few rows: head -5 orders.csv confirms the header matches expectations and the data looks reasonable.
 
-Fourth, check encoding: file orders.csv reports ASCII, UTF-8, or ISO-8859 — the last one usually needs conversion before downstream processing.
+Fourth, inspect encoding with file orders.csv, remembering that it guesses and cannot prove an encoding. Decode using the source contract and fail explicitly on invalid bytes.
 
-Fifth, spot-check a numeric column for bad values: awk -F',' 'NR>1 {print $3}' orders.csv | grep -vE '^[0-9.]+$' | head -20 finds anything non-numeric in what should be a numeric column. For a categorical column, cut -d',' -f4 orders.csv | sort | uniq -c immediately surfaces any unexpected value sitting alongside the expected ones.`,
+Fifth, validate numeric and categorical fields with a CSV parser and explicit schema. A quick awk/grep or cut/sort check can explore a simple unquoted file, but a regex such as ^[0-9.]+$ accepts malformed values like 1.2.3 and rejects valid signed values. Validate currency precision and the allowed domain instead.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1621,8 +1693,8 @@ Fifth, spot-check a numeric column for bad values: awk -F',' 'NR>1 {print $3}' o
         {[
           {
             error: `bash: /data/pipelines/run.sh: Permission denied`,
-            cause: 'The script file does not have the execute permission bit set. A shell script is a text file — Linux requires explicit execute permission to run it as a program. Files created by downloading with curl/wget, or checked out fresh from git, often lack it.',
-            fix: 'chmod +x /data/pipelines/run.sh. Verify with ls -lah — you should see an x in the permission string (-rwxr-xr-x).',
+            cause: 'A missing execute bit is one possibility. Directory traversal permissions, ACLs, mount options such as noexec, or security policies can also deny execution.',
+            fix: 'Inspect the file, parent directories, identity, ACLs, and mount policy. If the file needs execution and the change is authorized, grant the minimum required permission and verify it; do not broaden access blindly.',
           },
           {
             error: `Cron job "ran" but nothing happened — no output, no error anywhere`,
@@ -1631,18 +1703,18 @@ Fifth, spot-check a numeric column for bad values: awk -F',' 'NR>1 {print $3}' o
           },
           {
             error: `xargs: argument line too long`,
-            cause: "The command line xargs is constructing exceeds the OS's ARG_MAX limit — this happens when piping thousands of filenames into a single xargs invocation.",
-            fix: 'Batch it: find /data -name "*.csv" | xargs -n 100 wc -l processes 100 files per invocation. Or use find ... -exec wc -l {} + directly, which batches automatically.',
+            cause: 'xargs normally batches arguments within system limits, but an individual argument, oversized environment, or incompatible size setting can still exceed an applicable limit. Newline-delimited filenames also break on spaces or unusual characters.',
+            fix: 'Inspect the actual argument sizes and environment. For GNU tools, use find /data -type f -name "*.csv" -print0 | xargs -0 -r wc -l, or find /data -type f -name "*.csv" -exec wc -l {} +. Batching cannot make a single oversized argument valid.',
           },
           {
             error: `Script keeps running after a failed command, even with set -e active`,
-            cause: 'set -e has real, documented exceptions: it does not trigger for a command inside an if condition, a command followed by || or &&, or most commands inside a subshell.',
+            cause: 'set -e has documented exceptions, including conditional tests and non-final commands in &&/|| lists. Subshell and command-substitution behavior depends on context and Bash settings.',
             fix: 'For anything inside an if, check the exit code explicitly: result=$(some_command) || { echo "failed"; exit 1; }. Do not rely on set -e alone for the most critical steps in a script.',
           },
           {
             error: `find: WARNING: Hard link count is wrong for /data/nfs`,
             cause: 'Certain NFS filesystem implementations do not maintain accurate hard link counts, which find normally uses to optimise traversal — a known limitation, not a sign of corruption.',
-            fix: 'Add -noleaf: find -noleaf /data/nfs -name "*.parquet". Slower, but eliminates the warning and works correctly on NFS.',
+            fix: 'On GNU find, place the option in the expression: find /data/nfs -noleaf -name "*.parquet". Verify whether the filesystem and mount actually need it; filesystem correctness and traversal permissions still matter.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1690,14 +1762,26 @@ bash -o pipefail -c 'false | cat >/dev/null; printf "with pipefail: %s\n" "$?"'
 
       <KeyTakeaways items={[
         'du -sh /path/* | sort -rh and df -h are the first two commands to run whenever a pipeline behaves strangely — a nearly-full disk causes symptoms that look like almost anything else.',
-        'Permissions are three groups of rwx (owner, group, others). 755 for scripts, 644 for configs, 600 for secrets. Diagnose "Permission denied" with ls -lah plus id, not guessing.',
-        'cut | sort | uniq -c | sort -rn is the single highest-value pipe in this lesson — it turns any column into a ranked frequency count without writing any Python.',
-        'Always send SIGTERM (plain kill) before SIGKILL (kill -9). SIGKILL gives a process no chance to close files or connections cleanly — a parquet file mid-write is left corrupted.',
-        'Every production bash script starts with set -euo pipefail as its second line — but know its real gaps: it does not fire inside if conditions, before ||/&&, or in most subshells.',
-        'Cron runs in a minimal environment: no .bashrc, a stripped PATH, $HOME as the working directory. Use absolute paths, source environment files explicitly, and always redirect output.',
-        'A production pipeline wrapper script is five layers stacked in order: strict mode, logging, a lock file to prevent overlapping runs, a cleanup trap that always fires, then preconditions before the real work.',
-        'The diagnostic sequence for a stuck pipeline: ps aux (is it running), df -h (is disk full), du -sh (what’s consuming it), lsof -p PID (what is it waiting on), tail -f the log (where did it actually stop). These five checks solve most production pipeline incidents.',
+        'Permissions include owner, group, and other rwx bits; ACLs, directory traversal, mounts, and security policy also matter. Use least privilege for scripts, configuration, and secrets.',
+        'cut | sort | uniq -c | sort -rn can count values in simple delimiter-separated text; handle headers and use a real parser for quoted or multiline CSV.',
+        'Verify the process identity and follow the runbook before signals. SIGTERM can allow graceful cleanup; SIGKILL cannot be handled and can leave partial output.',
+        'set -euo pipefail can improve error handling, but errexit has contextual exceptions. Explicitly check important failures and test the wrapper.',
+        'Cron environments differ by implementation and configuration. Verify PATH, working directory, account, timezone, and logging; source only trusted, protected shell files.',
+        'A wrapper can combine logging, a host-scoped lock, cleanup, and preconditions. EXIT traps cannot run after SIGKILL or machine failure; multiple hosts require shared coordination.',
+        'Investigate stuck jobs with process state, disk and inode checks, open files, logs, metrics, and database waits. Treat each as evidence, not proof of a cause.',
       ]} />
+
+      <HighlightBox>
+        <SubSubTitle>Official references for further study</SubSubTitle>
+        <Para>
+          Consult the <a href="https://www.gnu.org/software/bash/manual/bash.html">Bash manual</a>,{' '}
+          <a href="https://www.gnu.org/software/findutils/manual/html_mono/find.html">GNU find manual</a>,{' '}
+          <a href="https://www.gnu.org/software/coreutils/manual/coreutils.html">GNU coreutils manual</a>,{' '}
+          <a href="https://curl.se/docs/manpage.html">curl manual</a>, and{' '}
+          <a href="https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html">AWS CLI S3 sync reference</a>.
+          Commands and flags can differ between Linux distributions and macOS.
+        </Para>
+      </HighlightBox>
 
       {/* ── Next Module CTA ──────────────────────────────────────────────── */}
       <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '24px', marginTop: 40 }}>
