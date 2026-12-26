@@ -209,19 +209,19 @@ export default function StreamingDataModule() {
           </Para>
           <Para>
             <strong>Ordered</strong> — within a single partition, events have a
-            guaranteed sequence. Event 42 always comes after event 41 for the same
-            key. Across partitions, there is no ordering guarantee.
+            broker append sequence. Business events can be produced out of order,
+            and asynchronous consumer work can complete out of order. Across
+            partitions, there is no broker-provided total order.
           </Para>
           <Para>
-            <strong>Replayable</strong> — consumers can go back to event 1 and
-            replay the entire history. This is what makes streaming fundamentally
-            different from a queue that discards messages after delivery.
+            <strong>Replayable</strong> — consumers can replay records still
+            available under the source's retention and compaction policies.
+            A complete historical rebuild may need an archive or snapshot.
           </Para>
           <Para>
-            <strong>Append-only</strong> — a streaming log is immutable. DoorDash's
-            order placed event from 3 months ago cannot be modified. You can
-            produce a new event saying the order was cancelled, but the original
-            event stays exactly as it was.
+            <strong>Append-oriented</strong> — a retained record is not updated
+            in place. A correction can be a new event, but retention, compaction
+            or deletion can remove older records.
           </Para>
         </HighlightBox>
 
@@ -231,10 +231,10 @@ export default function StreamingDataModule() {
             { '0': 'Data shape', '1': 'Bounded — has a start and end', '2': 'Unbounded — never ends' },
             { '0': 'When results appear', '1': 'After the full dataset is processed', '2': 'Continuously, as events arrive' },
             { '0': 'Latency', '1': 'Minutes to hours', '2': 'Milliseconds to seconds' },
-            { '0': 'State', '1': 'Stateless by default — each run is independent', '2': 'Stateful — must track what happened before' },
-            { '0': 'Failure recovery', '1': 'Re-run the entire job from the last checkpoint', '2': 'Resume from the last committed offset' },
+            { '0': 'State', '1': 'May use snapshots or checkpoints', '2': 'May be stateless or retain state across events' },
+            { '0': 'Failure recovery', '1': 'Rerun or resume from a checkpoint', '2': 'Restore state and resume retained source positions' },
             { '0': 'Data model', '1': 'Tables — rows and columns, point-in-time snapshot', '2': 'Events — facts that something happened, immutable' },
-            { '0': 'Real-world example', '1': 'Uber Eats generating daily revenue reports at 2 AM', '2': 'DoorDash tracking live delivery location every 3 seconds' },
+            { '0': 'Real-world example', '1': 'Daily revenue report (illustrative)', '2': 'Live delivery location updates (illustrative)' },
           ]}
         />
       </section>
@@ -272,7 +272,7 @@ export default function StreamingDataModule() {
 
   // Time — when did this happen (more on time in Part 06)
   "event_time": "2026-03-20T14:23:11.847Z",       // when the thing happened in the real world
-  "produced_at": "2026-03-20T14:23:11.902Z",      // when this event was written to the broker
+  "produced_at": "2026-03-20T14:23:11.902Z",      // producer-assigned timestamp, not proof of broker append time
 
   // Source — who produced this
   "producer":   "order-service",
@@ -280,7 +280,7 @@ export default function StreamingDataModule() {
   "environment": "production",
 
   // Routing — how the broker partitions this event
-  "partition_key": "customer_C98765",             // same customer's events → same partition
+  "partition_key": "customer_C98765",             // copy to the broker record key; field alone does not route
 
   // Payload — what actually happened
   "data": {
@@ -310,7 +310,9 @@ export default function StreamingDataModule() {
           event deduplicate-able — if the same event is delivered twice (which will
           happen), consumers can detect and discard the duplicate. <code>version</code>
           allows the schema to evolve without breaking existing consumers.
-          <code>partition_key</code> is the routing instruction to the broker.
+          <code>partition_key</code> documents the intended routing key. The
+          producer must actually set the broker record key or partition; a
+          field inside the JSON payload does not route Kafka records by itself.
           <code>correlation_id</code> and <code>causation_id</code> are how you trace
           a customer journey across 12 microservices in a distributed system.
         </Para>
@@ -338,12 +340,10 @@ export default function StreamingDataModule() {
 
         <Para>
           This seems like a small design choice. It has enormous consequences.
-          Because the log is immutable, you can always replay history exactly as it
-          happened. You can build a new analytics system today, point it at events
-          from 2 years ago, and reconstruct the state of the world at any point in
-          time. You can audit exactly what happened and when. You can run a machine
-          learning model on historical event sequences. None of this is possible
-          if data was mutated in place.
+          Retained events can support replay, audit and historical model training.
+          Reconstructing two years of state also requires complete retained history
+          or snapshots, compatible schemas and logic, and appropriately versioned
+          reference data. A log alone does not guarantee any of these.
         </Para>
       </section>
 
@@ -389,8 +389,8 @@ export default function StreamingDataModule() {
 
         <Para>
           The critical property: <strong>A and B are completely decoupled in
-          time.</strong> B can be down for 6 hours — events accumulate in the
-          log, and when B comes back up, it processes everything it missed.
+          time.</strong> B can be down for 6 hours while retained events accumulate.
+          Recovery depends on retention, capacity, offsets and replay-safe effects.
           B never knew A was the source. A never knew B existed. New services
           can start consuming from the same event log with zero changes to the
           producer.
@@ -398,7 +398,7 @@ export default function StreamingDataModule() {
 
         <HighlightBox>
           <Para>
-            <strong>Real example — DoorDash order placed:</strong> When a customer
+            <strong>Illustrative delivery-platform example:</strong> When a customer
             places an order, the order service produces one event:
             <code>order.placed</code>. From that single event, independently
             and simultaneously: the notification service sends a push notification,
@@ -424,8 +424,8 @@ export default function StreamingDataModule() {
         />
 
         <Callout type="info">
-          Neither model is always correct. Real systems use both. DoorDash's payment
-          service makes a synchronous API call to verify the card charge — it needs to know
+          Neither model is always correct. Real systems use both. A payment
+          service might make a synchronous API call to verify the card charge — it needs to know
           immediately whether payment succeeded before confirming the order.
           But once payment succeeds, it produces an event, and everything
           downstream is asynchronous. The boundary between synchronous and
@@ -443,9 +443,9 @@ export default function StreamingDataModule() {
 
         <Para>
           These four concepts are the physical and logical structure of any
-          streaming system. They exist in Kafka, AWS Kinesis, Azure Event Hubs,
-          Google Pub/Sub, and Apache Pulsar. The terminology varies slightly
-          but the concepts are identical.
+          partitioned-log system. Kafka, AWS Kinesis, Azure Event Hubs, Google
+          Pub/Sub and Apache Pulsar offer related concepts, but their APIs,
+          ordering, retention and consumer semantics differ.
         </Para>
 
         <SubTitle>Topics</SubTitle>
@@ -454,9 +454,9 @@ export default function StreamingDataModule() {
           A topic is a named category of events. <code>orders</code> is a topic.
           <code>payments</code> is a topic. <code>inventory_updates</code> is a
           topic. Think of a topic the way you think of a database table — it is a
-          logical grouping of related records. Unlike a database table, a topic
-          is append-only and ordered. You don't UPDATE or DELETE records in a topic.
-          You only write new events and read existing ones.
+          logical grouping of related records. Kafka preserves append order within
+          each partition, not across the whole topic. Records can later be removed
+          by retention, compaction or administrative deletion.
         </Para>
 
         <Para>
@@ -510,27 +510,27 @@ export default function StreamingDataModule() {
 
         <CodeBox label="partition key — choosing the right field">
 {`# Good partition key: customer_id
-# → All events for one customer arrive in order
-# → Even distribution if customer IDs are random
+# → One stable key maps to the same partition under compatible routing
+# → Random IDs can help spread keys, but traffic per key can still be skewed
 # → Stateful processing per customer is easy — all data for one customer is in one partition
 
 # Good partition key: store_id (for FreshCart)
 # → All events from one store arrive in order
-# → 10 stores = reasonably even distribution across partitions
+# → 10 stores can still collide or have uneven traffic
 # → Aggregations per store can be done locally without shuffling
 
 # Bad partition key: city
 # → Austin has 10x the traffic of Tier 2 cities
 # → Severe hot partition on the Austin partition
-# → No fix without repartitioning
+# → Consider a different key or controlled salting, balancing ordering needs
 
 # Bad partition key: event_type
 # → 'order.placed' is 100x more frequent than 'order.cancelled'
 # → order.placed partition is always hot
 
 # No partition key (round-robin):
-# → Perfect even distribution
-# → Completely destroys ordering — use only for events with no ordering requirement
+# → Distribution depends on the producer's configured partitioner and batching
+# → No per-entity ordering across partitions without a stable routing key
 #    (example: server metrics, logs where per-server ordering doesn't matter)`}
         </CodeBox>
 
@@ -558,11 +558,11 @@ export default function StreamingDataModule() {
           the broker receives it and acknowledges, the broker receives it but
           acknowledgement is lost in the network, or the broker never receives it.
           In cases 2 and 3, the producer retries. If the broker received the event
-          but the acknowledgement was lost, a retry causes a duplicate. This is the
-          fundamental source of the "at-least-once delivery" problem. The producer
-          configuration that controls this is the <code>acks</code> setting —
-          it determines how many brokers must confirm receipt before the producer
-          considers the write successful.
+          but the acknowledgement was lost, a non-idempotent producer retry can
+          cause a duplicate. An idempotent Kafka producer suppresses duplicates
+          from supported producer retries within its session, not arbitrary
+          application resends. <code>acks</code> controls acknowledgment, while
+          retries, idempotence, replication and consumer effects are separate.
         </Para>
 
         <Table
@@ -587,19 +587,19 @@ export default function StreamingDataModule() {
             },
             {
               '0': 'acks=all (or -1)',
-              '1': 'Wait for all in-sync replicas to acknowledge. Event is on multiple machines before the producer continues.',
-              '2': 'Strong — event survives any single broker failure',
-              '3': 'Lower — waiting for multiple machines to confirm',
+              '1': 'Wait for the current in-sync replica set; it may contain only the leader.',
+              '2': 'Strongest acknowledgment option; durability also depends on replication and min.insync.replicas.',
+              '3': 'Workload-dependent; replication acknowledgments can add latency.',
             },
           ]}
         />
 
         <Callout type="warning">
-          In production financial or order data systems, always use
-          <code>acks=all</code>. The throughput cost is acceptable. The data
-          loss from <code>acks=0</code> or <code>acks=1</code> is not.
-          For metrics, logs, and analytics where losing occasional events
-          is tolerable, <code>acks=1</code> is common.
+          For financial or order events, start with <code>acks=all</code>,
+          idempotence and an appropriate replication factor and
+          <code>min.insync.replicas</code>, then verify the deployed Kafka/client
+          configuration and failure behavior. Acknowledgment alone does not make
+          external sink writes exactly once. Benchmark throughput and availability.
         </Callout>
 
         <SubTitle>Consumers — reading without destroying</SubTitle>
@@ -635,9 +635,9 @@ export default function StreamingDataModule() {
           An offset is a sequential integer that uniquely identifies an event
           within a partition. Partition 0 starts at offset 0. The first event
           written gets offset 0. The next gets offset 1. The millionth event
-          gets offset 999,999. The offset is assigned by the broker, not the
-          producer. It is immutable — once assigned, an offset never changes
-          and is never reused.
+          gets offset 999,999 in this simple uninterrupted example. The broker
+          assigns offsets within a partition; retained records need not have
+          consecutive visible offsets after compaction, retention or transactions.
         </Para>
 
         <Para>
@@ -645,8 +645,9 @@ export default function StreamingDataModule() {
           the event at offset 441, the consumer commits offset 442 — meaning
           "I have processed everything up to and including 441, next give me
           442." If the consumer crashes and restarts, it fetches its last
-          committed offset and resumes from there. The event at offset 442
-          has been sitting in the partition the whole time, waiting.
+          committed offset and resumes from there if the position remains
+          available. Retention, compaction, offset expiration and consumer
+          configuration affect what happens when it is unavailable.
         </Para>
 
         <CodeBox label="offset lifecycle — the crash-and-resume scenario">
@@ -670,7 +671,8 @@ export default function StreamingDataModule() {
 # Consumer restarts.
 # Consumer asks broker: "What is my committed offset?"
 # Broker says: 442
-# Consumer resumes reading from offset 442 — no data lost, no data skipped`}
+# Consumer resumes at 442 if the offset is retained and the commit was correct.
+# Availability and exactly-once sink effects require separate checks.`}
         </CodeBox>
         <CodeBox label="offset lifecycle — the three offsets and how lag is calculated">
 {`# ─── Three offsets to know ───────────────────────────────────────────────────
@@ -686,36 +688,35 @@ export default function StreamingDataModule() {
 # May be ahead of committed offset if batch processing before committing
 
 # LAG = LOG-END OFFSET − COMMITTED OFFSET
-# A consumer with lag 0 is caught up — processing events as fast as they arrive
-# A consumer with lag 500,000 is 500k events behind — it is falling behind the producer
+# A consumer with lag 0 has committed through the measured end position.
+# Lag 500,000 is an offset distance, not necessarily 500k visible records.
+# A single lag value is not a trend: compare over time and monitor event age.
 # LAG IS THE KEY OPERATIONAL METRIC for streaming consumers`}
         </CodeBox>
 
         <SubTitle>Why replay is powerful</SubTitle>
 
         <Para>
-          Because the offset is just a number and events stay in the log until
-          the retention period expires (configurable — 7 days is common, some
-          systems keep logs indefinitely), a consumer can reset its offset to
-          any point in the past and replay history.
+          A consumer can replay available offsets, but time- and size-based
+          retention and compaction can remove records. Check the actual topic
+          policy and earliest available offset; use an archive when needed.
         </Para>
 
         <Para>
           Shopify builds a new real-time recommendation service in March 2026.
           They want to seed it with 90 days of event history. They point the
-          consumer's offset to January 1st and let it run. The exact same
-          events that drove production decisions in January are now being
-          processed by the new service as if they just arrived. No ETL job.
-          No data migration. Just a consumer with an offset set to the past.
+          consumer to a retained position from January 1st, if available.
+          The replay needs compatible schemas, relevant historical reference
+          data, capacity and a safe destination; unavailable events need an archive.
         </Para>
 
         <Para>
           Replay is also how you recover from bugs. Your consumer had a bug
           in February that corrupted data for 3 hours. You fix the bug, reset
           the consumer's offset to before the bug window, and replay those
-          3 hours of events. The downstream systems get corrected data.
-          In a request-driven system, those 3 hours of lost processing are
-          gone forever.
+          3 hours of retained events. Replay alone does not undo bad effects:
+          rebuild or reconcile the affected destination, make replay safe and
+          verify corrections before publishing.
         </Para>
       </section>
 
@@ -735,12 +736,11 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          The rule is strict: <strong>each partition is assigned to exactly
-          one consumer within a group at any moment.</strong> Two consumers
-          in the same group never read the same partition simultaneously.
-          This guarantees in-order processing per partition — if two consumers
-          could read the same partition at the same time, event ordering would
-          be violated.
+          Under group-managed assignment, <strong>each partition has at most
+          one assigned consumer in a group</strong>; it may be unassigned during
+          a rebalance. Assignment does not ensure ordered completion if the
+          application processes records concurrently or an old worker continues
+          after losing ownership. Fence stale work and preserve ordering where needed.
         </Para>
 
         <HighlightBox>
@@ -752,15 +752,16 @@ export default function StreamingDataModule() {
           <Para>
             Assignment: consumer 1 → partitions 0, 1, 2 | consumer 2 → partitions
             3, 4, 5 | consumer 3 → partitions 6, 7, 8 | consumer 4 → partitions
-            9, 10, 11. Each consumer processes 3 partitions. Throughput is 4× what
-            a single consumer would achieve.
+            9, 10, 11. Each consumer owns 3 partitions in this example.
+            Throughput depends on partition skew, processing and sink capacity;
+            four consumers do not guarantee a fourfold increase.
           </Para>
           <Para>
             Now add a 5th consumer: broker detects new consumer in the group and
             triggers a <strong>rebalance</strong>. Partitions are redistributed.
-            During rebalance, all consumers in the group stop processing —
-            this is called a stop-the-world rebalance and it is a real operational
-            problem in production systems with large consumer groups.
+            Eager rebalancing can pause all assignments; cooperative or newer
+            group protocols may move only affected partitions. Behavior and
+            pauses depend on the protocol, client and assignor.
           </Para>
         </HighlightBox>
 
@@ -769,7 +770,7 @@ export default function StreamingDataModule() {
 # Topic has 12 partitions → max useful consumers in one group = 12
 # If you add a 13th consumer, it gets assigned 0 partitions and sits idle
 # To increase parallelism beyond 12, you must increase partition count first
-# (increasing partition count on a live topic breaks ordering for hashed keys)
+# (increasing partition count can remap hashed keys and disrupt relative ordering)
 
 # Rule 2: different groups = completely independent reads
 # Group "order-processor" reads freshcart.orders for processing
@@ -782,26 +783,23 @@ export default function StreamingDataModule() {
 # Neither knows the other exists
 
 # Rule 3: consumer group offset lives in the broker (in Kafka: __consumer_offsets topic)
-# It is NOT stored in your application
-# This is how consumers can crash and restart without losing their position
+# Kafka-managed group offsets live in the broker; applications and frameworks
+# can instead maintain their own checkpoints and state.
 
 # Rule 4: unassigned partitions during rebalance
-# During a rebalance, ALL consumers in the group stop processing
-# Rebalance duration: typically 1-30 seconds depending on group size
-# Production implication: large consumer groups have longer rebalance pauses
-# Solution: incremental cooperative rebalancing (Kafka 2.4+) — only moves partitions
-#           that need to be reassigned, others continue processing`}
+# Eager rebalancing may pause the whole group; cooperative protocols can
+# revoke only affected assignments. Measure actual pauses and test callbacks.
+# Commit only completed work, stop revoked workers and account for replay.`}
         </CodeBox>
 
         <SubTitle>When the number of consumers equals the number of partitions</SubTitle>
 
         <Para>
-          This is the sweet spot in most designs — one consumer per partition.
-          Each consumer owns exactly one partition, maximum parallelism with no
-          idle consumers, no hot spots. The common production pattern for a
-          critical processing job is: set partition count when you create the
-          topic based on expected peak throughput, then deploy exactly that many
-          consumer instances. Scale them together.
+          One consumer per partition is the maximum assignment parallelism for
+          one topic in a group, but it does not eliminate hot keys and may waste
+          resources for a light workload. One consumer can own multiple
+          partitions. Size partitions and consumers from measured load, resource
+          limits and ordering requirements.
         </Para>
       </section>
 
@@ -831,8 +829,8 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          Result: events are processed zero or one times. You will never process
-          the same event twice. But you might miss events entirely.
+          Result: this strategy risks skipping work on failure. It does not by
+          itself eliminate duplicate events already present in the source.
         </Para>
 
         <Para>
@@ -851,77 +849,76 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          Result: you will never miss an event. But you might process the same
-          event multiple times. This is the default in almost every streaming
-          system. The implication: your processing logic must be
+          Result: under the required retention, retry and recovery assumptions,
+          an available event is retried until processed, possibly more than once.
+          Expired records, bad commits or poison events can still cause loss.
+          The implication: your processing logic should be
           <strong>idempotent</strong> — applying the same event twice must
           produce the same result as applying it once.
         </Para>
 
         <CodeBox label="idempotent processing — the at-least-once solution">
-{`# Non-idempotent (WRONG for at-least-once):
-def process_order(event):
-    # If this runs twice for the same order, revenue is double-counted
-    execute_sql("UPDATE daily_revenue SET total = total + %s WHERE date = %s",
-                [event['total_cents'], event['date']])
-
-# Idempotent approach 1: upsert with event_id as unique key
-def process_order(event):
-    # If this runs twice with the same event_id, the second UPSERT is a no-op
-    execute_sql("""
-        INSERT INTO processed_orders (event_id, order_id, total_cents, processed_at)
-        VALUES (%s, %s, %s, NOW())
-        ON CONFLICT (event_id) DO NOTHING
-    """, [event['event_id'], event['order_id'], event['total_cents']])
-
-# Idempotent approach 2: check-then-act
-def process_order(event):
-    already_processed = execute_sql(
-        "SELECT 1 FROM processed_events WHERE event_id = %s",
-        [event['event_id']]
-    ).fetchone()
-    if already_processed:
-        return  # Already done, skip silently
-    # Process and record atomically in a transaction
-    with transaction():
-        do_processing(event)
-        record_event_id(event['event_id'])`}
+{`# A blind increment is NOT idempotent: a replay adds the amount twice.
+# SQLite demonstration: create processed_events(event_id TEXT PRIMARY KEY)
+# and daily_revenue(day TEXT PRIMARY KEY, total_cents INTEGER NOT NULL).
+# Use a dedicated connection with no active transaction.
+def process_order(conn, event):
+    conn.execute("BEGIN IMMEDIATE")
+    with conn:
+        claimed = conn.execute(
+            "INSERT INTO processed_events(event_id) VALUES (?) "
+            "ON CONFLICT(event_id) DO NOTHING",
+            (event["event_id"],),
+        ).rowcount
+        if claimed:
+            conn.execute(
+                "INSERT INTO daily_revenue(day, total_cents) VALUES (?, ?) "
+                "ON CONFLICT(day) DO UPDATE SET "
+                "total_cents = total_cents + excluded.total_cents",
+                (event["date"], event["total_cents"]),
+            )
+# The unique claim and increment commit or roll back together. The broker
+# offset must not be committed until this transaction succeeds. A replay after
+# commit finds the same event_id and does not increment a second time.
+# Check-then-act outside a transaction races: two workers can both see no row.
+# External effects need their own idempotency or a transactional outbox.
+# Validate payloads, key reuse and correction/version policies in production.`}
         </CodeBox>
 
         <SubTitle>Exactly-once — the holy grail with asterisks</SubTitle>
 
         <Para>
-          Exactly-once means every event is processed exactly once, even in
-          the face of crashes, retries, and network failures. This sounds like
-          what everyone wants. The reality is more nuanced.
+          Exactly-once typically describes the committed effect within a
+          specified boundary, not a promise that code executes only once.
+          Retries can execute work again after crashes and network failures.
         </Para>
 
         <Para>
-          True exactly-once delivery requires coordination between the consumer,
-          the processing logic, and the output system — all in a single atomic
-          transaction. Kafka supports exactly-once semantics between Kafka topics
-          (a Kafka Streams job reading from one topic and writing to another can
-          guarantee exactly-once). But if your output is a PostgreSQL database,
-          a Redis cache, and an S3 file simultaneously, you cannot get true
-          exactly-once across all three without a distributed transaction — which
-          is extremely expensive.
+          Kafka transactions can atomically commit Kafka output records and
+          consumed offsets; Kafka Streams must be configured for exactly-once
+          processing and downstream consumers must use the appropriate isolation.
+          PostgreSQL, Redis and S3 are outside that Kafka transaction. Coordinating
+          an atomic commit across different systems needs an appropriate protocol;
+          alternatively, use idempotent effects, an outbox and reconciliation,
+          while being clear that they do not form one cross-system atomic commit.
         </Para>
 
         <Para>
           In practice, most production systems use <strong>at-least-once delivery
           with idempotent consumers</strong>. This is effectively exactly-once
-          behaviour at a fraction of the complexity and cost. The event might be
-          delivered twice, but because the consumer handles duplicates correctly,
-          the effect is exactly once.
+          effects for a defined operation when the deduplication claim and
+          effect are atomic and retained for the replay horizon. It does not
+          automatically coordinate every external system or guarantee completeness.
         </Para>
 
         <HighlightBox>
           <Para>
             <strong>Practical rule:</strong> Design for at-least-once delivery.
             Make every consumer idempotent. Test duplicate handling explicitly.
-            This gets you exactly-once behaviour without the distributed
-            transaction overhead. Reserve true exactly-once for Kafka-to-Kafka
-            pipelines where Kafka's transactional API can handle it natively.
+            Define exactly which effect is deduplicated and for how long.
+            Kafka transactions can atomically coordinate Kafka output and
+            offsets when correctly configured; external effects need their own
+            transactional or idempotency design and reconciliation.
           </Para>
         </HighlightBox>
 
@@ -979,9 +976,9 @@ def process_order(event):
 
         <Para>
           The gap between event time and processing time is the end-to-end
-          latency of your system. In a healthy real-time pipeline, this is
-          under 1 second. In a pipeline under heavy load or recovering from
-          lag, this can be minutes or hours.
+          latency from event occurrence to processing, subject to clock accuracy.
+          It is not necessarily event-to-visible latency, which also includes
+          the sink and serving path. Healthy targets depend on the business SLA.
         </Para>
 
         <SubTitle>The late data problem</SubTitle>
@@ -1014,8 +1011,8 @@ def process_order(event):
         </Para>
 
         <Para>
-          The watermark moves forward as time progresses, but it lags behind
-          event-time progress under an engine-specific policy. Watermarks, output triggers
+          The watermark advances according to an engine-specific event-time policy;
+          wall-clock time alone need not advance it if input stops. Watermarks, output triggers
           and allowed-lateness/state-retention policies are related but distinct. Check whether
           late records update results, enter a side output or are excluded after cleanup.
           Longer retention costs state and may improve completeness, but does not prove
@@ -1023,12 +1020,10 @@ def process_order(event):
         </Para>
 
         <Callout type="tip">
-          For business analytics (revenue, orders, GMV), always aggregate on
-          event time, not processing time. A report saying "$1.2 million in
-          orders between 11 PM and midnight" must use the time the order was
-          placed, not the time your pipeline processed it. Using processing
-          time for business metrics is one of the most common and least
-          obvious bugs in streaming analytics.
+          For a report defined by when orders were placed, use the appropriate
+          event time, not when the pipeline processed them. A report explicitly
+          defined by processing activity may use processing time. Validate time
+          zones, timestamp quality and the business definition of each metric.
         </Callout>
       </section>
 
@@ -1046,12 +1041,10 @@ def process_order(event):
         </Para>
 
         <Para>
-          <strong>Within a partition: yes, strict order.</strong> Events in
-          partition 0 are always delivered to consumers in the order they were
-          written. Offset 100 is always delivered before offset 101. This is
-          guaranteed by the broker. If you write events for customer C98765 to
-          the same partition every time, you will always process that customer's
-          events in order.
+          <strong>Within a partition: append order.</strong> Kafka returns
+          available records in partition offset order. Retries, seeking, concurrent
+          work and rebalances can replay or reorder completed effects. Same-key
+          routing does not prove that producers appended in business-event order.
         </Para>
 
         <Para>
@@ -1079,10 +1072,10 @@ def process_order(event):
 {`# Pattern 1: Same entity → same partition (the standard approach)
 # Use entity ID as partition key
 # All events for order ORD-001 go to partition hash("ORD-001") % 32
-# Processing for ORD-001 is always sequential
+# Preserve sequential completion or use versions/fencing in the consumer.
 
 event = {
-    "partition_key": order_id,   # Guarantees per-order ordering
+    "partition_key": order_id,   # Producer must set actual Kafka key consistently
     "event_type": "order.status_updated",
     "data": { "order_id": order_id, "new_status": "shipped" }
 }
@@ -1129,7 +1122,7 @@ event = {
         <Para>
           Event-driven architecture is not one thing. There are three distinct
           patterns, each with different semantics, different trade-offs, and
-          different use cases. Martin Fowler named them. Every senior data
+          different use cases. Martin Fowler discusses related patterns. Every senior data
           engineer should be able to identify which pattern is in use and why.
         </Para>
 
@@ -1155,7 +1148,7 @@ event = {
 # → returns full payment details including amount, method, parties, etc.
 
 # Advantage: events are tiny — low broker storage, fast transmission
-# Advantage: consumers get fresh data on callback — always up to date
+# Advantage: callback can fetch newer data, subject to caching and consistency
 # Disadvantage: creates tight coupling through the callback
 # Disadvantage: if the payment service is down, consumers can't process the notification
 # Use when: consumers need very different subsets of data, source system is authoritative`}
@@ -1206,9 +1199,9 @@ event = {
 
         <Para>
           The event log is not just a communication mechanism — it IS the
-          database. The current state of any entity is derived by replaying
-          all events for that entity from the beginning. There is no separate
-          "state" database. The event log is the source of truth.
+          source of truth. Current state can be reconstructed from its retained
+          events or a trusted snapshot plus subsequent events. Materialized
+          state databases and projections can coexist with the event store.
         </Para>
 
         <Para>
@@ -1248,11 +1241,11 @@ event = {
           },
           {
             wrong: '"If events are processed in order within a partition, my whole pipeline processes events in order"',
-            right: 'Part 09 is explicit that ordering is guaranteed only within a partition — across partitions, and certainly across the whole topic, there is no ordering guarantee at all. Global ordering at real throughput is described as fundamentally impossible, not just difficult.',
+            right: 'A partitioned Kafka topic has append order within each partition, not a total order across the topic. Producers and asynchronous consumers also affect business-order effects. A broader order is possible with coordination and capacity trade-offs.',
           },
           {
             wrong: '"Exactly-once delivery means the broker guarantees each event is delivered exactly one time"',
-            right: 'Part 07 is precise that true exactly-once requires distributed transaction coordination across every system involved, which is expensive and rarely done outside Kafka-to-Kafka pipelines. What most production systems actually run is at-least-once delivery with idempotent consumers — functionally equivalent, architecturally very different.',
+            right: 'Exactly-once effects are scoped to a defined transactional or idempotent boundary. Kafka transactions can coordinate Kafka records and offsets when correctly configured; external sinks need their own coordination, replay-safety and reconciliation.',
           },
           {
             wrong: '"A consumer reading a message removes it from the stream, same as a queue"',
@@ -1279,7 +1272,7 @@ event = {
 
         <HighlightBox>
           <Para>
-            <strong>At a fintech (Brex / Stripe / Venmo):</strong> Your
+            <strong>Illustrative fintech scenario:</strong> Your
             first streaming task is probably debugging a consumer that is
             showing high lag. You check the consumer group lag metric — one
             partition has 2 million events of backlog while the rest are at
@@ -1287,25 +1280,26 @@ event = {
             <code>payment_method</code>. Card payments handle 80% of all
             transactions, so the card partition is overwhelmed while the others
             are idle. The fix is changing the partition key to
-            <code>payment_id</code> for even distribution. You can't change
-            partition count without downtime, so this goes into the next
-            maintenance window. Understanding this required knowing exactly
+            <code>payment_id</code> after evaluating the ordering trade-off and
+            actual traffic distribution. Kafka can increase partition counts
+            online, but doing so may remap keys and disrupt ordering; plan a
+            migration and coordinate consumers. Understanding this requires knowing
             what a partition key does — not just that it exists.
           </Para>
         </HighlightBox>
 
         <HighlightBox>
           <Para>
-            <strong>At an e-commerce company (Amazon / Shopify / Sephora):</strong>
+            <strong>Illustrative e-commerce scenario:</strong>
             The analytics team is reporting that the revenue figures in the
             real-time dashboard don't match the nightly batch report. You
             investigate and discover the real-time stream is aggregating on
             processing time while the batch job uses event time. Orders placed
             just before midnight are appearing in the wrong day in the
             real-time system. Fix: switch the streaming aggregation to use
-            <code>event_time</code> with a 5-minute watermark for late arrivals.
-            Understanding event time vs processing time is what lets you diagnose
-            this in 20 minutes instead of 2 days.
+            <code>event_time</code> with a threshold based on measured lateness,
+            then reconcile data arriving beyond it. Also verify time zones,
+            duplicates and the batch source before publishing a correction.
           </Para>
         </HighlightBox>
 
@@ -1337,41 +1331,41 @@ event = {
             q: 'Q1. Explain the difference between batch and streaming processing beyond just "how often it runs."',
             a: `Batch processes a bounded dataset — it has a defined start and end, you read all of it, process it, write results, and the job is done. Streaming processes an unbounded dataset — events keep arriving indefinitely, and the system must produce results continuously, not after "all the data" has arrived, because it never fully arrives, per Part 01.
 
-This difference cascades into everything else. State management differs: batch jobs are typically stateless, each run independent; streaming jobs are stateful, tracking what happened across the ongoing sequence of events. Failure recovery differs: a batch job re-runs from the last checkpoint over a known bounded input; a streaming job resumes from the last committed offset and keeps going, with no defined "end" to re-run to.
+Both models can be stateful or stateless. A batch can use checkpoints and bounded snapshots; a stream can restore state and resume retained positions. Recovery also depends on the sink and replay policy.
 
 The data model differs too — batch typically works with tables (point-in-time snapshots), while streaming works with events (immutable facts that something happened). Someone who says "streaming is just batch running every second" hasn't internalized that the entire processing model — not just the frequency — is different.`,
           },
           {
             q: 'Q2. What is a partition key, and how would you choose one for a new topic?',
-            a: `A partition key is the field the broker hashes to decide which partition an event lands in — hash(partition_key) mod number_of_partitions, per Part 04. Events with the same partition key always land in the same partition, which is what gives you ordering guarantees for related events.
+            a: `A producer typically supplies a record key to its partitioner. A compatible hash-based partitioner maps the same serialized key to the same partition while the partition count and routing contract remain stable. A field in the payload alone does not set the Kafka record key.
 
-The choice matters for two reasons: ordering and load distribution. For ordering — if you need all events for one entity (a customer, an order) to be processed in the sequence they happened, that entity's ID must be the partition key, since ordering is only guaranteed within a partition, not across partitions.
+The choice matters for ordering and load distribution. Routing one entity to one partition provides a scoped append order, but producers must publish in the intended order and consumers must preserve or enforce effect ordering. Increasing the partition count may remap keys.
 
 For load distribution — the key needs high cardinality and even real-world distribution, or you get a hot partition. A key like customer_id (millions of distinct values) usually distributes well. A key like payment_method (a handful of values, one of which — card — dominates in most markets) creates a hot partition that receives a disproportionate share of traffic no matter how many total partitions exist. I'd check both the ordering requirement and the actual distribution of candidate keys before choosing.`,
           },
           {
             q: 'Q3. What is consumer lag, and what does a growing lag actually tell you?',
-            a: `Consumer lag is log-end-offset minus committed offset, per Part 05 — the gap between the most recently written event in a partition and the last event the consumer has confirmed processing. Lag of zero means the consumer is fully caught up.
+            a: `A common committed-offset lag is log-end offset minus committed offset for a partition. It measures offset distance, not necessarily visible record count or event age; compaction, transactions and in-flight work complicate interpretation. Zero means the committed position reached that measured end, not necessarily that every external effect is correct.
 
-A lag that is growing over time — not a one-off spike — means the consumer is structurally slower than the producer and will keep falling further behind unless something changes. It's the single most important operational metric for a streaming consumer because it's a leading indicator: a consumer with growing lag hasn't failed yet, but it will eventually breach whatever downstream SLA depends on freshness, and if it falls behind by more than the topic's retention period, the oldest lagged events get deleted before the consumer ever processes them — permanent, not just delayed, data loss.
+Persistent growth suggests consumption or commits are not keeping up, though investigate commit cadence and transactional visibility as well as throughput. Monitor event age, source retention headroom and the downstream freshness SLA. Expired source data needs recovery from an authoritative archive.
 
 Diagnosing growing lag means checking whether the consumer group has fewer instances than partitions (a parallelism ceiling), whether per-event processing time increased, or whether one specific partition is unevenly loaded due to a skewed partition key — the same partition-key distribution question from Q2.`,
           },
           {
             q: 'Q4. Explain at-most-once, at-least-once, and exactly-once delivery, and which one you\'d use for a payments pipeline.',
-            a: `At-most-once commits the offset before processing — if the consumer crashes between commit and finishing the work, that event is silently skipped. Events are processed zero or one times: never duplicated, but sometimes dropped. At-least-once commits the offset after processing — if the consumer crashes after processing but before committing, it reprocesses that event on restart. Events are never dropped, but may be processed more than once, which is why at-least-once requires idempotent processing logic.
+            a: `Committing before processing risks skipped work after a crash. Committing after successful processing allows replay after a crash; source duplicates, retention and failures still need explicit handling. Stable identifiers and idempotent effects help handle replay.
 
-Exactly-once means every event affects the output exactly once regardless of crashes or retries. True exactly-once requires the consumer, the processing, and the output write to be coordinated in a single atomic transaction — Kafka supports this natively for Kafka-to-Kafka pipelines, but coordinating it across a database, a cache, and a file store simultaneously requires a distributed transaction, which is expensive and rarely worth it, per Part 07.
+Exactly-once effects must be scoped to a boundary. Kafka transactions can coordinate Kafka output and consumed offsets when configured correctly, including read-committed consumers. External database, cache and file effects require their own coordination or idempotency and reconciliation.
 
-For a payments pipeline, I would never use at-most-once — silently dropping a payment event is unacceptable. I'd use at-least-once delivery with a strictly idempotent consumer (an upsert keyed on a unique event_id or payment_id, so reprocessing the same event is a safe no-op). That gets exactly-once behavior in practice without the cost of a true distributed transaction, and it's the standard approach for financial event pipelines.`,
+For payments I would define loss and duplication requirements, retain stable event IDs, atomically claim each event with its database effect, retry safely and reconcile against an authoritative source. A payment ID alone may identify multiple legitimate events; a blind upsert is not a complete cross-system guarantee.`,
           },
           {
             q: 'Q5. What is a watermark, and why can\'t a streaming system just wait until it\'s "sure" it has all the data for a time window before closing it?',
-            a: `A watermark is a declaration that the system believes all events with event time before some point T have arrived, so it's safe to close any window ending before T, per Part 08. Critically, a watermark is an estimate, not a guarantee — events can still arrive after it, and the system has already decided to treat the window as closed.
+            a: `A watermark estimates event-time progress. It may make a window eligible for output or state cleanup according to the engine and operation, but it does not prove that earlier events have all arrived. Triggers and late-data policies control what happens next.
 
 The reason a system can't simply wait until it's "sure" is that there's no way to be certain — a mobile app can be offline for an unbounded amount of time and then send an event with an old event_time once it reconnects. Waiting indefinitely for perfect completeness means never producing a result at all, which defeats the purpose of a low-latency streaming system.
 
-So the watermark encodes a deliberate business trade-off: the allowed lateness setting (for example, "5 minutes") determines how long the system waits before closing a window and how many genuinely late events get dropped instead of included. Longer allowed lateness means more complete, more accurate results but higher output latency; shorter allowed lateness means faster results but more late data silently excluded. There is no setting that eliminates the trade-off — only where you place it.`,
+Watermarks, output triggers and allowed-lateness/state-retention policies are engine-specific and distinct. A threshold is not necessarily a wall-clock timer. Longer retention can increase state and improve completeness; define how late records, corrections and stalled event-time progress are handled.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1406,7 +1400,7 @@ So the watermark encodes a deliberate business trade-off: the allowed lateness s
           },
           {
             q: 'Writing consumer logic that assumes at-most-once delivery ("this will only run once per event") in a system actually configured for at-least-once',
-            a: 'Part 07 is explicit that at-least-once is the default in almost every streaming system, and non-idempotent processing under at-least-once delivery causes double-counting or duplicate side effects the moment a consumer retries after a crash — which will eventually happen.',
+            a: 'A retry after a crash can repeat a successful write when the offset was not committed. Configure the actual client deliberately and make each required effect replay-safe; delivery defaults vary.',
           },
           {
             q: 'Aggregating business metrics (revenue, order counts) on processing time instead of event time',
@@ -1443,22 +1437,22 @@ So the watermark encodes a deliberate business trade-off: the allowed lateness s
           {
             error: `A downstream aggregation shows revenue attributed to the wrong hour — orders placed at 11:58 PM consistently show up in the next day's totals instead of the correct day`,
             cause: 'The aggregation window is built on processing time (when the consumer handled the event) rather than event time (when the order actually happened), per Part 08. A slight pipeline delay pushes an event\'s processing across the midnight boundary even though it should count toward the earlier day.',
-            fix: 'Rebuild the aggregation to key on the event\'s embedded event_time field, with a watermark (e.g. 5 minutes of allowed lateness) to handle events that arrive after their window would otherwise have closed. This is explicitly the bug Part 08\'s Callout warns about.',
+            fix: 'Validate the metric definition, source event_time and time zone. Configure the engine\'s event-time, watermark and late-data policies from measured behavior, then reconcile and correct excluded records; a five-minute threshold is not a completeness guarantee.',
           },
           {
             error: `A duplicate row appears in a downstream table for the same order after a consumer pod was restarted (deployment, crash, or autoscaling event)`,
             cause: 'The consumer commits its offset after processing, which is correct at-least-once behavior — but the write to the downstream table is a plain INSERT, not an idempotent upsert. When the consumer reprocesses the last uncommitted event after restart, it inserts a second row for the same order.',
-            fix: 'Make the downstream write idempotent, keyed on the event\'s event_id or the order\'s natural key with ON CONFLICT DO NOTHING (or an equivalent upsert), per Part 07\'s idempotent processing patterns. At-least-once delivery is the correct default; the consumer\'s write logic is what needs to change, not the delivery guarantee.',
+            fix: 'Use an event ID and atomically record the deduplication claim with the database effect, as in Part 07. An order can have multiple legitimate events, so blindly ignoring conflicts on order_id may discard updates. Handle external effects separately and retain claims for the replay horizon.',
           },
           {
             error: `A newly built analytics service, seeded by replaying 90 days of historical events, produces slightly different aggregate numbers than what was reported in production at the time`,
-            cause: 'The historical events themselves are faithfully replayed and unchanged (the log is immutable, per Part 02) — but the new service\'s processing logic, schema version, or enrichment lookups (like a store-metadata table) reflect today\'s state, not the state that existed when those events originally happened.',
+            cause: 'The retained source may be incomplete due to retention or compaction, or the new service\'s processing logic, schema version, or enrichment lookups may differ from the original run.',
             fix: 'This is expected unless the pipeline explicitly point-in-time joins against historical reference data. If exact historical reproduction matters, any lookup tables joined during replay need their own historical versioning (e.g. SCD Type 2) so a replayed event enriches against the reference data as it existed at that event\'s event_time, not the current state.',
           },
           {
             error: `A rebalance in a large consumer group causes a multi-second pause in event processing across the entire group, visible as a lag spike that recovers on its own`,
-            cause: 'A consumer joined or left the group (deployment, crash, scale-up/down), triggering a stop-the-world rebalance where every consumer in the group pauses while partitions are reassigned, per Part 06. Larger groups take longer to rebalance.',
-            fix: 'This is often expected behavior, not a bug — the fix is either accepting the brief pause as normal operational noise, or adopting incremental cooperative rebalancing (available in modern Kafka), which only reassigns the specific partitions that changed rather than pausing the whole group.',
+            cause: 'A join, departure or timeout can trigger reassignment. An eager rebalance may revoke all assignments; cooperative and newer protocols behave differently. Pauses depend on client, assignor, protocol and callbacks.',
+            fix: 'Inspect the group protocol, callback timing and poll interval, and measure the impact. Consider a supported cooperative protocol and test migration, revoked-partition shutdown and completed-offset commits before rollout.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1508,18 +1502,71 @@ Sink: upsert window key + output version, not blind append of every update`}</Wo
           <p>No. IDs may have expired, so yesterday's events can apply their effects again. Rebuild an isolated output from a fixed source range, or use durable keyed/versioned sink logic that absorbs replay. State the publication switch explicitly. Test duplicated events, late updates, restarted processors and partition reassignment.</p>
           <p>Ordering is a scoped guarantee: a log preserves partition append order, not necessarily business-event time. Changing partition counts or routing rules can move a key. Global sequencing is possible with coordination, but it costs throughput and availability.</p>
         </WorkshopAnswer>
+        <h3>Practice: acknowledgments are not a complete durability policy</h3>
+        <p>A topic has replication factor three, but only its leader is currently
+          in sync. A producer uses <code>acks=all</code>. Does that setting alone
+          mean two machines acknowledged the write? What changes if the topic
+          requires at least two in-sync replicas before an acknowledged write?</p>
+        <WorkshopAnswer>
+          <p>No. <code>acks=all</code> waits for the current in-sync replica set;
+            that set can consist of the leader alone. With
+            <code>min.insync.replicas=2</code>, an <code>acks=all</code> write
+            fails when the in-sync set is too small instead of acknowledging
+            under that condition. This improves the configured durability
+            boundary at the cost of write availability during the failure.
+            Replication, leader election, producer error handling and source
+            reconciliation still matter. Test the exact deployment and version.</p>
+        </WorkshopAnswer>
+        <h3>Practice: plan a safe historical rebuild</h3>
+        <p>A dashboard needs to rebuild a month of order events after a logic
+          error. The Kafka topic retains one week, while the platform has a
+          separate archive. Name the checks before resetting a live group offset
+          or writing replayed data into the existing aggregate.</p>
+        <WorkshopAnswer>
+          <p>First identify the exact time range, source positions and available
+            archive coverage; account for compaction, missing partitions and
+            schema evolution. Record the original logic version and identify
+            the correct historical versions of enrichment tables. Decide whether
+            this is a corrected result or an attempt to reproduce the original
+            result, because those can legitimately differ.</p>
+          <p>Then rebuild into an isolated destination, deduplicate using stable
+            identifiers and validate counts, totals, rejected events and source
+            boundaries against an authoritative system. Establish an explicit
+            publication or cutover step and a rollback plan. Monitor lag and
+            retention headroom during the rebuild, and do not reset the production
+            group or repeat external actions without an approved recovery plan.</p>
+        </WorkshopAnswer>
+        <h3>Practice: a duplicate arrives during a restart</h3>
+        <p>A consumer processes payment event E, commits its database transaction,
+          then crashes before committing the Kafka offset. After restart the
+          event is delivered again. What must be atomic, and what happens if two
+          workers both check for E before either writes a deduplication record?</p>
+        <WorkshopAnswer>
+          <p>The event claim and the database effect must commit in one transaction
+            with a unique event ID. The replay finds the existing claim and skips
+            the increment. A separate check followed by a write is vulnerable to
+            concurrent workers: both can see no claim. The database uniqueness
+            constraint and transaction arbitrate the claim; failed transactions
+            roll it back with the effect.</p>
+          <p>The consumer still needs to commit offsets only after successful
+            processing, retain IDs long enough for the replay policy and distinguish
+            multiple valid events for one payment. Email, external APIs and object
+            storage are outside the database transaction; use an outbox or a
+            receiver-side idempotency strategy and reconcile failures.</p>
+        </WorkshopAnswer>
+        <p>Official references: <a href="https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html">Kafka producer idempotence and transactions</a>, <a href="https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html">Kafka consumer offsets and group management</a>, and <a href="https://kafka.apache.org/documentation/#topicconfigs_min.insync.replicas">Kafka topic configuration</a>. Consult the version deployed in your environment.</p>
         <p>Follow <a href="/learn/apache-kafka/consumer-groups-offsets">Kafka offsets</a> and <a href="/learn/apache-kafka/delivery-semantics">delivery semantics</a> for concrete broker/client behavior.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'A stream is an unbounded sequence of records. A durable partitioned log adds scoped ordering and retention-bounded replay; not every streaming source offers those capabilities.',
         'Streaming is not fast batch. Batch has bounded datasets; streaming has unbounded datasets. The processing model, state management, and failure recovery are fundamentally different.',
-        'Events are immutable records of something that happened. They are never updated in place. Corrections are new events. This immutability is what makes replay and audit possible.',
-        'Partitions are the unit of parallelism and the unit of ordering. Within one partition, ordering is guaranteed. Across partitions, there is no ordering guarantee. Choose your partition key to put related events in the same partition.',
-        'An offset is a sequential integer that identifies an event within a partition. Consumers commit offsets to track their position. Replay = reset offset to an earlier point. Lag = log-end-offset minus committed offset.',
-        'Each partition is assigned to exactly one consumer in a consumer group at a time. Maximum parallelism equals the number of partitions. Adding more consumers than partitions wastes resources.',
-        'At-most-once drops events on crash. At-least-once delivers events at least once — requires idempotent consumers. Exactly-once is the ideal but requires distributed transactions for multi-system outputs; most systems achieve it through at-least-once + idempotency.',
-        'There are three clocks: event time (when it happened), ingestion time (when it hit the broker), processing time (when your consumer read it). Always aggregate business metrics on event time. Use watermarks to handle late-arriving events.',
+        'Events can record facts immutably and express corrections as new events. Retention and compaction limit what is available for replay and audit.',
+        'A partition supplies append order and assignment parallelism. Stable routing and ordered producer and consumer behavior are needed for per-entity effects; a payload field alone does not set the Kafka record key.',
+        'Offsets identify positions within a partition. Replay is bounded by available history. Offset-distance lag does not necessarily equal visible record count or end-to-end event age.',
+        'A group-managed partition has at most one assigned consumer, and may be unassigned during reassignment. One consumer can own multiple partitions; extra consumers do not fix a hot key.',
+        'Commit-after-processing can replay events. Atomically claim stable event IDs with database effects, preserve claims for the replay horizon, and separately handle external effects and reconciliation.',
+        'Event time, ingestion time and processing time describe different clocks. Choose the clock for the metric and configure engine-specific watermark, output and correction policies.',
         'A partitioned topic provides ordering within each partition, not a total order across the topic. Use a stable key for per-entity ordering; a single sequencer or consensus design can provide broader ordering with explicit coordination and capacity trade-offs.',
         'Event notification (thin event + callback), event-carried state transfer (fat event, no callback), and event sourcing (log is the database) are three distinct patterns with different coupling, resilience, and complexity trade-offs.',
       ]} />

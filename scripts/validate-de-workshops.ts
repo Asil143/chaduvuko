@@ -16,6 +16,7 @@ const titles = new Set<string>()
 let workshops = 0
 let examples = 0
 let microBatchExamples = 0
+let idempotencyExamples = 0
 
 function literal(node: ts.Node | undefined): string | undefined {
   if (!node) return undefined
@@ -60,6 +61,19 @@ for (const lesson of lessons) {
           errors.push(`${lesson.slug}: micro-batch recovery checks failed: ${error instanceof Error ? error.message : String(error)}`)
         }
       }
+      if (lesson.slug === 'streaming-data' && tag === 'CodeBox' &&
+          attr('label') === 'idempotent processing — the at-least-once solution') {
+        idempotencyExamples++
+        const code = node.children.map(literal).filter(value => value !== undefined).join('')
+        try {
+          const checks = execFileSync('python3', ['-I', path.join(process.cwd(), 'scripts/test-de-streaming-idempotency.py')], {
+            input: code, cwd: scratch, encoding: 'utf8', timeout: 5000, maxBuffer: 1024 * 1024,
+          })
+          process.stdout.write(checks)
+        } catch (error) {
+          errors.push(`${lesson.slug}: idempotency checks failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       if (tag === 'WorkshopCode' && attr('expectedOutput') !== undefined) {
         const code = node.children.map(literal).filter(value => value !== undefined).join('')
         if (attr('language') !== 'python' || !code.trim()) {
@@ -95,6 +109,9 @@ for (const lesson of lessons) {
 
 if (microBatchExamples !== 1) {
   errors.push(`batch-vs-streaming: expected one micro-batch recovery example; found ${microBatchExamples}`)
+}
+if (idempotencyExamples !== 1) {
+  errors.push(`streaming-data: expected one idempotency example; found ${idempotencyExamples}`)
 }
 console.log(`Data Engineering: ${workshops}/${lessons.length} authored workshops; ${examples} Python examples executed`)
 if (errors.length) {
