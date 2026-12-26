@@ -112,7 +112,7 @@ export default function DataEngineeringTrack() {
       </div>
 
       <p style={{ margin: '-20px 0 32px', color: 'var(--muted)', fontSize: 13, lineHeight: 1.7 }}>
-        No prior Data Engineering job experience is required. Lessons 14 and 15 assume Python and SQL basics; if needed, start with the dedicated foundation lessons: <Link href="/learn/data-engineering/python-for-de" style={{ color: 'var(--accent)' }}>Python for Data Engineering</Link> and <Link href="/learn/data-engineering/sql-for-de" style={{ color: 'var(--accent)' }}>SQL for Data Engineers</Link>.
+        No prior Data Engineering job experience is required. The core engineering lessons assume Python and SQL basics; if needed, start with the <Link href="/learn/python" style={{ color: 'var(--accent)' }}>Python course</Link> and <Link href="/learn/sql" style={{ color: 'var(--accent)' }}>SQL course</Link> before their Data Engineering applications.
       </p>
 
       {/* ── Curriculum heading + phase filter ─────────────────────────── */}
@@ -135,11 +135,11 @@ export default function DataEngineeringTrack() {
               letterSpacing: '-1px', color: 'var(--text)',
               fontFamily: 'var(--font-display)', marginBottom: 6,
             }}>
-              Core curriculum: 56 lessons.
+              Core curriculum: {liveModules.length} lessons.
             </h2>
             <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.7, maxWidth: 520, margin: 0 }}>
-              Follow in order. Each module builds on the last. Every concept is
-              introduced exactly when you need it, not before.
+              Follow the course in order, and use the linked foundation courses when a lesson
+              assumes Python or SQL knowledge.
             </p>
           </div>
 
