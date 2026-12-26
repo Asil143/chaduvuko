@@ -182,11 +182,9 @@ export default function DEEcosystemModule() {
             The hiring manager's real question
           </div>
           <Para>
-            When a job posting lists "Spark, Kafka, Airflow" it is not asking "have you memorised
-            these specific tools?" It is asking: "Do you understand distributed processing,
-            event streaming, and pipeline orchestration well enough to be productive?" The
-            tools are just the current industry vocabulary for those categories. Learn the
-            categories. The specific tools follow quickly.
+            A job posting may require both practical experience with named tools and an understanding
+            of the underlying concepts. Learn the categories, then practice the tools relevant to
+            the roles you are targeting; requirements vary by employer.
           </Para>
         </HighlightBox>
 
@@ -301,20 +299,17 @@ export default function DEEcosystemModule() {
 
             <SubTitle>SQL — the language of data</SubTitle>
             <Para>
-              SQL is the most important language in data engineering, period. Every transformation
-              in dbt is SQL. Every query an analyst runs is SQL. Every data warehouse uses SQL.
-              A data engineer who writes excellent SQL is 3× more productive than one who avoids
-              it. The SQL a data engineer needs goes far beyond SELECT and WHERE — window functions,
-              CTEs, recursive queries, and warehouse-specific extensions are daily tools.
+              SQL is a common way to query and transform analytical data. Joins, aggregation,
+              window functions, CTEs, and dialect-specific behavior are useful skills. The
+              frequency of each depends on the role and workload.
             </Para>
 
             <SubTitle>Scala — for Spark performance</SubTitle>
             <Para>
-              Apache Spark is written in Scala, and Spark jobs written in Scala run faster
-              than their Python equivalents because there is no serialisation overhead between
-              the JVM and Python processes. Most companies use PySpark (Python API for Spark)
-              for productivity. Companies processing at very high scale — FAANG, large fintechs —
-              sometimes write performance-critical Spark jobs in Scala.
+              Spark supports both Scala and Python APIs. Performance depends on the execution
+              plan and operations: Python UDFs can introduce Python/JVM serialization overhead,
+              while built-in DataFrame expressions can run in Spark's engine. Profile the actual
+              workload. See the <a href="https://spark.apache.org/docs/latest/api/python/user_guide/udfandudtf.html">PySpark UDF guide</a>.
             </Para>
 
             <SubTitle>Bash — the glue of the command line</SubTitle>
@@ -335,7 +330,7 @@ export default function DEEcosystemModule() {
                 textTransform: 'uppercase', marginBottom: 6,
               }}>Priority for learning</div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7 }}>
-                SQL first — it is used in every single data engineering task.<br />
+                SQL first — a common foundation for analytical work.<br />
                 Python second — pipelines, scripts, orchestration logic.<br />
                 Bash third — automation and command-line productivity.<br />
                 Scala — only if your team runs Spark at very high scale.
@@ -399,10 +394,9 @@ export default function DEEcosystemModule() {
    No historical data available    → Must start capture now, no backfill possible`}</CodeBox>
 
             <Callout type="warning">
-              <strong>Never run analytical queries on production databases directly.</strong> Always
-              read from a read replica, a CDC stream, or a scheduled export. Analytical queries
-              scanning millions of rows can consume enough database resources to slow down the
-              live application for real users.
+              <strong>Protect production workloads.</strong> Analytical queries can compete with
+              live traffic. Measure the impact and agree on safe access with the database owner;
+              use a replica, CDC stream, or export when the workload needs isolation.
             </Callout>
           </div>
         </div>
@@ -446,16 +440,15 @@ export default function DEEcosystemModule() {
                     textTransform: 'uppercase', marginBottom: 10,
                   }}>Managed Connectors</div>
                   <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.8, marginBottom: 8 }}>
-                    Fivetran, Airbyte, Stitch. Pre-built connectors for 200+ sources.
-                    Point at your source, configure the destination, it handles schema detection,
-                    incremental sync, and error recovery automatically.
+                    Managed or pre-built connectors can reduce implementation work. Available
+                    sources, incremental sync, schema handling, and recovery vary by connector
+                    and configuration; verify them against your requirements.
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7 }}>
-                    <div style={{ marginBottom: 4 }}>✓ Production-ready in hours not weeks</div>
-                    <div style={{ marginBottom: 4 }}>✓ Handles schema evolution automatically</div>
-                    <div style={{ marginBottom: 4 }}>✓ Enterprise SLA and support</div>
-                    <div style={{ marginBottom: 4 }}>✗ Expensive at scale ($1,000–10,000+/mo)</div>
-                    <div>✗ No control over extraction logic</div>
+                    <div style={{ marginBottom: 4 }}>✓ Can reduce custom integration work</div>
+                    <div style={{ marginBottom: 4 }}>✓ Support may be available by plan</div>
+                    <div style={{ marginBottom: 4 }}>✗ Capabilities and control differ by connector</div>
+                    <div>✗ Pricing and operational limits require evaluation</div>
                   </div>
                   <div style={{
                     fontSize: 11, color: '#f97316', fontFamily: 'var(--font-mono)',
@@ -477,10 +470,9 @@ export default function DEEcosystemModule() {
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7 }}>
                     <div style={{ marginBottom: 4 }}>✓ Full control — handle any source quirk</div>
-                    <div style={{ marginBottom: 4 }}>✓ Cheaper at scale — pay for compute only</div>
-                    <div style={{ marginBottom: 4 }}>✓ No vendor lock-in</div>
-                    <div style={{ marginBottom: 4 }}>✗ Takes weeks to build robustly</div>
-                    <div>✗ You own all maintenance</div>
+                    <div style={{ marginBottom: 4 }}>✓ Can support source-specific behavior</div>
+                    <div style={{ marginBottom: 4 }}>✗ Requires engineering and operational ownership</div>
+                    <div>✗ Costs and platform dependencies still need evaluation</div>
                   </div>
                   <div style={{
                     fontSize: 11, color: '#4285f4', fontFamily: 'var(--font-mono)',
@@ -534,10 +526,9 @@ export default function DEEcosystemModule() {
 
             <Para>
               The key benefit: the producer does not need to know anything about the consumers.
-              When Uber Eats's order service publishes an "order.created" event to Kafka, it does
-              not know or care that the analytics pipeline, the notification service, and the
-              restaurant tablet app all read that same event. Each consumer reads independently,
-              at its own pace, and can replay messages if it falls behind.
+              In a hypothetical order system, separate consumer groups can read an
+              "order.created" topic for analytics and notifications. Consumers can replay only
+              records still available under the topic's retention and compaction settings.
             </Para>
 
             <CodeBox label="Message broker — how it decouples producers and consumers">{`WITHOUT A MESSAGE BROKER:
@@ -561,16 +552,16 @@ WITH KAFKA:
 
   Benefits:
   - Order Service has no knowledge of consumers
-  - Consumer failure does not affect order placement
+  - Consumer failure can be isolated, subject to producer/broker behavior
   - New consumers added without touching Order Service
-  - Any consumer can replay from any historical offset
+  - Consumers can replay available records within the retained history
   - Events retained for configurable period (hours to weeks)`}</CodeBox>
 
             <Para>
-              <strong>Apache Kafka</strong> is the dominant message broker in data engineering —
-              used at DoorDash, Amazon, Stripe, and virtually every high-growth tech company for
-              real-time data pipelines. AWS Kinesis, Azure Event Hubs, and Google Pub/Sub are the
-              cloud-managed equivalents — same conceptual model, managed infrastructure.
+              <strong>Apache Kafka</strong> is one option for event streaming. Kinesis, Event Hubs,
+              and Pub/Sub offer managed messaging or streaming services, but their delivery,
+              ordering, retention, and operational behavior differ. Compare those guarantees
+              before treating them as interchangeable.
             </Para>
           </div>
         </div>
@@ -601,18 +592,16 @@ WITH KAFKA:
             </div>
 
             <Para>
-              Object storage is the foundation of the modern data lake. It stores files — any
-              file, any format, any size — at extremely low cost with virtually unlimited
-              scale. A petabyte of data in S3 costs roughly $23,000 per month. The same data
-              in a relational database would cost orders of magnitude more.
+              Object storage is commonly used for data lakes. Storage and transfer costs,
+              object size limits, requests, retention, and compute charges depend on the
+              provider and configuration. Compare the total cost of the actual workload.
             </Para>
 
             <Para>
-              Object stores are not file systems. They do not have folders — they have a flat
-              namespace of objects, each identified by a key. The "folder" structure you see
-              in S3 or ADLS is a convention using forward slashes in key names. This distinction
-              matters because operations that are fast in a file system (listing all files in
-              a directory) can be slow and expensive in an object store at scale.
+              Amazon S3 commonly represents folder-like paths using key prefixes. Azure Data
+              Lake Storage can also use a hierarchical namespace with directory semantics.
+              Listing and directory operations depend on the service and configuration. See
+              <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-namespace">Azure's hierarchical namespace documentation</a>.
             </Para>
 
             <CodeBox label="Object storage key structure — conventions that enable efficient queries">{`S3 bucket: s3://freshcart-data-lake/
@@ -632,7 +621,7 @@ Why the date= prefix matters (Hive-style partitioning):
 
   A query engine like Spark or Athena reads the key prefix
   and skips all partitions that do not match the filter.
-  On 2 years of data, this can reduce the files read by 700×.`}</CodeBox>
+  Actual pruning depends on the engine, metadata, filter, and layout.`}</CodeBox>
           </div>
         </div>
 
@@ -662,19 +651,16 @@ Why the date= prefix matters (Hive-style partitioning):
             </div>
 
             <Para>
-              Plain object storage has a fundamental problem: it is just files. You cannot update
-              a specific row. You cannot delete records to comply with GDPR. You cannot guarantee
-              that a query sees a consistent snapshot of data while it is being written. You cannot
-              roll back a bad data load. These are the properties that databases have and that
-              raw object storage lacks.
+              Plain object files do not by themselves provide table-level transactions, row
+              updates, or consistent multi-file snapshots. Applications can rewrite files and
+              manage their own metadata, but must design concurrency, recovery, and deletion.
             </Para>
 
             <Para>
-              Table formats solve this by adding a transaction log layer on top of object storage.
-              Instead of storing data as loose Parquet files, a table format maintains a log of
-              every operation — every write, update, delete — and uses this log to provide ACID
-              transaction guarantees, time travel (query the data as it existed at any past
-              point), and schema evolution.
+              Table formats maintain metadata about table files and snapshots, enabling
+              transactional table operations with compatible engines. Guarantees and supported
+              operations vary by format and engine. Time travel is limited by retained snapshots
+              and files; deletion workflows must account for historical versions and backups.
             </Para>
 
             <HighlightBox>
@@ -722,11 +708,9 @@ Why the date= prefix matters (Hive-style partitioning):
             </HighlightBox>
 
             <Para>
-              The combination of object storage + table format = <strong>Lakehouse</strong>.
-              A Lakehouse gives you the low cost and unlimited scale of object storage plus
-              the ACID transactions, time travel, and schema enforcement of a database. This
-              is the architecture replacing both pure data lakes (too unreliable) and
-              pure warehouses (too expensive at scale) at most modern companies.
+              A <strong>lakehouse</strong> commonly combines object storage, table formats,
+              catalogs, and query engines. Capabilities and costs depend on the components and
+              workload; warehouses and other architectures remain valid choices.
             </Para>
           </div>
         </div>
@@ -763,30 +747,15 @@ Why the date= prefix matters (Hive-style partitioning):
               focus on the architectural differences between warehouses.
             </Para>
 
-            <CodeBox label="Data warehouse comparison — the four major platforms">{`Warehouse      Architecture         Pricing Model        Best For
-──────────────────────────────────────────────────────────────────────
-Snowflake      Separate compute      Per-second compute   Multi-cloud teams,
-               and storage           + storage cost       variable workloads
+            <CodeBox label="Analytical platform comparison — questions to investigate">{`Snowflake      Compute, storage, and workload management options
+BigQuery       Serverless analytics with multiple pricing approaches
+Redshift       Provisioned and serverless deployment options
+Azure Synapse  Dedicated and serverless analytics options
+ClickHouse     Self-managed or hosted analytical database options
 
-BigQuery       Serverless            Per-TB queried       Google Cloud stacks,
-(Google)       (no cluster sizing)   (first 1TB/mo free)  unpredictable workloads
-
-Redshift       Cluster-based         Per-hour per node    AWS-native stacks,
-(AWS)          (you size it)         + Serverless option  steady high volume
-
-Azure Synapse  Hybrid (serverless    DWUs or serverless   Microsoft/Azure shops,
-               + dedicated pools)    + storage cost       hybrid on-prem/cloud
-
-ClickHouse     Single/clustered      Open source or       Real-time analytics,
-               column store          ClickHouse Cloud     sub-second query SLA
-
-Key differences that matter day-to-day:
-  Snowflake:  "Virtual warehouses" separate query compute from storage
-              → scale compute up for heavy workloads, down when idle
-  BigQuery:   No infrastructure to manage — submit query, get results
-              → dangerous cost surprises if queries are not optimised
-  Redshift:   Must choose and resize cluster nodes manually
-              → cheaper for steady workloads, painful for spikes`}</CodeBox>
+Compare supported workloads, region, operational ownership, access control,
+query performance, storage, compute, requests, and transfer charges.
+Check current provider documentation for prices and available features.`}</CodeBox>
           </div>
         </div>
 
@@ -821,46 +790,21 @@ Key differences that matter day-to-day:
               scale of data and the nature of the transformation.
             </Para>
 
-            <CodeBox label="Processing engine selection — scale determines the choice">{`DATA SCALE           TOOL              WHY
+            <CodeBox label="Processing choices — match tools to the workload">{`Pandas           Python data analysis on a single machine; check memory use.
+dbt              Defines and tests models executed by a supported platform.
+Spark            Distributed batch and streaming processing.
+Flink            Stateful stream processing and batch workloads.
+Trino / Presto   Distributed SQL queries across supported data sources.
 
-< 1 GB               Pandas            Single machine, in-memory, simple API
-(small files,        (Python)          Most data engineer scripts start here
-dev/testing)
-
-1 GB – 1 TB          dbt               SQL-based transforms that run inside
-(warehouse scale)    (SQL)             the warehouse — no separate compute needed
-                                       Most production transformation is at this scale
-
-1 TB – 100+ TB       Apache Spark      Distributed processing across a cluster
-(big data)           (PySpark/Scala)   Databricks is the managed Spark platform
-                                       Used by Amazon, Shopify, DoorDash at scale
-
-Real-time streams    Apache Flink      Stateful stream processing
-(any scale)          or Spark          Flink: lower latency, more complex
-                     Streaming         Spark Streaming: easier if team knows Spark
-
-Query engine over    Trino / Presto    Query data lakes directly with SQL
-data lake                              No need to load into a warehouse first
-(ad-hoc queries)                       AWS Athena uses this model directly
-
-Note: BigQuery looks similar from the outside (serverless SQL over
-stored data) but is not Trino/Presto under the hood — it runs on
-Google's own proprietary Dremel-derived engine.
-
-The most important insight:
-  dbt is the dominant transformation tool at most companies today
-  because most transformations happen at warehouse scale (GB–TB),
-  not big data scale (TB+). Writing SQL in dbt is faster to build,
-  easier to test, and simpler to maintain than PySpark for 80%
-  of real production workloads.`}</CodeBox>
+Compare correctness, supported inputs, latency, team skills, operational
+cost, and representative benchmark results. Data size alone is not a
+universal threshold for choosing a tool.`}</CodeBox>
 
             <Callout type="tip">
-              <strong>The most over-engineered mistake in data engineering:</strong> using Spark
-              for datasets that comfortably fit in a data warehouse. Spark is the right tool
-              for data that genuinely exceeds warehouse capacity or requires distributed stream
-              processing. For everything else, dbt running SQL inside Snowflake or BigQuery
-              is simpler, cheaper, and easier to maintain. Reach for Spark when you need it,
-              not because it sounds impressive.
+              <strong>Choose based on evidence.</strong> dbt and Spark are not equivalent:
+              dbt manages transformations on a supported execution platform, while Spark is
+              an execution engine. They can also be used together. Test representative workloads
+              and account for operating and engineering costs.
             </Callout>
           </div>
         </div>
@@ -898,7 +842,7 @@ The most important insight:
             </Para>
 
             <Para>
-              All orchestrators express pipelines as <strong>DAGs — Directed Acyclic Graphs</strong>.
+              Some orchestrators, including Airflow, express pipelines as <strong>DAGs — Directed Acyclic Graphs</strong>.
               A DAG is a set of tasks with dependencies between them — task B depends on task A
               means B only runs after A completes successfully. The "acyclic" part means there
               are no cycles — a task cannot depend on itself directly or indirectly.
@@ -907,14 +851,14 @@ The most important insight:
             <CodeBox label="What a DAG looks like — a real pipeline expressed as dependencies">{`Daily data pipeline DAG:
 
   [ingest_orders]  ──┐
-                     ├──→ [bronze_to_silver] ──→ [silver_to_gold] ──→ [alert_success]
-  [ingest_users]   ──┘         │
-                               └──→ [data_quality_checks] ──→ [alert_if_failed]
+                     ├──→ [bronze_to_silver] ──→ [data_quality_checks] ──→ [silver_to_gold] ──→ [alert_success]
+  [ingest_users]   ──┘                                  │
+                                                        └──→ [alert_if_failed]
 
 Execution rules:
   ingest_orders and ingest_users run in PARALLEL (no dependency)
   bronze_to_silver waits for BOTH ingestions to complete
-  silver_to_gold waits for bronze_to_silver AND quality checks
+  silver_to_gold runs only after quality checks pass
   alert_success only runs if silver_to_gold succeeds
   alert_if_failed only runs if quality checks fail
 
@@ -930,12 +874,10 @@ Airflow key concepts:
   Sensor   → a task that waits for an external condition to be true`}</CodeBox>
 
             <Para>
-              <strong>Apache Airflow</strong> is the most widely deployed orchestrator in
-              the industry. It has a large community, extensive operator library, and is
-              the standard at most product companies. Prefect and Dagster are
-              modern alternatives with better developer experience but smaller ecosystems.
-              AWS Step Functions and Azure Data Factory serve as both ingestion and
-              orchestration tools in their respective cloud ecosystems.
+              <strong>Apache Airflow</strong> is one orchestration option. Prefect, Dagster,
+              AWS Step Functions, and Azure Data Factory have different workflow models and
+              operational trade-offs. Compare the features and deployment requirements needed
+              by your team.
             </Para>
           </div>
         </div>
@@ -1210,11 +1152,11 @@ What this JD is really asking:
            can you model data correctly (concepts)?
 
   Advanced: Do you know modern table formats (Cat 6) and data
-            quality practices (Cat 10)?
+            quality practices (Cat 11)?
 
-  The "3+ years" is negotiable if you have strong project evidence.
-  The tools are current flavour — if you know Prefect, you can learn Airflow.
-  If you know Redshift, you can learn Snowflake. Categories are what count.`}</CodeBox>
+  Requirements and flexibility are set by the employer. Related experience
+  can help you learn a new tool but does not automatically replace hands-on
+  knowledge of the named technology.`}</CodeBox>
 
         <TryThis>
           Find a current data engineering job posting (LinkedIn, Indeed, a company
@@ -1239,11 +1181,11 @@ What this JD is really asking:
           },
           {
             wrong: '"Apache Spark is the industry-standard transformation tool, so every serious data engineer should default to it"',
-            right: 'Part 03\'s Processing Engines section and its Callout are direct about this: dbt running SQL inside a warehouse handles most production transformation workloads (GB-TB scale) faster to build and easier to maintain than PySpark. Reaching for Spark on data that fits comfortably in a warehouse is called out as the most over-engineered mistake in the field.',
+            right: 'Choose based on the workload, operational constraints, team skills, and measurements. dbt and Spark can also be used together.',
           },
           {
             wrong: '"A data lake (S3/ADLS) and a data warehouse (Snowflake/BigQuery) are two competing choices — pick one"',
-            right: 'Interview Prep Q3 explains that most mature companies deliberately use both, each for what it is actually good at: cheap unlimited raw storage in the lake, fast SQL analytics in the warehouse — not a choice between redundant options.',
+            right: 'Some teams use both; others use a warehouse-first or lakehouse approach. Compare requirements, governance, and total cost rather than assuming either choice is mandatory.',
           },
           {
             wrong: '"You should build your stack to match what FAANG companies use, since that\'s clearly the best technology"',
@@ -1355,33 +1297,21 @@ What this JD is really asking:
         {[
           {
             q: 'Q1. What is the difference between Apache Kafka and a traditional database? When would you use each?',
-            a: `Kafka and a traditional database solve fundamentally different problems and are not interchangeable.
+            a: `A relational database can store and query current state or explicitly modeled history. Kafka stores records in partitioned logs and allows consumer groups to process them independently.
 
-A relational database is optimised for storing the current state of things — the latest value of every record. When a customer updates their address, the database stores the new address and the old one is overwritten. Queries ask "what is the current state?" You can insert, update, delete, and query arbitrarily. Data is retained indefinitely.
-
-Kafka is optimised for storing a sequence of events — every change that has ever happened, in order, permanently. When a customer updates their address, Kafka stores the "address_changed" event. The previous address is not overwritten — it still exists in the event log. Queries ask "what happened, and in what order?" You can only append. Data is retained for a configurable period (days to weeks typically) rather than indefinitely.
-
-Use a database when you need to query the current state of entities and perform transactional operations. Use Kafka when you need to stream events between systems, process data in real-time, or maintain a reliable audit log of everything that has happened. In a mature data platform, both coexist: the operational database stores current state, Kafka streams changes as they happen, and the data lake stores the complete historical record.`,
+Kafka ordering is scoped to a partition, and replay depends on records still being retained. Compaction, retention, delivery, and consumer behavior affect what history remains. A topic alone is not proof of a complete audit trail. Use each system according to its actual access, consistency, and recovery requirements.`,
           },
           {
             q: 'Q2. How do you choose between dbt and Apache Spark for a data transformation task?',
-            a: `The decision comes down to scale, skill set, and operational complexity. Both tools transform data, but they operate in completely different ways and at different scales.
+            a: `dbt manages transformation models and tests on supported data platforms; Spark is a distributed processing engine. They are not direct substitutes and can be used together. Spark can be useful for distributed processing and streaming; an existing SQL platform may be a good fit for analytical models.
 
-dbt runs SQL transformations inside an existing data warehouse like Snowflake or BigQuery. It does not move data — it executes SQL queries that read from one table and write to another within the same warehouse. This means dbt is fast to set up (no new infrastructure), easy to maintain (SQL is readable by anyone), and inherits the warehouse's scaling capabilities. dbt is the right choice when your data fits comfortably in a data warehouse — which is true for the majority of production transformation workloads, even at companies processing billions of rows.
-
-Spark is a distributed processing engine that runs across a cluster of machines. It is the right choice when: data volume exceeds what a single data warehouse can process efficiently, the transformation requires complex Python or machine learning logic that cannot be expressed in SQL, you are processing streaming data with Apache Spark Structured Streaming, or you need to read from multiple heterogeneous sources (S3, databases, Kafka) in a single job.
-
-In practice: start with dbt. If a transformation is taking too long in the warehouse, profile why before assuming Spark is needed. Most "too slow" queries can be fixed with better partitioning, clustering keys, or materialisation strategies. Move to Spark only when the warehouse genuinely cannot handle the workload.`,
+Compare supported sources, correctness, latency, team skills, deployment, and total cost. Profile representative workloads before changing engines.`,
           },
           {
-            q: 'Q3. Why do most companies use both a data lake (S3/ADLS) and a data warehouse (Snowflake/BigQuery) rather than just one?',
-            a: `Data lakes and data warehouses each have strengths the other lacks, and using both allows you to optimise each storage layer for what it is actually good at.
+            q: 'Q3. When might a team use both object storage and a data warehouse?',
+            a: `A team may retain approved source files in object storage and publish curated datasets in a warehouse. Other teams query object storage through a compatible engine or use a warehouse-first design.
 
-Object storage (S3, ADLS) is extremely cheap — roughly $0.02–0.05 per GB per month — scales to unlimited size, and accepts any file format. It is the ideal place to store raw data that may need to be reprocessed in future, historical archives, large binary files, and data that is not yet clean enough for analysis. Its weakness is query performance — running SQL directly over S3 files is significantly slower than running the same query in a warehouse, and raw files require schema knowledge to interpret.
-
-Data warehouse storage itself is actually cheap — roughly $0.02–0.04 per GB per month, in the same range as S3. What makes warehouses expensive at scale is compute, not storage: every query consumes compute credits or slot-time, and a team running heavy, frequent, or poorly optimised analytical queries can rack up a compute bill far larger than the storage bill ever gets. In exchange for that compute cost, warehouses are 10–100× faster for analytical SQL queries, enforce schemas, have built-in access controls, and provide query optimisation that dramatically reduces compute cost for repeated query patterns.
-
-The standard architecture uses both: raw and intermediate data live in S3/ADLS where storage is cheap, and only the clean, aggregated Gold layer data is loaded into the warehouse where query performance matters. This means you pay warehouse prices only for the data that analysts actually query, while retaining unlimited history in cheap object storage for future reprocessing.`,
+Compare storage, compute, requests, transfer, governance, retention, recovery, and engineering costs for the actual workload. Query performance and price vary by service, configuration, and region; verify current provider pricing and benchmark representative queries.`,
           },
           {
             q: 'Q4. What is an orchestrator and what problem does it solve that a cron job does not?',
@@ -1399,19 +1329,9 @@ Backfill: if a pipeline was broken and missed several days of data, an orchestra
           },
           {
             q: 'Q5. A startup is just beginning to build a data platform. What minimum viable stack would you recommend and why?',
-            a: `For a startup in the early stages — say Series A with fewer than 50 employees and a small data team — I would recommend the simplest possible stack that solves the actual problems, not the stack that scales to a billion events.
+            a: `Start with the business outcome, source access, data sensitivity, freshness, retention, team capacity, and budget. A small team may begin with a scheduled extraction, an approved storage destination, SQL transformations, quality checks, and monitoring.
 
-For ingestion, I would use Airbyte open-source for standard SaaS sources (Salesforce, HubSpot, Stripe) and custom Python scripts for internal databases. Airbyte handles most common connectors and is free to self-host, avoiding the $1,000+/month cost of Fivetran at this stage.
-
-For storage, I would use the cloud the engineering team already uses — S3 if they are on AWS, ADLS if on Azure. No new vendor to evaluate, existing IAM policies apply.
-
-For transformation, I would use dbt Core (free, open-source) running SQL transforms inside the warehouse. At startup scale, all transformations are warehouse-scale — Spark is unnecessary and expensive to operate.
-
-For the warehouse, I would choose Snowflake or BigQuery depending on cloud preference. Both have free tiers sufficient for a startup and analyst-friendly SQL interfaces. Snowflake has more predictable pricing; BigQuery has zero infrastructure management.
-
-For orchestration, I would use Prefect Cloud or a simple Airflow instance on a small cloud VM. At startup scale, a complex Airflow deployment on Kubernetes is over-engineered.
-
-I would not implement a table format (Delta Lake, Iceberg) or a formal data quality tool until the platform matures. dbt's built-in tests handle basic quality at this stage. The goal at startup phase is to get reliable data in front of analysts quickly — not to build a platform that scales to petabytes.`,
+Compare existing services and managed connectors with custom code using a proof of concept that includes updates, deletes, failures, recovery, and total operating cost. Verify current provider pricing, free-tier terms, permissions, and support before committing. Add components only when a requirement justifies their complexity.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1442,7 +1362,7 @@ I would not implement a table format (Delta Lake, Iceberg) or a formal data qual
           },
           {
             q: 'Reaching for Apache Spark by default because it sounds like the "serious" choice for a resume',
-            a: 'Part 03\'s Processing Engines Callout names this directly as the most over-engineered mistake in the field — dbt on warehouse-scale data is simpler, cheaper, and easier to maintain for the 80% of workloads that don\'t genuinely need distributed processing.',
+            a: 'Compare the actual workload and operational requirements; an existing SQL platform may be enough, while other jobs may benefit from Spark.',
           },
           {
             q: 'Assuming a specific tool listed in a job posting is a hard requirement rather than a category signal',
@@ -1454,7 +1374,7 @@ I would not implement a table format (Delta Lake, Iceberg) or a formal data qual
           },
           {
             q: 'Treating object storage and a data warehouse as redundant, and trying to pick only one',
-            a: 'Interview Prep Q3 and this lesson\'s Misconceptions section both explain why mature platforms use both deliberately — cheap unlimited raw storage in the lake, fast analytical SQL in the warehouse — rather than treating one as strictly superior to the other.',
+            a: 'The two can complement each other, but using both is not mandatory. Compare the architecture against actual workload, governance, and cost needs.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1478,22 +1398,22 @@ I would not implement a table format (Delta Lake, Iceberg) or a formal data qual
           {
             error: `AnalysisException: Resolved attribute(s) missing from child — column 'order_amount' not found in schema`,
             cause: 'A Spark or dbt job is referencing a column name that does not exist in the source table at runtime. The schema of the upstream table changed — a column was renamed or dropped — and the transformation code was not updated. This is one of the most common causes of pipeline failures after a schema change in a source system.',
-            fix: 'Add schema validation at the ingestion layer to detect column changes before they reach transformations. In dbt, run dbt compile to catch missing column references before deployment. In Spark, use schema evolution policies on Delta Lake tables to handle additive changes automatically and alert on breaking changes.',
+            fix: 'Check the upstream schema and transformation references. Validate contracts before publishing changes, and run representative queries or tests against a controlled environment. dbt compile renders SQL but does not generally execute it or guarantee that referenced columns exist.',
           },
           {
             error: `Snowflake: Query exceeded the maximum allowed runtime of 3600 seconds and was aborted`,
             cause: 'A transformation query is doing a full table scan on a large table without partition pruning. Often caused by: a WHERE filter on a non-clustered column forcing a full scan, a cartesian JOIN producing a massive intermediate result, or a window function without a PARTITION BY clause running across the entire table.',
-            fix: 'Run EXPLAIN on the query and look for "TableScan" without partition filters. Add clustering keys to the table on the column most commonly used in WHERE and JOIN conditions. For window functions, always include PARTITION BY on a column that divides the data into manageable chunks. Consider materialising intermediate results as separate tables rather than computing everything in one query.',
+            fix: 'Inspect the query profile and execution plan, including scanned data, joins, spill, and resource contention. Consider filters, clustering, or materialisation only after measuring. Adding PARTITION BY changes a window function’s result and is correct only when the business definition requires that grouping.',
           },
           {
             error: `KafkaError: OFFSET_OUT_OF_RANGE — Consumer group lag is 48 hours, offset has been compacted`,
             cause: 'A Kafka consumer (usually a streaming ingestion pipeline) fell behind by more than the topic\'s retention period. Kafka deleted old messages to free storage before the consumer could read them. The consumer\'s stored offset now points to a message that no longer exists.',
-            fix: 'Immediate: reset the consumer group offset to the earliest available message and accept the data gap, or to the latest message and accept missing historical data. Long term: increase the Kafka topic retention period to accommodate acceptable consumer lag. Investigate why the consumer fell behind — was it a pipeline failure, insufficient parallelism, or a processing bottleneck?',
+            fix: 'Pause and document the affected partitions and missing offset range. Check whether source data or an archive can reconstruct the gap, and coordinate recovery with data owners before resetting offsets. Review retention, alerting, and the reason the consumer fell behind.',
           },
           {
             error: `dbt: Found 2 models, 0 tests, 0 snapshots — WARNING: No tests found`,
             cause: 'This is not an error but a critical warning. dbt models were created without any tests defined in the schema.yml files. Without tests, dbt has no way to validate that the data in these models is correct. Silent data quality issues can persist undetected for weeks.',
-            fix: 'Add at minimum four tests to every dbt model: unique and not_null on the primary key, accepted_values for any categorical columns with a defined set of valid values, and relationships for foreign key columns. These four tests catch 80% of common data quality issues. Make it a team rule that no model can be merged to production without at least these tests defined.',
+            fix: 'Add tests derived from each model’s grain and contract: uniqueness and non-null checks for a declared key, accepted values where applicable, and relationships where a foreign-key expectation exists. Add reconciliation and business-rule checks as needed. A passing test does not prove all data is correct.',
           },
           {
             error: `Airflow TaskInstance <bronze_to_silver> marked as failed — upstream dependency <ingest_orders> timed out`,
@@ -1546,6 +1466,22 @@ Storage                 Query latency, retention, access controls and restore
 Operating cost          Compute + storage + requests + egress + engineering time
 Portability             Export format, metadata access and migration procedure`}</WorkshopCode>
         <p>Compare two candidates against the same dataset and acceptance tests. Record runtime, scanned bytes, recovery steps and operator effort. “Managed” moves some infrastructure duties to a provider; it does not transfer ownership of metric definitions, broken source contracts or incident communication.</p>
+        <h3>Verify the result before tuning a query</h3>
+        <p>Adding a window partition may look like a performance change, but it changes the calculation. Run this local SQLite example and compare the totals.</p>
+        <WorkshopCode language="python" expectedOutput={"whole=[30, 30]\nby_region=[10, 20]"}>{`import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.execute("CREATE TABLE orders (region TEXT, amount INTEGER)")
+db.executemany("INSERT INTO orders VALUES (?, ?)", [("east", 10), ("west", 20)])
+rows = db.execute("""
+    SELECT SUM(amount) OVER (),
+           SUM(amount) OVER (PARTITION BY region)
+    FROM orders ORDER BY region
+""").fetchall()
+print(f"whole={[row[0] for row in rows]}")
+print(f"by_region={[row[1] for row in rows]}")
+db.close()`}</WorkshopCode>
+        <p>Choose the window that matches the requested metric, then use the query plan and representative data to investigate performance. See <a href="https://www.sqlite.org/windowfunctions.html">SQLite window functions</a>.</p>
         <h3>Practice: respond to a new requirement</h3>
         <p>The fraud team now needs a signal within 10 seconds, but finance still needs a daily reconciled total. Decide whether to replace the entire batch platform or introduce a separate path. State how the two outputs will be reconciled.</p>
         <WorkshopAnswer>
@@ -1557,14 +1493,14 @@ Portability             Export format, metadata access and migration procedure`}
 
       <KeyTakeaways items={[
         'Common data-platform tools can be grouped into eleven categories: Languages, Source Systems, Ingestion, Message Brokers, Object Storage, Table Formats, Warehouses, Processing Engines, Orchestration, Serving, and Quality/Observability. Infrastructure tools may sit alongside this map, and quality is cross-cutting.',
-        'Tools change every few years. Categories do not. Learn what each category solves and you can pick up any specific tool in that category within a week of focused practice.',
-        'Python and SQL are non-negotiable. Everything else is a choice based on company stack. A data engineer who writes excellent SQL and clean Python can do 80% of real production work.',
-        'Managed ingestion connectors (Fivetran, Airbyte) save weeks of engineering time for standard SaaS sources. Custom Python is necessary for internal databases and non-standard sources. Most teams use both.',
+        'Learn the problems behind each category, then practice the relevant tools and verify their current capabilities.',
+        'Python and SQL are common foundations; language and tool requirements vary by team.',
+        'Compare managed connectors and custom ingestion against source behavior, recovery, support, and total operating cost.',
         'Message brokers (Kafka) decouple producers from consumers. A producer publishes events without knowing who reads them. Consumers read independently at their own pace. This decoupling is fundamental to reliable real-time data architectures.',
-        'Object storage (S3, ADLS) is cheap and unlimited but slow for queries. Data warehouses (Snowflake, BigQuery) are expensive but fast for SQL. Use both: raw data in object storage, clean aggregated data in the warehouse.',
-        'Table formats (Delta Lake, Iceberg, Hudi) add ACID transactions, time travel, and schema evolution to object storage. They are the foundation of the Lakehouse architecture that is replacing both pure data lakes and pure warehouses.',
-        'dbt is the dominant transformation tool at most companies because most production transformations are warehouse-scale. Use Spark only when data genuinely exceeds what a warehouse can process, not because it sounds impressive.',
-        'Orchestrators (Airflow) solve problems that cron jobs cannot: dependency management between tasks, automatic retries, centralised visibility, and historical backfill. Every production data platform needs an orchestrator.',
+        'Object storage and warehouses can complement each other; compare actual query behavior, governance, and total cost.',
+        'Table formats support transactional table operations and retained snapshots with compatible engines; features and retention vary.',
+        'dbt manages transformations on supported platforms; Spark is a processing engine. Evaluate them against the workload, and use them together where appropriate.',
+        'Orchestrators can provide dependency management, retries, visibility, and backfill; choose operational tooling appropriate to the workflow.',
         'Match your stack to your current scale and team size, not to what FAANG uses. A two-person team does not need Kubernetes-managed Airflow, multi-cluster Kafka, and Apache Iceberg. Simplicity compounds: the simpler the stack, the faster you build, the more reliable you ship.',
       ]} />
 
@@ -1575,7 +1511,7 @@ Portability             Export format, metadata access and migration procedure`}
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 05 draws permanent, clear boundaries between data engineers, analysts, scientists, and ML engineers — who does what, where each role ends, and which one matches what you want to build.
+          Lesson 05 compares common responsibilities across data engineers, analysts, scientists, and ML engineers, including where their work overlaps.
         </p>
         <Link href="/learn/data-engineering/de-vs-other-roles" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>
           Lesson 05 → Data Engineer vs Analyst vs Scientist vs ML Engineer
