@@ -1669,7 +1669,7 @@ Portability             Export format, metadata access and migration procedure`}
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 05 draws permanent, clear boundaries between data engineers, analysts, scientists, and ML engineers — who does what, where each role ends, and which one matches what you want to build.
+          Lesson 05 compares data engineers, analysts, scientists, and ML engineers — common responsibilities, overlaps, and how to choose work that matches your interests.
         </p>
         <Link href="/learn/data-engineering/de-vs-other-roles" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>
           Lesson 05 → Data Engineer vs Analyst vs Scientist vs ML Engineer
