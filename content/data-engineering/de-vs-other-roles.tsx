@@ -142,18 +142,13 @@ export default function RolesComparisonModule() {
         </Para>
 
         <Para>
-          The confusion has three roots. First, all four roles work with data — so on the
-          surface they seem similar. Second, small companies cannot afford four specialists,
-          so one person does parts of all four roles, blurring the lines. Third, the field
-          is young enough that the boundaries were genuinely unclear until recently.
+          All four roles work with data, and job titles are not standardized. Teams make
+          different choices about specialization and shared responsibilities.
         </Para>
 
         <Para>
-          But the confusion is expensive. If you are targeting a data engineering role and
-          you do not clearly understand where the role ends and data science begins, you
-          will prepare the wrong skills, apply to the wrong jobs, and be blindsided in
-          interviews. If you are already in a data role, not understanding these boundaries
-          means you cannot have productive conversations about responsibilities with your team.
+          Understanding common areas of emphasis helps you prepare for interviews and
+          discuss responsibilities with a team, without assuming fixed boundaries.
         </Para>
 
         <HighlightBox>
@@ -188,11 +183,8 @@ export default function RolesComparisonModule() {
         </HighlightBox>
 
         <Para>
-          Each role asks a fundamentally different question. The data engineer asks whether
-          data is moving correctly. The analyst asks what the data reveals. The scientist
-          asks what the data predicts. The ML engineer asks how predictions reach users.
-          These questions require different skills, different tools, and different kinds
-          of thinking. They are not interchangeable.
+          These questions are useful starting points, not exclusive job boundaries. People
+          often contribute to several of them, and responsibilities vary across teams.
         </Para>
 
         <TryThis>
@@ -226,10 +218,8 @@ export default function RolesComparisonModule() {
 
         <Para>
           The data engineer is the infrastructure builder of the data world. Their job
-          is to make data reliably available to everyone else — analysts, scientists,
-          ML engineers, and the business. Without a data engineer, every other data role
-          spends most of their time doing data engineering work badly instead of doing
-          their actual job well.
+          often includes making data reliably available to analysts, scientists,
+          ML engineers, and business teams. Other roles can also build or operate data systems.
         </Para>
 
         <SubTitle>What they own</SubTitle>
@@ -275,12 +265,9 @@ SKILLS PROFILE:
 
         <SubTitle>What they do not own</SubTitle>
         <Para>
-          Data engineers do not build dashboards — that is the analyst's job. They do not
-          train machine learning models — that is the data scientist's job. They do not
-          deploy models to production APIs — that is the ML engineer's job. They do not
-          define business metrics — that is a business decision made by stakeholders.
-          A data engineer who is doing all of these things is a data engineer at a company
-          too small to have the right specialists yet.
+          Dashboarding, modeling, deployment, and metric definitions may be led by other
+          specialists or shared with data engineers. Ask about actual ownership rather than
+          assuming the title rules particular work out.
         </Para>
 
         <div style={{
@@ -293,7 +280,6 @@ SKILLS PROFILE:
             { label: 'Core tools', value: 'Airflow, dbt, Spark, Kafka, cloud storage' },
             { label: 'Output', value: 'Reliable data pipelines and clean data tables' },
             { label: 'Collaborates most with', value: 'Data analysts, data scientists, platform/infra teams' },
-            { label: 'US salary (mid, Seattle)', value: '$110K–$150K (product company)' },
           ].map((item) => (
             <div key={item.label} style={{
               background: 'var(--surface)', border: '1px solid rgba(0,230,118,0.2)',
@@ -380,19 +366,14 @@ SKILLS PROFILE:
         <SubTitle>The key difference from a data engineer</SubTitle>
         <Para>
           Both roles use SQL heavily. The difference is in what they do with it. A data
-          analyst uses SQL to ask questions — to explore and summarise data to find
-          answers. A data engineer uses SQL to build and maintain data models — to
-          create the structures that analysts query. An analyst's SQL query runs once
-          to answer a question. A data engineer's SQL model runs automatically every
-          day in production.
+          analyst may use SQL to explore and explain data, while an engineer may use it
+          to build reliable models. Analysts can also maintain recurring models and engineers
+          perform ad-hoc investigations; the work is not divided solely by query frequency.
         </Para>
 
         <Para>
-          Analysts do not write pipeline code, manage infrastructure, or handle data
-          ingestion. When a data analyst hits a data quality issue, they raise it to
-          the data engineering team. When they need a new data source, they request it
-          from data engineering. The analyst depends on the data engineer having done
-          their job well — and suffers directly when they have not.
+          Analysts may also write transformations, manage data sources, and investigate
+          quality issues. Teams should agree on handoffs and owners for shared datasets.
         </Para>
 
         <div style={{
@@ -405,7 +386,6 @@ SKILLS PROFILE:
             { label: 'Core tools', value: 'BI tools (Power BI/Tableau/Looker/Metabase), SQL IDE' },
             { label: 'Output', value: 'Dashboards, reports, ad-hoc analysis, metric definitions' },
             { label: 'Collaborates most with', value: 'Product managers, business teams, data engineers' },
-            { label: 'US salary (mid, Seattle)', value: '$85K–$115K (product company)' },
           ].map((item) => (
             <div key={item.label} style={{
               background: 'var(--surface)', border: '1px solid rgba(123,97,255,0.2)',
@@ -491,28 +471,20 @@ SKILLS PROFILE:
 
         <SubTitle>The critical dependency on data engineering</SubTitle>
         <Para>
-          Data scientists are the most dependent of all roles on data engineering being
-          done well. A data scientist who does not have reliable, clean feature data cannot
-          train a trustworthy model. A model trained on inconsistent data will behave
-          unpredictably in production. Studies consistently show that data scientists
-          spend 60–80% of their time on data cleaning and preparation at companies
-          with poor data engineering — which means 60–80% of an expensive, specialised
-          skill set is wasted on work that should not be their job.
+          Reliable training data and documented feature definitions help teams evaluate
+          models. Data preparation can be shared across scientists, engineers, analysts,
+          and source owners; the work needed varies by project.
         </Para>
 
         <Para>
-          At a well-engineered company, data scientists get clean feature tables from
-          the data engineer and spend the majority of their time on actual modelling
-          work. This is why good data engineering multiplies the productivity of the
-          entire data organisation.
+          Reusable datasets, quality checks, and clear ownership can reduce repeated work,
+          but they do not eliminate the need for task-specific exploration and validation.
         </Para>
 
         <Callout type="info">
-          <strong>Data Scientist vs Data Analyst — the clearest distinction:</strong> A data
-          analyst tells you what happened. A data scientist tells you what will likely happen.
-          An analyst builds a report showing last quarter's churn rate. A data scientist
-          builds a model that predicts which customers will churn next month before they
-          actually do — so the business can intervene.
+          <strong>Illustrative difference:</strong> An analyst might investigate last quarter's
+          churn, while a scientist might build a churn prediction model. In practice both can
+          analyze historical data, run experiments, and contribute to modeling.
         </Callout>
 
         <div style={{
@@ -525,7 +497,6 @@ SKILLS PROFILE:
             { label: 'Core tools', value: 'Jupyter notebooks, MLflow, feature stores, experiment trackers' },
             { label: 'Output', value: 'Trained models, experiment results, predictions, research findings' },
             { label: 'Collaborates most with', value: 'Data engineers (features), ML engineers (deployment), product (requirements)' },
-            { label: 'US salary (mid, Seattle)', value: '$115K–$155K (product company)' },
           ].map((item) => (
             <div key={item.label} style={{
               background: 'var(--surface)', border: '1px solid rgba(249,115,22,0.2)',
@@ -564,21 +535,15 @@ SKILLS PROFILE:
         </div>
 
         <Para>
-          The ML engineer sits at the intersection of data science and software engineering.
-          Their job is to take a model that a data scientist trained in a notebook and
-          make it reliably serve predictions to millions of users in a production application —
-          with the same engineering rigour applied to any production software system.
+          ML engineers often work across machine learning and software engineering,
+          helping build and operate reliable production ML systems.
         </Para>
 
         <SubTitle>What they own</SubTitle>
         <Para>
-          ML engineers own the production ML systems — model serving infrastructure,
-          real-time feature pipelines, model monitoring, retraining pipelines, and the
-          APIs that serve predictions to applications. When a data scientist says "the
-          model is ready," the ML engineer takes over and makes it production-grade.
-          This involves containerising the model, building the serving API, setting up
-          monitoring to detect model drift, and building the automation that retrains
-          and redeploys the model when its performance degrades.
+          Depending on the team, this work may include serving infrastructure, feature
+          pipelines, monitoring, and retraining. A retrained model should be evaluated
+          before deployment; a metric drop alone does not establish its cause.
         </Para>
 
         <CodeBox label="A ML engineer's actual daily work — mapped to skills">{`TASK                              PRIMARY SKILL USED
@@ -612,22 +577,16 @@ SKILLS PROFILE:
 
         <SubTitle>How ML engineer differs from data scientist</SubTitle>
         <Para>
-          Data scientists optimise for model accuracy — they care about whether the model
-          predicts correctly. ML engineers optimise for model reliability — they care about
-          whether the model serves predictions correctly, consistently, and at the required
-          speed, without failing, even when traffic is 10× normal. A data scientist's
-          primary artefact is a trained model. An ML engineer's primary artefact is a
-          system that serves model predictions reliably in production.
+          Scientists and ML engineers both consider model quality and production behavior.
+          A particular team may emphasize experimentation in one role and serving or
+          operations in another, but people can contribute across both.
         </Para>
 
         <SubTitle>How ML engineer differs from data engineer</SubTitle>
         <Para>
-          Both roles build data pipelines, but for different purposes. A data engineer
-          builds batch pipelines that process large historical datasets for analysis.
-          An ML engineer builds real-time feature pipelines that serve pre-computed
-          features with millisecond latency for live model inference. A data engineer's
-          pipeline can tolerate one-hour latency. An ML engineer's feature pipeline must
-          respond in under 10 milliseconds.
+          Both roles may build batch or streaming pipelines. Latency depends on the
+          consumer's requirements; neither a one-hour nor a 10-millisecond target is
+          inherent to a job title.
         </Para>
 
         <div style={{
@@ -640,7 +599,6 @@ SKILLS PROFILE:
             { label: 'Output', value: 'Production model APIs, feature stores, retraining pipelines, model monitoring' },
             { label: 'Collaborates most with', value: 'Data scientists (models), data engineers (features), platform/infra (deployment)' },
             { label: 'Background', value: 'Often software engineers who moved into ML, or data scientists who went deep on engineering' },
-            { label: 'US salary (mid, Seattle)', value: '$130K–$175K (product company)' },
           ].map((item) => (
             <div key={item.label} style={{
               background: 'var(--surface)', border: '1px solid rgba(66,133,244,0.2)',
@@ -766,10 +724,9 @@ planning                 Serves predictions in real-time
         <SectionTitle>Where the Roles Overlap — And What "Unicorn" Really Means</SectionTitle>
 
         <Para>
-          In a perfect world with unlimited budget, every company would have dedicated
-          specialists in each role. In the real world — especially at early-stage startups —
-          one or two people cover all four roles. This creates the "unicorn data scientist"
-          myth: one person who can ingest, clean, model, deploy, and visualise everything.
+          Some teams use specialists; others combine responsibilities in generalist roles.
+          Neither arrangement is automatically better. Consider the work, available support,
+          and realistic expectations for each role.
         </Para>
 
         <SubTitle>What actually happens at different company stages</SubTitle>
@@ -778,28 +735,28 @@ planning                 Serves predictions in real-time
           {
             stage: 'Early Startup (Seed to Series A)',
             employees: '< 50 people',
-            reality: 'One person does everything data-related. They write ingestion scripts, build dashboards, train basic models, and answer ad-hoc business questions. They are not specialised in any role — they cover all four inadequately but acceptably for the business stage.',
+            reality: 'A small team may combine ingestion, analysis, and model-related responsibilities, depending on its needs.',
             title: '"Data Scientist" or "Data Person" — actually doing all four roles',
             color: '#00e676',
           },
           {
             stage: 'Growth Stage (Series B to C)',
             employees: '50–200 people',
-            reality: 'The first specialisation happens. Usually: one data engineer to build reliable infrastructure, and one or two analyst-heavy people who also do some science. ML is still an afterthought or done by the scientists deploying their own models poorly.',
+            reality: 'A growing team may add dedicated pipeline, analytics, or modeling roles as its workload changes.',
             title: '"Data Engineer" + "Data Analyst/Scientist" (hybrid role)',
             color: '#7b61ff',
           },
           {
             stage: 'Scale Stage (Series D+)',
             employees: '200–1000 people',
-            reality: 'Clear separation of DE and DA/DS. A dedicated ML engineering function may emerge. Data engineering becomes a team of 3–8 people owning the platform. Analytics and data science split into separate functions or sub-teams.',
+            reality: 'A larger team may divide responsibilities across platform, analytics, and ML functions, with shared ownership at their boundaries.',
             title: 'Distinct DE / DA / DS teams, early MLE function',
             color: '#f97316',
           },
           {
             stage: 'Large/FAANG',
             employees: '1000+ people',
-            reality: 'All four roles are fully separated with career ladders, L4–L8 or equivalent levels, and sub-specialisations within each role. Data engineering has platform engineers, pipeline engineers, and analytics engineers. Data science has applied scientists and research scientists.',
+            reality: 'Large organizations may have specialist teams and career ladders, but responsibilities and structures still vary.',
             title: 'Fully specialised four-role structure with sub-specialisations',
             color: '#4285f4',
           },
@@ -836,12 +793,9 @@ planning                 Serves predictions in real-time
         ))}
 
         <Callout type="warning">
-          <strong>Watch out for "data scientist" job postings that list data engineering as a requirement.</strong>{' '}
-          At companies below Series B, "Data Scientist" often means "person who does all
-          data work including engineering." Before accepting such a role, clarify: are you
-          expected to build and maintain production pipelines? If yes, that is data engineering
-          work that should be compensated and titled accordingly. Working as a hidden data
-          engineer under a data scientist title is a career positioning mistake.
+          <strong>Clarify responsibilities before accepting any role.</strong>{' '}
+          Ask how much time is spent on pipelines, analysis, modeling, on-call work, and
+          stakeholder communication, and what support and expectations come with the job.
         </Callout>
 
         <SubTitle>The Analytics Engineer — the emerging fifth role</SubTitle>
@@ -849,17 +803,14 @@ planning                 Serves predictions in real-time
         <Para>
           A relatively new role that sits at the boundary of data engineering and data
           analysis is the <strong>Analytics Engineer</strong>. Analytics engineers own the
-          transformation layer — they write dbt models that turn raw data into clean,
-          analysis-ready tables. They have stronger SQL skills than a typical data engineer
-          but stronger data modelling instincts than a typical analyst.
+          transformation layer, often using SQL and tools such as dbt to create tested,
+          analysis-ready datasets. Skills and ownership vary by individual and organization.
         </Para>
 
         <Para>
-          Analytics engineers are hired by companies where the transformation work is
-          large enough to need a dedicated owner, but the work is SQL-based rather
-          than Python pipeline-based. They are the main users of dbt in most organisations.
-          If you enjoy SQL data modelling more than pipeline infrastructure, this is an
-          increasingly viable career path with strong demand in 2026.
+          If you enjoy SQL modeling, software engineering practices, and collaboration with
+          analysts, analytics engineering may be worth exploring. Check current role descriptions
+          rather than assuming a particular tool or hiring trend.
         </Para>
 
         <TryThis>
@@ -961,37 +912,25 @@ planning                 Serves predictions in real-time
         <SubTitle>The honest advice for non-IT background candidates</SubTitle>
 
         <Para>
-          If you are coming from a non-IT background, the most accessible path in
-          terms of time to first job and availability of entry-level roles is
-          typically: <strong>Data Analyst → Data Engineer</strong> in that order, or
-          Data Engineer directly if you are comfortable with programming concepts.
+          People enter these roles from varied backgrounds. The right starting point depends
+          on your interests, prior skills, available learning time, and the roles available to you.
         </Para>
 
         <Para>
-          Data analysis is accessible with strong SQL skills alone — you do not need
-          Python to get a first analyst job. Data science requires a strong statistics
-          background that takes longer to build. ML engineering requires solid software
-          engineering foundations on top of ML knowledge. Data engineering is in between —
-          you need Python and SQL, but you do not need advanced mathematics.
+          Compare current job descriptions and identify recurring requirements. Build a small
+          project, practice explaining your decisions, and seek feedback. No fixed preparation
+          period or qualification guarantees an interview or job.
         </Para>
 
-        <CodeBox label="Realistic time to first job from zero — non-IT background">{`Role               Min time to    Key bottleneck
-                   first job
-
-Data Analyst       4–6 months     SQL proficiency + BI tool (Power BI/Tableau)
-                                  + portfolio of analysis projects
-
-Data Engineer      6–9 months     Python + SQL + one cloud cert (DP-203 or
-                                  AWS SAA) + 3 pipeline projects on GitHub
-
-Data Scientist     12–18 months   Statistics + Python (ML libs) + maths background
-                                  The statistics foundation takes longest to build
-
-ML Engineer        18–24 months   Requires strong software engineering first,
-                                  then ML + production infra on top
-
-These timelines assume 15–20 hours/week of focused study.
-Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
+        <CodeBox label="Explore roles using evidence">{`1. Save a dated sample of relevant job postings.
+2. Record required skills, location, level, and the source of each posting.
+3. Compare those requirements with a project you can explain and demonstrate.
+4. Choose the next prerequisite to learn and seek technical feedback.
+5. Revisit the sample periodically; requirements and availability change.`}</CodeBox>
+        <Para>
+          Verify certification status and current requirements before paying for an exam.
+          For example, Microsoft lists its former <a href="https://learn.microsoft.com/en-us/credentials/certifications/azure-data-engineer/">Azure Data Engineer Associate certification</a> as retired on March 31, 2025.
+        </Para>
 
         <TryThis>
           Answer the three self-assessment questions above as honestly as you can, without
@@ -1011,23 +950,23 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
         {[
           {
             wrong: '"A \'Data Scientist\' job title always means the person does statistical modelling and ML"',
-            right: 'Part 07\'s company-stage breakdown and Interview Prep Q2 both say the opposite: at companies below Series B, "Data Scientist" often means "person who does all data work including engineering." The title is not a reliable description of the actual work — read the responsibilities, not the label.',
+            right: 'Titles are not standardized. Read the responsibilities and ask about the balance of analysis, modeling, engineering, and operational work.',
           },
           {
             wrong: '"A data engineer and a data analyst are basically the same role since both use SQL heavily"',
-            right: 'Part 03\'s "key difference" section draws the real line: an analyst uses SQL to ask one-off questions, while an engineer uses SQL to build models that run automatically in production every day. Same language, fundamentally different relationship to that language.',
+            right: 'Both can investigate data and maintain recurring SQL models. Their priorities and ownership may differ, but the boundary depends on the team.',
           },
           {
             wrong: '"An ML engineer is just a data scientist who also happens to know how to code"',
-            right: 'Part 05\'s "how ML engineer differs from data scientist" section is explicit that they optimise for genuinely different things — a data scientist optimises for model accuracy, an ML engineer optimises for reliability, latency, and throughput at scale. It\'s a different job, not a superset of the same one.',
+            right: 'Production ML often involves serving, monitoring, and reliability as well as model evaluation. Scientists and engineers can share these responsibilities.',
           },
           {
             wrong: '"If a data scientist is stuck cleaning data all day, they just need to get faster at Python"',
-            right: 'Interview Prep Q3 and Q5 both point the other direction: 60–80% of time on data cleaning at a poorly-engineered company is a data engineering failure, not a personal skill gap. The fix is better Silver tables and quality checks upstream, not a faster analyst.',
+            right: 'Investigate the actual sources of repeated preparation work with the scientist and source owners; reusable transformations or quality checks may help.',
           },
           {
             wrong: '"The \'unicorn\' generalist who does all four roles is the ideal a growing data team should aim for"',
-            right: 'Part 07 frames the unicorn stage as something startups fall into out of necessity — covering all four roles "inadequately but acceptably for the business stage" — not an aspirational target. The module\'s whole progression through company stages shows specialisation, not generalism, as the sign of a maturing, more effective team.',
+            right: 'Both generalists and specialists can be effective. Team needs, workload, support, and individual skills determine the right balance.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1049,7 +988,7 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>One Business Problem — Four Roles, Four Completely Different Jobs</SectionTitle>
+        <SectionTitle>One Business Problem — Four Collaborating Roles</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1062,7 +1001,7 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — Food Delivery App · New Feature: Personalised Recommendations
+            Fictional scenario — Food Delivery App · Personalised Recommendations
           </div>
 
           <Para>
@@ -1078,11 +1017,11 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
               work: [
                 'Builds a pipeline that ingests every order event from Kafka into the data lake in near real-time',
                 'Creates a Silver table: one row per user per restaurant, with aggregated order count, last order date, and average rating given',
-                'Creates a feature table: one row per user with pre-computed features — favourite cuisine, average order time, price sensitivity bucket, city, device type',
+                'Creates features with event-time cutoffs so training examples use only information available at prediction time',
                 'Schedules the feature table to rebuild every 6 hours so features stay fresh',
                 'Adds data quality checks: alerts if user count drops more than 5% vs previous run',
               ],
-              deliverable: 'A reliable, fresh feature table that the data scientist can train on and the ML engineer can serve from',
+              deliverable: 'Documented historical training features and serving features, with freshness and parity checks',
             },
             {
               role: 'Data Analyst',
@@ -1092,7 +1031,7 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
                 'Segments users into behaviour groups: loyal, explorers, price-sensitive, cuisine-specific',
                 'Measures baseline engagement: how often users currently open the home screen and what they click',
                 'Defines the success metric: "recommendation click-through rate" and how to measure it in a fair A/B test',
-                'Builds a pre-launch dashboard that tracks the control vs treatment group performance daily',
+                'Builds a dashboard to track control and treatment performance during the experiment',
               ],
               deliverable: 'Business understanding of user behaviour and a measurement framework for evaluating whether the feature works',
             },
@@ -1117,10 +1056,10 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
                 'Builds a real-time feature serving pipeline: when a request comes in, fetches the user\'s pre-computed features from Redis in under 5ms',
                 'Load tests the endpoint to verify it handles 50,000 requests per minute with <100ms p99 latency',
                 'Sets up model monitoring: alerts if the distribution of predicted scores shifts more than 10% from baseline',
-                'Builds automated retraining: if click-through rate drops below threshold for 3 consecutive days, trigger a model retrain with fresh data',
+                'Investigates sustained click-through changes and evaluates retrained models before deployment',
                 'Deploys to production with a feature flag so the product team can roll out to 5% of users first',
               ],
-              deliverable: 'A production recommendation API serving personalised results to millions of users with <100ms latency, full monitoring, and automated retraining',
+              deliverable: 'A recommendation API with an explicit latency target, monitoring, and a tested deployment process',
             },
           ].map((item) => (
             <div key={item.role} style={{
@@ -1155,11 +1094,9 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
           ))}
 
           <Para>
-            Every role was essential. The ML engineer cannot serve what the scientist
-            did not train. The scientist cannot train what the data engineer did not
-            prepare. The analyst cannot measure what the product team did not define.
-            And none of it reaches users without the ML engineer's production system.
-            This is the dependency chain made real.
+            In this fictional example, the team shares work across data preparation,
+            modeling, serving, and measurement. Other teams can assign those responsibilities
+            differently; clear handoffs still matter.
           </Para>
         </div>
       </section>
@@ -1174,59 +1111,39 @@ Consistent daily practice beats intensive weekend sprints.`}</CodeBox>
         {[
           {
             q: 'Q1. How would you explain the difference between a data engineer and a data scientist to a non-technical hiring manager?',
-            a: `I would use a construction analogy. Building a house requires both architects who design the structure and interior designers who make it liveable and beautiful. Both professions work on the same house, but they solve completely different problems and require completely different skills.
+            a: `Data engineers often build and operate systems that make data available and reliable. Data scientists often investigate questions, design experiments, or build models using that data.
 
-A data engineer is the architect and structural engineer of the data world. They design and build the systems that move data from where it is created to where it needs to be used — the pipes, the foundations, the infrastructure that makes everything else possible. Their work is invisible when it is working correctly and immediately catastrophic when it is not.
-
-A data scientist is the interior designer of the data world. They take the clean, reliable space that the engineer created and do the creative, analytical work of turning it into something useful — discovering patterns, building predictive models, and generating insights that the business can act on. A brilliant data scientist working with unreliable data is like a brilliant interior designer working in a building with crumbling walls.
-
-The most important point for a hiring manager to understand: data science without data engineering is expensive hypothesis generation. Data engineering without data science is infrastructure without a clear use case. The best data teams invest in both.`,
+These are areas of emphasis, not exclusive boundaries: a scientist may build a pipeline and an engineer may analyze data. Ask about the actual work and collaboration in the team.`,
           },
           {
             q: 'Q2. A job posting is titled "Data Scientist" but requires building and maintaining ETL pipelines, writing Airflow DAGs, and managing the data warehouse. Is this a data scientist role?',
-            a: `No, this is a data engineering role with a data scientist title. This is a common misclassification that happens for two reasons: the company does not yet understand the difference between the roles, or they want to pay data science salaries for data engineering work under the assumption that "data science" sounds more senior.
+            a: `It may be a blended role. The title alone does not establish how the work is divided or why the employer chose it.
 
-Building and maintaining ETL pipelines, writing Airflow DAGs, and managing the data warehouse are data engineering responsibilities, not data science responsibilities. These tasks require Python pipeline engineering skills, not statistical modelling or machine learning skills. They would take at least 60–70% of the time in that role.
-
-As a candidate, I would ask in the interview: "What percentage of my time would be spent on pipeline maintenance and infrastructure versus statistical modelling and machine learning?" If the honest answer is that pipeline work dominates, I would negotiate for a data engineer title and compensation, or assess whether the role fits my career goals. Taking a data engineering job under a data scientist title positions you incorrectly in the market — when you apply for your next job, your experience will be read as data engineering experience regardless of what your title says.`,
+I would ask how much time is expected for pipeline maintenance, analysis, and modeling; who handles on-call incidents; and what success looks like. Then I would evaluate the role, title, compensation, and support against my goals.`,
           },
           {
             q: 'Q3. Why does the quality of data engineering work directly affect data science productivity?',
-            a: `A data scientist's raw material is clean, well-structured data. Everything they produce — models, predictions, insights — is only as reliable as the data they trained on. When data engineering is done poorly, data scientists encounter four productivity killers that consume most of their time and degrade the quality of their output.
+            a: `Reliable, documented datasets can reduce repeated preparation and make experiments easier to reproduce. Silent missing values, duplicates, or changes in source semantics can affect evaluation and predictions.
 
-First, they spend time cleaning data that should have been cleaned in the pipeline. Studies from various data teams show data scientists spend 60–80% of their time on data preparation at companies with poor data infrastructure. This is expensive because data scientists are typically the highest-paid people on the data team.
-
-Second, they cannot trust the data. A model trained on data with silent quality issues learns incorrect patterns. The model may appear to perform well in offline evaluation but behave unpredictably in production, because the issues in the training data are present in the production data too.
-
-Third, they cannot iterate quickly. Every experiment requires re-cleaning data from scratch because there is no reliable feature table to start from. The cost of experimentation is high.
-
-Fourth, they cannot reproduce results. If the pipeline that generated training data had bugs, the trained model cannot be reliably reproduced or audited. This is a significant problem in regulated industries.
-
-When data engineering is done well — reliable pipelines, clean Silver tables, well-maintained feature stores — a data scientist can focus entirely on the statistical and modelling work. Their iteration cycle shortens from weeks to days. Their models are more trustworthy. Their output is more valuable.`,
+Pipeline checks, versioned transformations, lineage, and collaboration with source owners help identify issues. Scientists still need to validate data for their particular question, including leakage, sampling, and model suitability.`,
           },
           {
             q: 'Q4. What is an analytics engineer and how do they differ from a data engineer and a data analyst?',
-            a: `An analytics engineer sits at the boundary between data engineering and data analysis. The role emerged primarily because of dbt — the data transformation tool that lets teams write transformation logic in SQL, version-controlled and tested like software code.
+            a: `An analytics engineer often builds tested, documented datasets for analysis, using SQL and version control, sometimes with dbt. Data engineers may focus on ingestion and infrastructure, while analysts may focus on investigation and communication.
 
-A traditional data engineer focuses on the infrastructure and pipeline layer: ingestion, orchestration, storage architecture, data quality monitoring, and the Python code that moves data. They are infrastructure-minded and pipeline-focused.
-
-A traditional data analyst focuses on the consumption layer: writing queries, building dashboards, and communicating insights to business stakeholders. They are business-minded and analysis-focused.
-
-An analytics engineer focuses on the transformation layer — the middle ground. They write the dbt models that transform raw ingested data into clean, business-ready tables. They are the owners of the semantic layer: defining what "revenue" means, how "active users" is calculated, what the rules are for counting an order as "delivered." They have stronger SQL skills than a typical data engineer but deeper data modelling instincts than a typical analyst.
-
-In terms of tools, an analytics engineer primarily uses dbt, SQL, and version control. They collaborate closely with data engineers (who own the raw data they transform) and data analysts (who consume the clean tables they produce). The role exists because the transformation work at many companies is large enough to need a dedicated owner with skills that span both engineering discipline and analytical thinking.`,
+These responsibilities overlap. Metric definitions should be agreed with the relevant business owners, and actual ownership differs by team.`,
           },
           {
             q: 'Q5. A data scientist on your team complains that they spend most of their time cleaning data. As a data engineer, how do you respond and what do you do?',
-            a: `This complaint is one of the most valuable signals a data engineering team can receive. It means the data engineering work is not meeting the needs of the data science team. My response has two parts: immediate investigation and systematic fix.
+            a: `I would treat this as a signal to investigate, not proof of a particular team's failure.
 
 Immediately, I would sit down with the data scientist and understand specifically what cleaning they are doing. I want to understand: which tables are problematic, what kind of cleaning (deduplication, null handling, type casting, joining), how much time they are spending on each issue, and whether the issues are consistent or random.
 
-This conversation almost always reveals one of three root causes. First, the Silver layer tables I built do not go far enough — they are technically clean but missing transformations the scientist needs, like pre-joined reference data or derived features. Second, there are data quality issues I was not aware of — schema changes from source systems, null values in columns that should not be nullable, or duplicate records slipping through. Third, the data scientist is working with raw data that was never intended to be clean — they should be using Silver or Gold tables, not Bronze.
+Possible causes include missing shared transformations, source schema changes, duplicates, or a dataset unsuitable for the intended use.
 
 The systematic fix depends on the root cause. If Silver tables are insufficient, I work with the data scientist to understand what they need and extend the transformation layer. If quality issues exist, I add data quality checks to the affected pipeline steps. If they are using the wrong layer, I document which table they should use for which use case.
 
-The broader principle: data engineering success is measured by whether downstream consumers can do their jobs without thinking about data infrastructure. If a data scientist is spending time on data problems, that is a data engineering problem. I own the fix.`,
+Agree on ownership and verify the result with the scientist. Some task-specific preparation may remain appropriate.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1261,11 +1178,11 @@ The broader principle: data engineering success is measured by whether downstrea
           },
           {
             q: 'Maintaining batch training-feature logic and real-time serving-feature logic as two separately-written implementations',
-            a: 'This lesson\'s Error Library shows the training-serving skew that results — a model trained on one computation of a feature making predictions on a subtly different computation in production. Part 05\'s ML Engineer section is explicit that feature logic needs one source of truth (a feature store or shared library), not parallel implementations that can silently drift apart.',
+            a: 'Separate implementations can drift. Share definitions where practical and test training and serving outputs for equivalent inputs, timing, and freshness; a feature store alone does not guarantee parity.',
           },
           {
             q: 'Assuming two independently-computed business metrics (like "revenue" from two different teams) should naturally agree',
-            a: 'This lesson\'s Error Library shows a $4.2M vs $3.9M revenue disagreement between the data team and finance — the fix wasn\'t a pipeline patch but a governance conversation to define the metric unambiguously and consolidate to one authoritative table. Two independent calculations of the same-sounding metric are a governance gap waiting to surface, not a coincidence to hope for.',
+            a: 'A mismatch can reflect different definitions, timing, missing transactions, or a pipeline error. Trace and reconcile both calculations before deciding how to fix it.',
           },
           {
             q: 'Not setting up role-based data access before a new team member\'s first day',
@@ -1303,12 +1220,12 @@ The broader principle: data engineering success is measured by whether downstrea
           {
             error: `ML model deployed to production is returning wrong predictions — investigation reveals the production feature table has different column distributions than the training feature table`,
             cause: 'Training-serving skew. The features used to train the model were computed differently from the features served in production. The data engineer built the batch feature pipeline for training using one SQL logic, and the ML engineer built the real-time serving pipeline independently with slightly different logic. The model was trained on batch features but is making predictions on real-time features that are computed differently.',
-            fix: 'Feature computation logic must be the single source of truth — defined once, used in both batch training and real-time serving. Use a feature store (like Feast or Tecton) that maintains one definition of each feature and serves it to both training pipelines and production inference. If a feature store is not available, at minimum the feature computation logic should be in a shared library that both pipelines import from, not duplicated.',
+            fix: 'Compare feature definitions, event-time windows, missing values, and freshness across training and serving. Share transformation logic where practical and add parity tests using representative inputs. A feature store can help manage features, but does not automatically guarantee identical calculations or point-in-time correctness.',
           },
           {
             error: `Analyst receives a Power BI report from the data team showing $4.2 million daily revenue. The finance team's report shows $3.9 million for the same day. Stakeholders are arguing about which number is correct.`,
             cause: 'Two independent calculations of "revenue" exist with no agreed single source of truth. The data team\'s number likely includes a category of transactions that finance excludes (or vice versa) — perhaps refunds, pending settlements, or tax amounts are treated differently in each system.',
-            fix: 'This is a governance problem, not a pipeline problem. Convene a meeting with data engineering, analytics, and finance to define "revenue" unambiguously: which transaction statuses are included, whether refunds are netted, whether tax is included, and which timestamp determines which day a transaction belongs to. Write the agreed definition into the dbt model description. Create a single authoritative revenue table. Both the data dashboard and the finance report must read from the same source. Eliminate the second calculation.',
+            fix: 'Compare definitions, reporting periods, transaction coverage, ingestion timing, and transformation logic with finance and analytics. Reconcile differences to source records and correct any defects. Document agreed definitions and ownership; separate reports may legitimately serve different accounting or operational purposes.',
           },
           {
             error: `New data scientist joins the team and discovers they cannot access the training data they need — permission denied on the Silver table`,
@@ -1370,16 +1287,11 @@ Who coordinates the incident?                  Named incident lead, not a job ti
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Each role asks a different core question. Data Engineer: "Is data moving reliably?" Analyst: "What happened?" Scientist: "What will happen?" ML Engineer: "How do predictions reach users at scale?" These questions require different skills and are not interchangeable.',
-        'Data engineers own the pipeline and the platform — they build the infrastructure everyone else depends on. They do not build dashboards, train models, or deploy serving APIs.',
-        'Data analysts own the analysis — SQL queries, dashboards, reports, and metric definitions. Their primary tool is SQL, not Python. They consume what data engineers produce.',
-        'Data scientists own the modelling — training ML models, running experiments, and interpreting statistical results. They depend on data engineers for clean feature data. Without reliable data engineering, 60–80% of their time goes to cleaning data instead of modelling.',
-        'ML engineers own production ML systems — model serving, real-time feature pipelines, monitoring, and automated retraining. They bridge data science and software engineering.',
-        'The four roles form a dependency chain: DE enables DA and DS. DS enables MLE. A failure in DE propagates to all downstream roles. This is why good data engineering multiplies the productivity of the entire data organisation.',
-        'At small companies one person covers multiple roles. At large companies roles are fully specialised. "Data Scientist" at a Series A startup often means "person who does all data work including engineering" — evaluate the actual responsibilities, not the title.',
-        'The Analytics Engineer is an emerging fifth role that owns the transformation layer (dbt models). They sit between engineering and analysis with stronger SQL data modelling skills than either traditional role.',
-        'Job postings listing ETL pipeline maintenance, Airflow DAGs, and warehouse management under a "Data Scientist" title are mislabelled data engineering roles. Clarify responsibilities before accepting to avoid career positioning mistakes.',
-        'For non-IT background candidates, Data Analyst (4–6 months to first job with SQL) is the most accessible entry point. Data Engineer (6–9 months) is next. Data Science requires longer because of the statistics foundation needed.',
+        'Data engineering, analysis, data science, and ML engineering have different areas of emphasis, but their responsibilities overlap.',
+        'Agree on accountable owners, definitions, access, and handoffs for shared datasets and services.',
+        'Reliable, documented data helps analysis and modeling; consumers must still validate suitability for their own tasks.',
+        'Analytics engineers often build tested, analysis-ready datasets and collaborate with both data and business teams.',
+        'Evaluate job descriptions and learning paths against your goals. Titles, required skills, and time to employment vary.',
       ]} />
 
 
@@ -1389,7 +1301,7 @@ Who coordinates the incident?                  Named incident lead, not a job ti
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 06 covers the US data engineering job market — real salary data by city and company type, the companies hiring most aggressively, and how to break in from a non-CS background.
+          Lesson 06 discusses the US data engineering job market. Verify salary and hiring information against current, dated sources.
         </p>
         <Link href="/learn/data-engineering/de-usa-job-market" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>
           Lesson 06 → Data Engineering in the US Job Market (2026)
