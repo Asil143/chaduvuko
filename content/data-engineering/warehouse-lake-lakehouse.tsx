@@ -188,10 +188,10 @@ export default function WarehouseLakeLakehouseModule() {
 
         <Para>
           Every company that collects data eventually faces the same problem: the
-          operational databases that run the business are not suitable for analysis.
-          They are optimised for fast individual record access, not for scanning
-          millions of rows to compute aggregations. The business needs somewhere to
-          store all its data for analysis. The question is where.
+          operational databases that run the business may compete with analytical
+          workloads for resources. They are often optimised for individual operations,
+          while reports may scan many rows. Some analysis can run there safely;
+          other workloads benefit from a separate analytical system.
         </Para>
 
         <Para>
@@ -209,22 +209,22 @@ export default function WarehouseLakeLakehouseModule() {
                 era: '1980s–2000s',
                 name: 'Data Warehouse',
                 color: '#00e676',
-                oneline: 'A centralised, structured, SQL-queryable store for clean, modelled data. Fast queries. Expensive storage. Only accepts data that fits a predefined schema.',
-                inventor: 'IBM, Teradata, Bill Inmon',
+                oneline: 'An analytical system for integrated, modelled data and SQL. Modern products can also support semi-structured data and external files; costs depend on the service and workload.',
+                inventor: 'Influential contributors and systems: IBM, Teradata, Bill Inmon',
               },
               {
                 era: '2010s',
                 name: 'Data Lake',
                 color: '#7b61ff',
-                oneline: 'A cheap object store that accepts any data in any format with no schema required. Store everything now, figure out the schema when you query it. Low cost. No governance.',
-                inventor: 'Hadoop ecosystem, HDFS, then S3',
+                oneline: 'A repository for varied raw and processed data, often on object storage. Schema-on-read is possible, but validation, cataloguing and governance remain essential.',
+                inventor: 'Associated technologies: Hadoop, HDFS and cloud object storage',
               },
               {
                 era: '2020s–present',
                 name: 'Lakehouse',
                 color: '#f97316',
-                oneline: 'Object storage + table format layer = warehouse-quality transactions and governance at data lake storage cost. The convergence of both architectures.',
-                inventor: 'Databricks (Delta Lake), Apache Iceberg, Apache Hudi',
+                oneline: 'An architecture combining lake storage with analytical table capabilities. Formats can support snapshots and transactions; governance and total cost depend on the platform.',
+                inventor: 'Associated projects: Delta Lake, Apache Iceberg and Apache Hudi',
               },
             ].map((item) => (
               <div key={item.name} style={{
@@ -243,7 +243,7 @@ export default function WarehouseLakeLakehouseModule() {
                   {item.oneline}
                 </div>
                 <div style={{ fontSize: 11, color: item.color, fontFamily: 'var(--font-mono)' }}>
-                  Invented by: {item.inventor}
+                  {item.inventor}
                 </div>
               </div>
             ))}
@@ -283,8 +283,8 @@ export default function WarehouseLakeLakehouseModule() {
           for analytical queries. It is where cleaned, modelled, business-ready data
           lives. Business analysts connect their BI tools to the warehouse. Data
           scientists run training queries against it. Finance teams pull reports from it.
-          The warehouse is the single source of truth for historical, clean data in
-          a traditional data architecture.
+          A warehouse can be an authoritative analytical source when its models,
+          ownership and quality checks are designed for that purpose.
         </Para>
 
         <SubTitle>How a data warehouse is different from an operational database</SubTitle>
@@ -297,20 +297,20 @@ export default function WarehouseLakeLakehouseModule() {
         <Para>
           An operational database (PostgreSQL, MySQL) is row-oriented and normalised —
           optimised for fast individual record access with ACID transactions. An
-          ORDER BY created_at query that scans the whole table is slow and problematic
-          on a production OLTP database.
+          large analytical scan may compete with application queries; its actual
+          impact depends on indexes, workload, hardware and capacity.
         </Para>
 
         <Para>
           A data warehouse (Snowflake, BigQuery, Redshift) is columnar and typically
-          denormalised — optimised for aggregate queries that scan many rows across few
-          columns. The same analytical scan that would cripple a production database
-          runs in seconds on a warehouse because of columnar storage, predicate
-          pushdown, and distributed execution across many compute nodes.
+          denormalised — often optimised for aggregate queries across many rows.
+          Columnar storage, pruning and distributed execution can help, but performance
+          depends on the system, query, data layout and resources. Both operational
+          databases and warehouses can use multiple modelling approaches.
         </Para>
 
         <SubSubTitle>The same query, two databases, two very different outcomes</SubSubTitle>
-        <CodeBox label="One business question, run on PostgreSQL vs Snowflake">{`BUSINESS QUESTION: What was our daily revenue by city and restaurant
+        <CodeBox label="One business question, illustrative PostgreSQL vs Snowflake comparison">{`BUSINESS QUESTION: What was our daily revenue by city and restaurant
                    category for the last 90 days?
 
 ON POSTGRESQL (operational database):
@@ -321,45 +321,43 @@ ON POSTGRESQL (operational database):
   GROUP BY 1, 2, 3
   ORDER BY 1;
 
-  Result: 4 minutes 23 seconds (100M orders table, full scan)
-  Problem: this query evicted hot pages from buffer pool, slowing
-           every concurrent application query for 30 minutes after
+  Illustrative result: 4 minutes 23 seconds on an assumed 100M-row table.
+  A large scan may compete for application resources or affect cache behavior;
+  neither a full scan nor a 30-minute slowdown is guaranteed.
 
 ON SNOWFLAKE (data warehouse):
-  Same query. Same data (loaded into warehouse).
-  Result: 3.8 seconds
-  Reason: columnar storage reads only amount and created_at columns,
-          partitioning prunes to last 90 days only,
-          distributed execution across 8 compute nodes`}</CodeBox>
+  Equivalent query, adapted for the engine's SQL dialect.
+  Illustrative result: 3.8 seconds. These timings are not a benchmark.
+  Column pruning, partition pruning, clustering and parallelism may help;
+  joins and grouping also require their referenced columns.`}</CodeBox>
 
         <SubSubTitle>The five reasons warehouses exist as a separate system at all</SubSubTitle>
         <CodeBox label="Why warehouses exist as a separate architectural layer">{`WHY WAREHOUSES EXIST:
   → Separate analytical compute from operational compute
-    No more slowing down the live app with analytical queries
+    Reduce competition with the live app, while considering ingestion load
   → Optimised storage layout for analytical patterns
     Columnar, compressed, partitioned, clustered
   → Scalable compute on demand
     Scale compute nodes up for heavy queries, down when idle
   → Centralised governance and access control
     One place for all business data, one place to manage access
-  → Schema enforcement at query time
-    Data is validated and typed before entering the warehouse`}</CodeBox>
+  → Schema and quality controls
+    Apply suitable types, validation and business checks at chosen stages`}</CodeBox>
 
         <SubTitle>The schema-on-write constraint — the warehouse's biggest limitation</SubTitle>
 
         <Para>
-          The defining characteristic of a data warehouse is <strong>schema-on-write</strong>:
-          before any data enters the warehouse, it must conform to a defined schema.
-          Column names, data types, NOT NULL constraints, and foreign keys must all
-          be satisfied. Data that does not conform is rejected.
+          Warehouse tables commonly apply <strong>schema-on-write</strong> to typed
+          columns, but enforcement varies by product and constraint. Some warehouses
+          also ingest semi-structured values or query external files. A declared
+          foreign key is not necessarily enforced by every analytical engine.
         </Para>
 
         <Para>
-          This constraint is the source of the warehouse's trustworthiness — data in
-          the warehouse conforms to a known structure and can be trusted. It is also
-          the source of the warehouse's biggest limitation: you must know what you
-          want to store before you store it, and changing the schema (adding columns,
-          changing types) requires explicit migrations.
+          A known schema can help consumers understand data, but types alone do not
+          guarantee correct business values. Validation, lineage, reconciliation,
+          access control and ownership also matter. Schema changes can require a
+          migration or compatibility review depending on the product and consumers.
         </Para>
 
         <Para>
@@ -367,17 +365,19 @@ ON SNOWFLAKE (data warehouse):
           known systems, schema-on-write was acceptable. For a company in 2020 that
           was also collecting raw click streams, IoT sensor data, unstructured log
           files, and semi-structured JSON events — schema-on-write became a bottleneck.
-          Someone had to define a schema for every new data source before a single byte
-          could be stored. This bottleneck created the data lake.
+          Traditional modelling could add friction for some new sources. Data lakes
+          offered another way to retain raw files while deferring some modelling;
+          they did not eliminate the need for data contracts and governance.
         </Para>
 
         <SubTitle>Storage cost — the warehouse's second limitation</SubTitle>
 
         <Para>
           Traditional on-premises data warehouses (Teradata, IBM Netezza, Oracle Exadata)
-          bundled compute and storage together in proprietary hardware. Storage cost was
-          $10,000–$50,000 per TB. This made it economically impossible to store raw,
-          unprocessed data in the warehouse — only clean, valuable data justified the cost.
+          sometimes bundled compute and storage in proprietary hardware. Historical
+          purchase and operating costs varied widely; an unsourced $10,000–$50,000
+          per TB figure is not a current price or a like-for-like monthly comparison.
+          Such costs could discourage retaining large volumes of raw data.
           The warehouse became a highly curated space. Raw data was discarded or stored
           on separate, cheaper but less queryable storage.
         </Para>
@@ -394,7 +394,7 @@ ON SNOWFLAKE (data warehouse):
             }}>Warehouse strengths</div>
             {[
               'Fast analytical SQL queries (columnar, distributed)',
-              'Schema enforcement ensures data quality',
+              'Typed models and constraints can support data quality checks',
               'ACID transactions on large datasets',
               'Built-in access control and auditing',
               'Analysts and BI tools connect directly with SQL',
@@ -415,12 +415,12 @@ ON SNOWFLAKE (data warehouse):
               textTransform: 'uppercase', marginBottom: 10,
             }}>Warehouse weaknesses</div>
             {[
-              'Expensive per GB — not suitable for raw data storage',
-              'Schema-on-write — must define structure before ingesting',
-              'Cannot store unstructured data (images, audio)',
-              'Schema migrations required for structure changes',
-              'Vendor lock-in with proprietary formats and SQL dialects',
-              'Compute and storage often bundled (improving with modern warehouses)',
+              'Storage, compute and ingestion costs depend on product and usage',
+              'Typed models and downstream consumers may require schema planning',
+              'Unstructured data support differs by product and integration',
+              'Some structure changes require migrations or compatibility work',
+              'Proprietary features and SQL dialects can create lock-in',
+              'Some older appliances coupled compute and storage',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 3 }}>
                 ✗ {s}
@@ -453,23 +453,25 @@ ON SNOWFLAKE (data warehouse):
           The data lake emerged in the early 2010s as a direct reaction to the
           warehouse's limitations. The invention of cheap, scalable cloud object
           storage (Amazon S3 launched in 2006) meant that storing raw data became
-          economically viable for the first time. A terabyte in S3 costs $23 per month.
-          The same terabyte in a traditional warehouse hardware appliance cost thousands.
+          more accessible for many workloads. For illustration, 1,000 GB at an
+          assumed $0.023/GB-month is $23/month for storage alone. Actual rates vary
+          by region, tier, usage and time; an old appliance purchase price is not
+          directly comparable with a monthly cloud bill.
         </Para>
 
         <Para>
-          The data lake philosophy is the opposite of the warehouse:
-          <strong> store everything now, define structure when you query it
-          (schema-on-read)</strong>. Raw JSON, CSV files, log files, images, audio,
-          sensor streams — land everything in object storage in its original format.
-          Do not clean, do not transform, do not reject. Worry about structure later.
+          A common lake pattern is to retain selected raw data and apply some
+          structure when it is read (<strong>schema-on-read</strong>). JSON, CSV,
+          logs, images and sensor data can land in object storage. Selection,
+          validation, privacy, retention and access controls still need attention
+          at ingestion; not every source should be retained indefinitely.
         </Para>
 
         <SubTitle>Schema-on-read — the lake's defining characteristic</SubTitle>
 
         <Para>
-          In a data lake, the schema is not defined when data is written — it is
-          defined when data is read. You can store a year of raw JSON events without
+          In a schema-on-read workflow, some structure is applied at read time.
+          You can store raw JSON events without
           ever defining their schema. When you need to analyse them, you read the files
           and apply a schema at query time. Apache Spark and query engines like Athena
           and Presto support this pattern natively — they infer or accept an
@@ -489,7 +491,7 @@ ON SNOWFLAKE (data warehouse):
   Data that doesn't match this schema → REJECTED
 
   New field added to source (restaurant_tier)?
-    → ALTER TABLE, migration, re-load. Days of work.
+    → May require ALTER TABLE and downstream compatibility work.
 
 SCHEMA-ON-READ (data lake):
   Store raw JSON as-is in S3:
@@ -502,14 +504,15 @@ SCHEMA-ON-READ (data lake):
     → Returns DataFrame with inferred column types
 
   New field added to source?
-    → Nothing to do. It just appears in new files.
-    → Old files that lack the new field return null for it.
-    → No migration needed.`}</CodeBox>
+    → New files may contain the field; update or infer the reader schema.
+    → Missing fields can become null depending on reader and schema settings.
+    → Validate compatibility and downstream expectations.`}</CodeBox>
         <Output>{`Freedom: store ANY format — JSON, CSV, Parquet, images, audio.
-Cost: $0.023/GB/month on S3 vs $10,000+/TB for old warehouse hardware.
+Illustrative storage-only assumption: $0.023/GB-month for S3.
+Do not compare this monthly rate directly to a hardware purchase price.
 
 The tradeoff: you get flexibility and low cost.
-You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
+Trade-offs: configure validation, quality, governance and query optimization.`}</Output>
 
         <SubTitle>Why the data lake became a data swamp</SubTitle>
 
@@ -522,20 +525,20 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
 
         {[
           {
-            problem: 'No schema enforcement means no data quality',
-            detail: 'When any data can be stored in any format without validation, the lake fills with inconsistent, corrupt, and undocumented data. A CSV file from a vendor that changed its column order six months ago sits in the lake next to the correctly-formatted files. Nobody knows which is which. Queries produce wrong results silently.',
+            problem: 'Missing validation undermines data quality',
+            detail: 'Without validation, files can contain inconsistent or undocumented data. A vendor CSV whose column order changed may sit beside correctly formatted files and produce wrong results. Enforce contracts and record source versions where appropriate.',
           },
           {
-            problem: 'No ACID transactions means inconsistent reads',
-            detail: 'Without transactions, a pipeline that writes a batch of files can be interrupted halfway. Readers see partial data. Another pipeline might overwrite a directory while a query is reading from it. Concurrent writes to the same partition produce data corruption that is not detected until analysis produces wrong numbers.',
+            problem: 'Uncoordinated multi-file writes can expose incomplete data',
+            detail: 'A plain collection of objects does not automatically provide a multi-file table transaction. A failed batch may leave partial results visible, and concurrent writers need coordination. A manifest-based protocol or a compatible transactional table format can address these risks.',
           },
           {
-            problem: 'No update or delete means GDPR is a nightmare',
-            detail: 'Object storage is append-only. You can add files but cannot update a specific row in an existing file. When a user exercises their GDPR "right to be forgotten," you cannot delete their records from raw Parquet files without rewriting the entire file. At terabyte scale, this is an expensive operation.',
+            problem: 'Row-level deletion requires a coordinated design',
+            detail: 'Objects can be replaced or deleted, but removing a row from a Parquet file typically requires rewriting data or using a supported table-level delete mechanism. Copies, backups, versions, access restrictions and retention policies also matter; a table DELETE alone does not establish legal compliance.',
           },
           {
-            problem: 'No governance means nobody knows what exists',
-            detail: 'Without a metadata layer, the lake is a directory of files with no documentation of what each file contains, when it was last updated, or whether it is reliable. Data teams spend hours finding the right file, understanding its schema, and guessing whether it is current. The data catalogue becomes essential — and was often missing from early lake architectures.',
+            problem: 'Missing governance means nobody knows what exists',
+            detail: 'Without a catalogue, ownership and access policies, a lake can become a directory of poorly documented files. A governed lake can use metadata, validation and fine-grained controls; they must be designed and operated.',
           },
           {
             problem: 'Slow SQL performance without proper organisation',
@@ -561,10 +564,10 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
           <strong>The data swamp diagnosis:</strong> your data lake is a swamp if:
           analysts cannot find what they need without asking a data engineer,
           you cannot answer "is this data current?", pipeline reruns produce
-          different results from the original run, or a GDPR deletion request
-          takes more than a few hours to execute. All of these are solvable —
-          with better organisation, Parquet format, partitioning, and a metadata
-          catalogue. The lakehouse architecture was designed to solve them systematically.
+          different results from the original run, or you cannot trace where a
+          deletion request must be applied. Improve
+          ownership, retention, validation, discoverability and recovery practices;
+          file and table formats help but do not solve governance on their own.
         </Callout>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
@@ -578,12 +581,12 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
               textTransform: 'uppercase', marginBottom: 10,
             }}>Lake strengths</div>
             {[
-              'Extremely cheap storage ($0.02–0.05/GB/month)',
+              'Object storage may be economical; rates vary by tier and region',
               'Accepts any format — CSV, JSON, Parquet, images, audio',
-              'No schema required at write time — agile ingestion',
-              'Schema changes need no migration',
-              'Unlimited scale — petabytes without infrastructure changes',
-              'Archive and raw data preservation indefinitely',
+              'Schema-on-read can support flexible raw ingestion',
+              'New fields can be retained before all models are updated',
+              'Scalable storage, subject to quotas and operational design',
+              'Raw data can be retained for a defined, governed period',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 3 }}>
                 ✓ {s}
@@ -600,12 +603,12 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
               textTransform: 'uppercase', marginBottom: 10,
             }}>Lake weaknesses</div>
             {[
-              'No schema enforcement — garbage in, garbage out',
-              'No ACID transactions — concurrent writes corrupt data',
-              'No row-level updates or deletes (GDPR is hard)',
+              'Without validation, inconsistent data can enter the lake',
+              'Plain files need a protocol for atomic multi-file publication',
+              'Row-level changes require an appropriate rewrite or table format',
               'Slow SQL without Parquet + partitioning + proper engine',
               'Becomes a swamp without active governance',
-              'No native access control at the row/column level',
+              'Fine-grained access control requires suitable services and policies',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 3 }}>
                 ✗ {s}
@@ -617,9 +620,9 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
         <TryThis>
           Run this Part's data swamp diagnosis (in the Callout above) against a data
           lake you have access to: can you tell if a dataset is current, can analysts
-          find what they need without asking an engineer, do reruns produce identical
-          results, and how long would a GDPR deletion actually take? Count how many
-          of the four you'd answer "no" to.
+          find what they need without asking an engineer, are reruns reproducible
+          under the same inputs, and can you trace all copies for a deletion request?
+          Identify the gaps and assign an owner for each.
         </TryThis>
       </section>
 
@@ -645,19 +648,19 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
         <Para>
           The lakehouse is the architecture that combines the low cost and flexibility
           of a data lake with the reliability and governance of a data warehouse.
-          It achieves this by adding a <strong>transaction log layer</strong> on top
-          of object storage — a metadata layer that tracks every change made to the
-          data, enforces schema evolution rules, and provides ACID transaction
-          guarantees without moving data to an expensive proprietary system.
+          It commonly uses an <strong>open table format and metadata layer</strong>
+          on object storage to identify committed table snapshots and coordinate
+          supported operations. Guarantees and schema features depend on the format,
+          engine, catalog and configuration. Governance requires additional controls.
         </Para>
 
         <Para>
           Databricks introduced Delta Lake in 2019. Apache Iceberg (originally from
           Netflix) and Apache Hudi (originally from Uber) are the other dominant
-          table formats. All three work on the same principle: your data files are
-          still plain Parquet on S3 or ADLS — but a transaction log alongside them
-          records every operation, making the whole thing behave like a proper
-          database table.
+          table formats. They track table state using different metadata structures:
+          Delta's transaction log, Iceberg snapshots and manifests, and Hudi's timeline.
+          They commonly use Parquet data files, with supported formats and features
+          varying by implementation and version.
         </Para>
 
         <SubTitle>How the table format layer works</SubTitle>
@@ -670,10 +673,10 @@ You lose: schema enforcement, data quality guarantees, fast SQL.`}</Output>
     part-00003.parquet  (written Tuesday, overlaps with 00002 — BUG)
 
   Problems:
-    If Tuesday's job failed partway, 00002 and 00003 partially exist
-    No way to know which files are "committed" vs in-progress
-    No way to update or delete specific rows
-    Two simultaneous writers corrupt the data
+    If Tuesday's job failed partway, a subset of files might be visible
+    Without a publication protocol, readers cannot identify a complete batch
+    Row changes need a file rewrite or another supported mechanism
+    Concurrent writers need coordination to avoid conflicts
 
 WITH DELTA LAKE (lakehouse):
   s3://data-lake/orders/
@@ -687,42 +690,46 @@ WITH DELTA LAKE (lakehouse):
       00000000000000000003.json   ← transaction 3: add part-00003
       00000000000000000004.json   ← transaction 4: DELETE WHERE status='test'
 
-Transaction log entry (JSON):
-{
-  "commitInfo": {"timestamp": 1710698072847, "operation": "WRITE",
-                 "operationParameters": {"mode": "Append"}},
-  "add": {"path": "part-00002.parquet",
-          "size": 8472931, "dataChange": true,
-          "stats": {"numRecords": 100000,
-                    "minValues": {"order_id": 9284751},
-                    "maxValues": {"order_id": 9384750}}}
-}`}</CodeBox>
+Illustrative actions in a Delta JSON commit file (one JSON action per line;
+actual fields, checkpoints and file naming depend on the implementation):
+{"commitInfo":{"timestamp":1710698072847,"operation":"WRITE"}}
+{"add":{"path":"part-00002.parquet","size":8472931,"dataChange":true}}
+
+Files written by a failed job can remain in storage but are not part of a
+committed Delta snapshot unless referenced by its metadata.
+
+An add action may also carry file statistics: for example, 100,000 records
+with order_id ranging from 9,284,751 to 9,384,750. Compatible engines may
+use available statistics to skip files that cannot match a filter. Statistics
+availability and serialization depend on the writer and table configuration.`}</CodeBox>
 
         <SubSubTitle>What the transaction log actually buys you</SubSubTitle>
         <CodeBox label="What the transaction log enables">{`WHAT THE TRANSACTION LOG ENABLES:
-  ✓ ACID transactions: readers see only committed transactions
-  ✓ Time travel: read table as it was at any past transaction
+  ✓ Transactions: compatible readers see committed table snapshots
+  ✓ Time travel: read an available historical version while required files remain
       spark.read.format("delta").option("versionAsOf", 3).load(path)
   ✓ Row-level deletes: DELETE FROM orders WHERE customer_id = 4201938
-      (marks old file as removed, writes new file without the row)
+      (may rewrite files or use deletion vectors, depending on features)
   ✓ Schema evolution: ALTER TABLE orders ADD COLUMN delivery_fee DECIMAL
   ✓ Concurrent writes: optimistic concurrency control, conflict detection
-  ✓ Audit log: full history of every operation ever performed`}</CodeBox>
+  ✓ Table history: retained operations, subject to configuration and cleanup
+  Transaction scope and interoperability depend on the engine and catalog;
+  table history is not a permanent audit system or a substitute for backups.`}</CodeBox>
 
         <TryThis>
           If you have access to a Delta or Iceberg table, check its retention
-          configuration — Delta's default VACUUM retention, or Iceberg's
-          expire_snapshots settings. Confirm the retention window is longer than
-          the longest-running pipeline that reads from it. This lesson's Error
-          Library shows what happens when it isn't.
+          configuration — Delta's file and log retention, or Iceberg's snapshot
+          expiration policy. Account for the longest reader or writer, streaming
+          lag, recovery needs and retained snapshots before cleanup. This lesson's
+          Error Library illustrates what can happen when retention is too short.
         </TryThis>
 
         <SubTitle>The three table formats — Delta Lake, Iceberg, Hudi</SubTitle>
 
         <Para>
-          All three table formats solve the same core problems (ACID transactions,
-          time travel, schema evolution on object storage) but differ in ecosystem
-          support, specific capabilities, and design philosophy.
+          All three address common table-management problems, including snapshots
+          and schema changes, but their metadata, transaction semantics, engine
+          support and available operations differ by version and configuration.
         </Para>
 
         <CompareTable
@@ -736,12 +743,12 @@ Transaction log entry (JSON):
           rows={[
             { feature: 'Created by', delta: 'Databricks (2019)', iceberg: 'Netflix → Apache (2018)', hudi: 'Uber → Apache (2019)' },
             { feature: 'Metadata format', delta: 'JSON transaction log in _delta_log/', iceberg: 'Metadata JSON tree + manifest files', hudi: 'Timeline + .hoodie metadata directory' },
-            { feature: 'Primary strength', delta: 'Deep Spark + Databricks integration, simplest to use', iceberg: 'Engine-agnostic, works with Spark + Flink + Trino + Athena + BigQuery', hudi: 'Optimised for high-frequency upserts and near-real-time CDC ingestion' },
-            { feature: 'Time travel', delta: '✓ Version-based and timestamp-based', iceberg: '✓ Snapshot-based, very efficient', hudi: '✓ Commit-timeline based' },
+            { feature: 'Primary strength', delta: 'Strong Spark ecosystem; supported by additional engines', iceberg: 'Multi-engine ecosystem; supported operations differ by integration', hudi: 'Supports incremental processing and upsert-oriented workloads' },
+            { feature: 'Time travel', delta: 'Version or timestamp when required history remains', iceberg: 'Available retained snapshots, depending on engine', hudi: 'Commit timeline and supported query modes, depending on version' },
             { feature: 'Schema evolution', delta: '✓ Add columns, drop columns, rename (with config)', iceberg: '✓ Full evolution with hidden partitioning', hudi: '✓ Add columns, evolve types' },
-            { feature: 'Partition evolution', delta: 'Manual — must rewrite data to change partitions', iceberg: '✓ Hidden partitioning — change partitions without rewriting data', hudi: 'Manual partition evolution' },
-            { feature: 'Best query engines', delta: 'Apache Spark, Databricks, Trino (via connector)', iceberg: 'Spark, Flink, Trino, Athena, BigQuery Omni, Snowflake', hudi: 'Spark, Flink, Hive, Presto' },
-            { feature: 'Choose when', delta: 'Databricks is your primary compute platform', iceberg: 'Multiple query engines, AWS-heavy or multi-cloud', hudi: 'High-frequency CDC upserts are the dominant workload' },
+            { feature: 'Partition evolution', delta: 'Depends on operation and engine; verify rewrite requirements', iceberg: 'Partition specs can evolve without rewriting all existing data', hudi: 'Check the deployed version and engine for supported changes' },
+            { feature: 'Example engines', delta: 'Spark, Databricks, Trino and other integrations', iceberg: 'Spark, Flink, Trino and cloud integrations', hudi: 'Spark, Flink, Hive and other integrations' },
+            { feature: 'Choose when', delta: 'Features and engine support match the workload', iceberg: 'Multi-engine needs and tested compatibility fit', hudi: 'Incremental and upsert features fit the workload' },
           ]}
         />
 
@@ -755,12 +762,10 @@ Transaction log entry (JSON):
         </Para>
 
         <Para>
-          The lakehouse completely separates compute from storage. Data lives in S3
-          or ADLS at $0.023/GB/month. Compute — Spark clusters, Databricks clusters,
-          Trino clusters — spins up when a query runs and shuts down when it finishes.
-          You pay for storage continuously at low cost and pay for compute only while
-          it is actually running. This economic model made petabyte-scale analytics
-          accessible to companies that could never afford traditional warehouse hardware.
+          Many lakehouses separate compute from object storage; many cloud warehouses
+          do too. An assumed $0.023/GB-month covers only an illustrative storage
+          rate. Clusters may continue running when idle, depending on configuration;
+          include compute, requests, maintenance, networking, licenses and operations.
         </Para>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 24 }}>
@@ -774,12 +779,12 @@ Transaction log entry (JSON):
               textTransform: 'uppercase', marginBottom: 10,
             }}>Lakehouse strengths</div>
             {[
-              'Lake-cost storage + warehouse-quality transactions',
-              'ACID guarantees on object storage',
-              'Row-level updates and deletes (GDPR compliance)',
-              'Time travel — query data at any historical point',
+              'Object storage with transactional table capabilities',
+              'Transactions for supported engines and operations',
+              'Row-level updates and deletes with appropriate support',
+              'Time travel while required metadata and data are retained',
               'Schema evolution without full rewrites',
-              'Open formats — no vendor lock-in on data files',
+              'Open formats can improve portability; test engine compatibility',
               'Supports ML training (Spark direct access) and SQL (warehouse)',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 3 }}>
@@ -800,8 +805,8 @@ Transaction log entry (JSON):
               'More complex to set up and operate than a pure warehouse',
               'Compaction and maintenance jobs required (VACUUM, OPTIMIZE)',
               'Small file accumulation degrades performance over time',
-              'SQL performance slightly below optimised warehouse for simple queries',
-              'Ecosystem still maturing — some BI tools have limited support',
+              'SQL performance depends on workload, engine and configuration',
+              'Some features and BI integrations differ between engines',
               'Requires understanding of Spark or another compute engine',
             ].map((s, i) => (
               <div key={i} style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7, marginBottom: 3 }}>
@@ -828,17 +833,17 @@ Transaction log entry (JSON):
           ]}
           keys={['dim', 'warehouse', 'lake', 'lakehouse']}
           rows={[
-            { dim: 'Storage cost', warehouse: 'Higher than lake — ~$40/TB/month (Snowflake, compressed)', lake: 'Very low — $23/TB/month (S3)', lakehouse: 'Very low — same object storage as lake' },
-            { dim: 'Schema approach', warehouse: 'Schema-on-write — enforced before load', lake: 'Schema-on-read — applied at query time', lakehouse: 'Schema-on-write with evolution — enforced but changeable' },
-            { dim: 'Data types accepted', warehouse: 'Structured only (tables)', lake: 'Any — structured, semi, unstructured', lakehouse: 'Structured + semi-structured (unstructured stored separately)' },
-            { dim: 'ACID transactions', warehouse: '✓ Full ACID', lake: '✗ None — append only', lakehouse: '✓ Full ACID via transaction log' },
-            { dim: 'Row-level updates', warehouse: '✓ Yes (UPDATE/DELETE)', lake: '✗ No — must rewrite files', lakehouse: '✓ Yes (rewrites affected files)' },
-            { dim: 'Time travel', warehouse: 'Depends — Snowflake yes, Redshift no', lake: '✗ No — no history tracking', lakehouse: '✓ Yes — any historical version' },
-            { dim: 'SQL performance', warehouse: 'Excellent — optimised for SQL', lake: 'Slow without Parquet + partitioning', lakehouse: 'Good — slightly below pure warehouse for simple SQL' },
-            { dim: 'ML / Spark access', warehouse: 'Via JDBC/export — slower', lake: '✓ Direct file access — fast', lakehouse: '✓ Direct Spark access — fast' },
-            { dim: 'Governance', warehouse: '✓ Strong — schema + access control', lake: '✗ Weak — no schema enforcement', lakehouse: '✓ Strong — schema + audit log + access control' },
-            { dim: 'Maintenance', warehouse: 'Low — managed by vendor', lake: 'Low to medium — file organisation matters', lakehouse: 'Medium — compaction, VACUUM, OPTIMIZE jobs required' },
-            { dim: 'Vendor lock-in', warehouse: 'High — proprietary format and SQL', lake: 'Low — open file formats (Parquet)', lakehouse: 'Low — open formats, table format is open source' },
+            { dim: 'Storage cost', warehouse: 'Product, region, compression and contract dependent', lake: 'Object-storage tier and usage dependent', lakehouse: 'Object storage plus metadata, compute and maintenance' },
+            { dim: 'Schema approach', warehouse: 'Typed tables; some products also support semi-structured and external data', lake: 'Raw or curated; schema-on-read and validation can coexist', lakehouse: 'Table schema and evolution depend on format and engine' },
+            { dim: 'Data types accepted', warehouse: 'Structured and, in many products, semi-structured or external data', lake: 'Structured, semi-structured and unstructured objects', lakehouse: 'Tables plus other object data; feature support varies' },
+            { dim: 'ACID transactions', warehouse: 'Supported scope and isolation vary by product', lake: 'Plain objects do not provide multi-file table transactions', lakehouse: 'Table transactions for compatible operations and engines' },
+            { dim: 'Row-level updates', warehouse: 'Often supports UPDATE/DELETE; behavior varies', lake: 'Object replacement or a coordinated rewrite can implement changes', lakehouse: 'Supported operations may rewrite files or use delete metadata' },
+            { dim: 'Time travel', warehouse: 'Depends on product and retention', lake: 'Object versioning may retain objects, not a table snapshot', lakehouse: 'Retained snapshots and metadata, subject to cleanup' },
+            { dim: 'SQL performance', warehouse: 'Depends on data, query and compute configuration', lake: 'Depends on file layout, catalog and query engine', lakehouse: 'Depends on engine, metadata, data layout and workload' },
+            { dim: 'ML / Spark access', warehouse: 'Connectors, exports or product integrations', lake: 'File access subject to permissions and layout', lakehouse: 'Compatible table-format readers and engines' },
+            { dim: 'Governance', warehouse: 'Controls depend on product and configuration', lake: 'Catalogues, policies and validation must be configured', lakehouse: 'Table metadata plus catalog, policies and operating practices' },
+            { dim: 'Maintenance', warehouse: 'Managed services reduce some tasks; tuning and monitoring remain', lake: 'Lifecycle, organization, quality and permissions', lakehouse: 'May require compaction, snapshot retention and cleanup' },
+            { dim: 'Vendor lock-in', warehouse: 'Depends on integrations, features and exit plan', lake: 'File formats, cloud services and transfer costs matter', lakehouse: 'Open formats help; engine features and catalogs still matter' },
             { dim: 'Best for', warehouse: 'Business analytics, BI dashboards, regulated data', lake: 'Raw data archive, ML training data, unstructured data', lakehouse: 'Unified analytics + ML + streaming, modern data platforms' },
           ]}
         />
@@ -853,9 +858,9 @@ Transaction log entry (JSON):
 
         <Para>
           The choice is not "pick one." Most mature data platforms at top tech
-          companies use all three architectural patterns simultaneously, each serving
-          a different purpose. Understanding how they fit together is more useful
-          than treating them as alternatives.
+          companies combine several architectural patterns, each serving a different
+          purpose. Others deliberately use fewer components. Evaluate the needs
+          and operational cost of the combination.
         </Para>
 
         <SubSubTitle>Which architecture each layer of the platform uses, and why</SubSubTitle>
@@ -864,7 +869,7 @@ Transaction log entry (JSON):
 Landing Zone        Data Lake        Raw files in S3/ADLS exactly
 (object storage)                     as received — any format,
                                      no schema enforcement,
-                                     permanent archive
+                                     retention defined by policy
 
 Bronze Layer        Data Lake        Parquet files, date-partitioned,
 (object storage     (organised)      metadata added. Still no ACID
@@ -890,8 +895,8 @@ Unstructured Data   Pure Data Lake   Images, audio, PDFs in S3.
                                      object storage with metadata table
                                      tracking what exists.`}</CodeBox>
 
-        <SubSubTitle>All three architectures in one real, end-to-end pipeline</SubSubTitle>
-        <CodeBox label="A DoorDash-style pipeline touching all three architectures">{`REAL EXAMPLE — DoorDash-style architecture:
+        <SubSubTitle>All three architectures in one illustrative end-to-end pipeline</SubSubTitle>
+        <CodeBox label="Illustrative pipeline touching all three architectures">{`HYPOTHETICAL EXAMPLE — not a claim about DoorDash's current architecture:
   Raw Kafka events (JSON) → S3 landing zone (data lake)
   Landing → Bronze Parquet (data lake, organised)
   Bronze → Silver Delta tables (lakehouse, ACID, deduplicated)
@@ -905,18 +910,16 @@ Unstructured Data   Pure Data Lake   Images, audio, PDFs in S3.
         <Para>
           Not every company needs a data lake or lakehouse. A Series A startup with
           structured data from a few PostgreSQL tables, a Salesforce CRM, and a
-          payment processor does not need Delta Lake and a Spark cluster. A direct
-          pipeline from those sources into Snowflake, with dbt transformations, is
-          the right architecture. Simple, fast to build, easy to maintain.
+          payment processor might not need a separate lake and Spark cluster. A
+          pipeline into a managed warehouse with dbt transformations is one
+          reasonable option; assess recovery, cost, skills and requirements.
         </Para>
 
         <Para>
           The trigger points for adding a lake or lakehouse layer: data volume exceeds
-          what a warehouse can economically store (usually in the multi-TB range for
-          raw data), data types include unstructured content that cannot go in the
-          warehouse, ML teams need direct file access for model training, or schema
-          flexibility requirements exceed what the warehouse's migration process can
-          handle comfortably.
+          an agreed cost or operational budget, ML teams need a different file-access
+          pattern, retention requirements differ, or additional data types and
+          engines are useful. No single data-volume threshold determines the answer.
         </Para>
 
         <SubTitle>The modern warehouse — blurring the line</SubTitle>
@@ -948,8 +951,8 @@ Unstructured Data   Pure Data Lake   Images, audio, PDFs in S3.
   Team:    1–3 data engineers, 2–5 analysts
   Data:    PostgreSQL, a few SaaS APIs, payment processor
   Volume:  < 500 GB total
-  Answer:  WAREHOUSE ONLY (Snowflake or BigQuery)
-    → Ingest directly into warehouse via dbt
+  Option:  WAREHOUSE ONLY (Snowflake or BigQuery)
+    → Use a suitable ingestion tool, then transform in the warehouse with dbt
     → No lake needed — volume is manageable
     → Analysts use SQL directly, BI tools connect to warehouse
     → Simple, fast to build, low maintenance
@@ -958,7 +961,7 @@ SITUATION 2: Growth stage company, mixed structured + semi-structured
   Team:    3–8 data engineers
   Data:    PostgreSQL, MongoDB, Kafka events, vendor files
   Volume:  500 GB – 10 TB
-  Answer:  LAKE + WAREHOUSE (Medallion architecture)
+  Option:  LAKE + WAREHOUSE (a possible layered architecture)
     → Bronze: raw Parquet in S3, preserves all data cheaply
     → Silver/Gold: dbt transformations into Snowflake
     → Analysts query Snowflake, raw lake is for reprocessing
@@ -969,7 +972,7 @@ SITUATION 2: Growth stage company, mixed structured + semi-structured
   Team:    10+ data engineers, ML team, analytics team
   Data:    Multiple DBs, Kafka, IoT, unstructured content
   Volume:  10 TB – PB scale
-  Answer:  FULL LAKEHOUSE (Delta Lake or Iceberg)
+  Option:  LAKEHOUSE (Delta Lake or Iceberg)
     → Landing zone: raw files in S3/ADLS
     → Bronze: Parquet with date partitioning
     → Silver: Delta/Iceberg tables (ACID, time travel)
@@ -979,17 +982,18 @@ SITUATION 2: Growth stage company, mixed structured + semi-structured
 
 SITUATION 4: Regulated industry (banking, healthcare, insurance)
   Requirements: full audit trail, GDPR compliance, data lineage
-  Answer:  WAREHOUSE with strong governance OR LAKEHOUSE with Unity Catalog
+  Options: WAREHOUSE or LAKEHOUSE with suitable governance controls
     → Warehouses (Snowflake) have mature governance features
     → Lakehouse (Databricks + Unity Catalog) for scale + governance
     → Time travel in both enables point-in-time audit queries
-    → Row-level security for column-level data masking (PII)`}</CodeBox>
+    → Row-level security and column-level masking are distinct controls
+    → Retention, deletion, auditing and legal review remain necessary`}</CodeBox>
 
         <TryThis>
           Match your own team against the four situations above — team size, data
           sources, and volume. If your current architecture doesn't match the
-          situation you're actually in (say, a lakehouse for Situation 1's volume),
-          that gap is worth naming, whether it points toward simplifying or scaling up.
+          situation you're actually in, investigate the reasons rather than treating
+          these example thresholds as rules.
         </TryThis>
       </section>
 
@@ -1003,11 +1007,11 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
         {[
           {
             wrong: '"A data lake is basically a free-for-all dumping ground — storage is cheap, so it doesn\'t matter"',
-            right: 'Part 03 is explicit that "store everything now, worry later" is exactly the philosophy that produces a data swamp — the five listed problems (no schema enforcement, no ACID, no deletes, no governance, slow SQL) show the cost doesn\'t disappear, it just moves downstream into untrustworthy, unusable data.',
+            right: 'Keeping data without ownership, validation, retention or discovery can create a swamp. A lake can be governed; the necessary controls must be designed and operated.',
           },
           {
             wrong: '"The lakehouse replaces the need for a data warehouse entirely"',
-            right: 'Part 06\'s "when to use just a warehouse" section and Part 07\'s Situation 1 both say the opposite: a small company with structured data and SQL analysts doesn\'t need lake or lakehouse complexity at all. The lakehouse is additive at specific trigger points (ML access, GDPR deletes, unstructured data), not a universal replacement.',
+            right: 'A lakehouse can coexist with a warehouse, or a team may choose one architecture. The choice depends on workload, interoperability, operating capacity, governance and cost.',
           },
           {
             wrong: '"Delta Lake and Iceberg give you time travel, so you never have to worry about losing old data to cleanup jobs"',
@@ -1015,11 +1019,11 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
           },
           {
             wrong: '"Schema-on-read means you never have to think about schema"',
-            right: 'Part 03\'s schema-on-write vs schema-on-read comparison is explicit about the actual tradeoff: you gain write-time flexibility but lose enforcement and quality guarantees. Someone still has to reason about schema — it just happens at query time instead of load time, and Interview Prep Q2\'s data-swamp prevention steps are largely about restoring that discipline.',
+            right: 'Deferring some interpretation until read time does not remove the need for contracts, validation and compatibility checks throughout ingestion and consumption.',
           },
           {
             wrong: '"Since object storage is so cheap, moving everything out of the warehouse into the lake is a straightforward cost win"',
-            right: 'Interview Prep Q5\'s tiered-storage answer is explicit that only cold, rarely-queried data should move — the actively-queried 20% stays in the warehouse because query performance still matters for that data. "Move everything" ignores the SQL-performance tradeoff in Part 05\'s comparison table.',
+            right: 'The tiered-storage example in Interview Prep Q5 is hypothetical. Compare total storage, compute, access, transfer, maintenance and migration costs with freshness and performance requirements.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1054,32 +1058,36 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — D2C Startup · Series C · Growing Data Needs
+            Hypothetical Scenario — D2C Startup · Series C · Growing Data Needs
           </div>
 
           <Para>
             A D2C fashion startup raised its Series C in 2024. They have 2 million
             active customers, 800,000 orders per month, and a data platform built two
             years ago as a simple Snowflake warehouse. Their data engineers run five
-            dbt pipelines that load data from PostgreSQL and Shopify into Snowflake.
+            ingestion pipelines that load data from PostgreSQL and Shopify into Snowflake,
+            with dbt transformations.
             It works. But three new requirements have arrived simultaneously that
-            Snowflake alone cannot handle well.
+            the team wants to evaluate. The figures below are illustrative assumptions,
+            not an actual company, vendor price, or benchmark.
           </Para>
 
           <Para>
             <strong>Requirement 1 — ML team needs training data:</strong> The ML team
             wants to train a recommendation model on 18 months of user behaviour events
             (200 million rows of click and purchase events). Loading all of this into
-            Snowflake for ML training costs $800/month just in compute credits. They
-            need direct file access.
+            Snowflake for ML training is assumed to cost $800/month in compute.
+            The team wants to compare direct file access, including its own compute
+            and operating costs, with existing warehouse integrations.
           </Para>
 
           <Para>
             <strong>Requirement 2 — GDPR deletion requests:</strong> European
             customers are submitting data deletion requests. Deleting a customer from
             Snowflake is straightforward. But the raw PostgreSQL CDC events and Shopify
-            export files in S3 still contain their data. Without row-level deletes
-            on S3 files, full GDPR compliance is impossible.
+            export files in S3 still contain their data. The team needs a reviewed
+            process covering relevant copies, retention and deletion mechanisms,
+            rather than treating one table operation as complete compliance.
           </Para>
 
           <Para>
@@ -1087,8 +1095,9 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
             intelligence query found that Snowflake's computed metrics do not match
             the raw source data for a period six months ago. Someone ran a data
             migration that corrupted three weeks of order metrics. They need to
-            reprocess from raw. But raw data was never preserved — only the
-            transformed Snowflake tables exist.
+            reprocess from raw. For the affected historical period, those raw
+            records were not preserved; the newer CDC and export files in S3
+            do not necessarily recover the missing six-month-old inputs.
           </Para>
 
           <Para>
@@ -1097,37 +1106,43 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
           </Para>
 
           <Para>
-            Step 1: land all raw data from every pipeline run into S3 as Parquet
-            before loading to Snowflake. The landing zone costs $8/month to store
-            a year of raw data. Raw data is now preserved for reprocessing.
+            Step 1: land selected raw data from future pipeline runs into S3,
+            preserving the source representation where replay requires it and
+            using Parquet for suitable analytical copies, subject to privacy
+            and retention policy.
+            Suppose the landing zone's storage-only cost is $8/month; validate
+            retained volume, rates, requests and lifecycle costs for the actual system.
           </Para>
 
           <Para>
             Step 2: convert the S3 raw layer to Delta Lake tables. GDPR deletion
-            requests can now be executed with a Delta DELETE statement — Delta writes
-            new Parquet files excluding the deleted customer's records. Full GDPR
-            compliance on the lake layer.
+            requests may include a Delta DELETE for the relevant table. Physical
+            deletion can require further maintenance, and historical snapshots,
+            raw copies, backups and other systems must be addressed in the approved
+            process. A DELETE statement alone is not a compliance determination.
           </Para>
 
           <Para>
             Step 3: expose the Delta Lake Silver tables to the ML team via
             Databricks. They read training data directly from Delta files on S3 —
-            no Snowflake compute credits consumed. ML training cost drops to near zero.
+            potentially reducing Snowflake compute usage. Databricks compute,
+            storage access and model training still cost money; measure the total.
           </Para>
 
           <Para>
-            <strong>The result:</strong> three blocking requirements resolved without
-            replacing the existing Snowflake warehouse. The analysts still use
-            Snowflake for SQL. The ML team uses Databricks against Delta. Operations
-            use the Delta layer for GDPR compliance. Raw data is preserved for
-            reprocessing. Total additional infrastructure cost: $80/month for S3
-            storage and Databricks community edition for development.
+            <strong>The intended result:</strong> address the three requirements
+            without replacing the existing Snowflake warehouse, subject to validation.
+            Analysts can still use Snowflake for SQL, while the ML team can evaluate
+            Databricks against Delta. Operations need to test the deletion process.
+            Preserving selected raw data helps future reprocessing but does not restore
+            the missing historical inputs. An $80/month additional-cost target is only an unverified
+            assumption: include production compute, storage, requests, maintenance,
+            networking and licenses before estimating the actual bill.
           </Para>
 
           <Para>
-            This is the most common real-world lakehouse adoption pattern — not a
-            full rewrite, but a pragmatic addition of lake and lakehouse layers to
-            a working warehouse architecture.
+            This is one possible adoption pattern: add lake and lakehouse layers
+            alongside a warehouse after validating their benefits and costs.
           </Para>
         </div>
       </section>
@@ -1142,11 +1157,11 @@ SITUATION 4: Regulated industry (banking, healthcare, insurance)
         {[
           {
             q: 'Q1. What is the difference between a data lake and a data warehouse? When would you use each?',
-            a: `A data warehouse is a structured, SQL-queryable analytical database that accepts only schema-conforming data and stores it in a columnar format optimised for fast aggregation queries. Before any data enters a warehouse, it must conform to a defined schema — correct column names, correct types, valid values. The warehouse is the source of truth for clean, modelled, business-ready data. Business analysts connect BI tools to it and run SQL. It is fast, reliable, and governed — but expensive per GB and inflexible about schema changes.
+            a: `A data warehouse is an analytical system commonly used for integrated, modelled data and SQL. Columnar storage can help aggregation queries read only relevant columns, and analysts commonly connect BI tools to curated business data. Many products support semi-structured values or external files as well as typed tables. Schema enforcement, governance, performance and cost depend on the product and implementation.
 
-A data lake is an object store (S3, ADLS, GCS) that accepts any data in any format — CSV, JSON, Parquet, images, audio, log files — with no schema requirement. Data lands as-is and schema is applied when the data is read (schema-on-read). Storage costs are 10–50× cheaper than a warehouse. The trade-off is that the lake provides no data quality enforcement, no ACID transactions, no row-level updates, and becomes difficult to manage at scale without active governance.
+A data lake often uses object storage such as S3, ADLS or GCS for structured, semi-structured and unstructured data, including CSV, JSON, Parquet, images, audio and logs. Some schema may be applied on read, but validation and governance can also be applied earlier. Plain files need coordination for multi-file transactions. Compare total costs rather than assuming a 10–50× saving.
 
-I would use a warehouse alone when the company has structured data from a few known sources, the volume is in the GB to low TB range, and the primary consumers are SQL analysts and BI tools. I would add a data lake when raw data preservation for reprocessing is needed, data includes unstructured content that cannot go in the warehouse, volume makes warehouse storage economically impractical, or ML teams need direct file access for model training.`,
+I would consider a warehouse alone when a manageable set of known sources primarily serves SQL analysts and BI tools. A lake may be useful for governed raw-data retention and reprocessing, different access patterns, additional engines, unstructured assets or ML file access. Neither row count nor data size alone determines the right architecture.`,
           },
           {
             q: 'Q2. What is a data swamp and how do you prevent one?',
@@ -1154,49 +1169,51 @@ I would use a warehouse alone when the company has structured data from a few kn
 
 The signs of a data swamp: analysts cannot find the right dataset without asking a data engineer, nobody knows if a dataset is current or stale, the same data exists in multiple inconsistent versions across different directories, schema documentation does not exist, query results are inconsistent between runs, and GDPR deletion requests take days or weeks because nobody knows which files contain a given customer's data.
 
-Prevention requires four things applied consistently from the beginning. First, format discipline: always convert raw data to Parquet at the Bronze layer. Never leave JSON or CSV files as the long-term storage format for analytical data. Parquet is compressed, queryable, and self-describing.
+Prevention requires a coordinated operating model. First, use appropriate formats: retaining original JSON or CSV may be important for replay, while compressed, self-describing Parquet can be useful for analytical reads. Validate formats, schemas and source fidelity.
 
-Second, partitioning: organise files in Hive-style date partitions from day one. Files at paths like date=2026-03-17/ allow query engines to prune irrelevant data and make it clear when data was written.
+Second, choose file layout and partitioning from measured access patterns. A date=2026-03-17/ path can support pruning for suitable queries, but unnecessary or overly granular partitions can create small-file problems.
 
 Third, a data catalogue: every dataset in the lake must be registered in a catalogue (AWS Glue Data Catalog, Apache Atlas, Databricks Unity Catalog) with schema definition, owner, freshness expectations, and description. Undocumented datasets become orphaned quickly.
 
-Fourth, a table format: adding Delta Lake or Iceberg turns the lake into a lakehouse — adding ACID transactions, schema enforcement, and time travel. The table format is the single change that eliminates most swamp-forming behaviours by making the lake behave more like a database.`,
+Fourth, consider a table format such as Delta Lake or Iceberg for supported transactional tables and snapshots. It complements, rather than replaces, ownership, access control, quality checks, retention and lineage.`,
           },
           {
             q: 'Q3. What problem does the lakehouse architecture solve that neither the warehouse nor the lake solves alone?',
-            a: `The warehouse and the data lake each solve different problems and introduce different limitations. The lakehouse solves the specific problems created by having both architectures coexist without the downsides of either.
+            a: `Warehouses and lakes have different design priorities, with overlapping capabilities. A lakehouse can combine object storage with transactional table formats and multiple analytical engines, but it does not eliminate every trade-off.
 
-The warehouse's problems: expensive storage (cannot economically store raw data), no support for unstructured data, schema rigidity (new data sources require migration before ingestion), and difficulty serving both SQL analysts and ML engineers who need direct file access.
+Potential warehouse trade-offs include service costs, data movement, feature portability and workload-specific access patterns. Modern warehouse products can also support semi-structured and external data.
 
-The lake's problems: no ACID transactions (concurrent writes corrupt data, failed jobs leave partial data), no row-level updates or deletes (makes GDPR compliance difficult), no schema enforcement (data quality degrades without guardrails), slow SQL queries without proper organisation.
+Plain lake files need an explicit publication protocol for multi-file consistency; they can be governed and validated, but those controls require design and operation.
 
-The lakehouse solves these specific gaps. By adding a transaction log layer (Delta Lake, Iceberg) on top of object storage, the lake gains ACID transactions, row-level updates and deletes, schema enforcement with evolution, and time travel — all the properties that made the warehouse trustworthy. Since the underlying storage is still cheap object storage, the cost remains at lake prices. Since data is still in open Parquet files, both SQL engines (Snowflake, Databricks SQL) and ML compute (Spark) can access it directly.
+Compatible table formats and engines can provide table transactions, row-level changes, schema evolution and retained snapshots on object storage. SQL engines and Spark can serve different workloads through supported integrations. Capabilities and interoperability vary; a reader must understand the table metadata rather than treating every Parquet file in a directory as live data.
 
-The one thing the lakehouse does not fully solve is simple SQL query performance for analytics — a pure warehouse with its full optimisation stack is still somewhat faster for SQL. The lakehouse is the better choice when you need to serve both analytics and ML workloads, need GDPR-compliant deletions, need time travel for audit or reprocessing, and want to avoid paying warehouse prices for raw data storage.`,
+Compare representative SQL and ML workloads, maintenance effort, total costs, access controls and recovery. No architecture automatically guarantees performance, legal compliance or lower cost.`,
           },
           {
             q: 'Q4. How does time travel work in a lakehouse and when is it useful for data engineering?',
-            a: `Time travel in a lakehouse allows you to query the state of a table as it existed at any past point in time — either by specifying a version number or a timestamp. It works because the transaction log (Delta Lake's _delta_log, Iceberg's metadata snapshots) records every change made to the table, including which files were added, which were removed, and when. Reading a historical version means reading only the files that were "live" at that point, which the log records precisely.
+            a: `Time travel allows a compatible reader to query an available retained table snapshot by version, snapshot ID or timestamp. Delta's transaction log and Iceberg's snapshot metadata identify the files in a table state. The metadata and referenced data files must still exist.
 
-In Delta Lake: SELECT * FROM orders VERSION AS OF 47 reads the table as it was after transaction 47. SELECT * FROM orders TIMESTAMP AS OF '2026-03-01' reads it as it was on March 1st. In Iceberg: SELECT * FROM orders FOR SYSTEM_TIME AS OF TIMESTAMP '2026-03-01 00:00:00'. Files are never deleted immediately — they are retained for a configurable period (default 30 days in Delta Lake) before VACUUM removes them.
+In a compatible Delta SQL engine: SELECT * FROM orders VERSION AS OF 47 reads an available version, and TIMESTAMP AS OF '2026-03-01' selects by timestamp. Iceberg time-travel syntax depends on the engine; consult its integration documentation. Delta documents a default seven-day threshold for obsolete data files when VACUUM runs and a separate 30-day log-retention default. Actual history availability depends on both settings and maintenance.
 
-For data engineering, time travel is useful in four concrete situations. First, pipeline debugging: when a pipeline produces wrong results, time travel lets you compare the current table state to the state before the pipeline ran, identifying exactly what changed. Second, reprocessing: if a transformation bug corrupted data, you can restore the previous correct version and rerun the correct logic without re-ingesting from source. Third, slowly changing dimension tracking: SCD Type 2 can be implemented by reading historical snapshots rather than maintaining complex slowly-changing logic in the pipeline. Fourth, audit and compliance: regulated industries need to answer questions like "what was the account balance on this customer's account on this date" — time travel answers these without maintaining separate audit tables.`,
+Consider four applications. For debugging, compare a table before and after a faulty pipeline run, including row counts and affected keys. For reprocessing, assess whether a retained snapshot can support a controlled restore and rerun; check dependencies and validate the resulting table before publishing. For dimensional history, snapshots can help investigate a change, but they do not automatically model SCD Type 2 effective dates or late-arriving corrections. For an audit, an available snapshot may provide evidence of a past table state, but it does not by itself establish complete business-event history, required retention, access controls or legal compliance.
+
+Snapshots can expire and commit time is not necessarily business effective time. Maintain tested backups, explicit historical models and an audit and retention policy where the workload requires them.`,
           },
           {
             q: 'Q5. A company stores 60 TB of data in Snowflake and pays $2,400/month. The CTO asks if this can be reduced without losing analytical capability. What do you recommend?',
-            a: `This is a cost optimisation question that the lakehouse architecture answers directly. $2,400/month for 60 TB of storage in Snowflake translates to roughly $40/TB/month — Snowflake's typical compressed storage rate — but that is still well above object storage pricing of $23/TB/month.
+            a: `This is a hypothetical cost optimisation exercise, not a quote or a benchmark. Assume 60 TB costs $2,400/month, or $40/TB-month, in the existing system. Assume object storage costs $23/TB-month and archive storage $4/TB-month. Rates, region, compression and units must be checked for a real deployment; use decimal TB consistently in this illustration.
 
 The question is: how much of that 60 TB needs to be in Snowflake, and how much could move to cheaper object storage without losing analytical capability?
 
 My recommendation: implement a tiered storage architecture with three categories.
 
-First, identify which data is actively queried. In most data platforms, 20% of data accounts for 80% of queries — typically the Gold layer aggregations and the most recent 90 days of Silver data. This hot data stays in Snowflake where query performance is critical. Typically 10–12 TB.
+First, measure which data is actively queried. For this example, assume 12 TB remains in Snowflake, potentially including frequently queried Gold aggregations and recent Silver data. The often-cited 20%/80% split and a 90-day hot window are not universal workload statistics.
 
-Second, identify historical Silver and Bronze data that is queried rarely but must be kept for compliance or reprocessing. This cold data moves to Delta Lake on S3. It is still queryable via Snowflake external tables (Snowflake can query S3 Parquet files directly) or via Spark for ad-hoc analysis. Storage cost drops to $23/TB/month. Typically 40–45 TB.
+Second, assume 42 TB of historical data moves to object storage for reprocessing or compatible analytical access. Verify the selected engine's table-format integration, permissions, freshness and query behavior; reading Parquet directly does not necessarily preserve Delta table semantics.
 
-Third, true archives (Bronze landing zone, raw unprocessed files) move to S3 Glacier Instant Retrieval at $4/TB/month. Rarely queried, only needed for disaster recovery or deep reprocessing.
+Third, assume 6 TB of archive data, such as selected raw landing files for recovery or reprocessing, uses a storage tier priced at $4/TB-month for this calculation. Check real storage-class retrieval, minimum-duration and request charges before choosing it.
 
-Expected outcome: keep 12 TB in Snowflake at $480/month, move 42 TB to S3 Delta at $966/month, archive 6 TB at $24/month. New monthly cost: approximately $1,470/month — a 39% reduction. Analytical capability for active data is unchanged. Historical data remains accessible, just slower to query.`,
+Storage-only arithmetic: 12 × $40 = $480; 42 × $23 = $966; 6 × $4 = $24. Total $1,470/month, or $930 (38.75%) less than $2,400 under these assumptions. This is not a total-cost or performance guarantee: include migration, compute, requests, transfers, retained copies, metadata, maintenance and comparable compressed sizes, then test access and recovery.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1223,23 +1240,23 @@ Expected outcome: keep 12 TB in Snowflake at $480/month, move 42 TB to S3 Delta 
         {[
           {
             q: 'Running VACUUM (or Iceberg\'s expire_snapshots) with a short or disabled retention window',
-            a: 'This lesson\'s Error Library shows the direct consequence twice — a Delta VACUUM deleting files an active Spark job was still reading, and an Iceberg snapshot expiring while a downstream pipeline still referenced it. Part 04\'s TryThis is exactly this check: confirm retention is longer than the longest job that reads the table before touching the default.',
+            a: 'The Error Library illustrates a Delta VACUUM removing files an active reader needs and an Iceberg snapshot expiring while a pipeline references it. Account for the longest readers and writers, streaming lag, recovery needs and retention policy before changing maintenance settings.',
           },
           {
             q: 'Writing to a plain S3 data lake with no table format and assuming a completed pipeline run wrote everything it should have',
-            a: 'This lesson\'s Error Library shows silent data loss from exactly this gap — a pipeline failed partway, left some partitions complete and others incomplete, and the query engine had no way to know the write was unfinished since there\'s no transaction log to consult. Migrating to Delta Lake or Iceberg (Part 04) fixes this at the architecture level; a row-count validation step catches it in the meantime.',
+            a: 'A failed multi-file write can expose an incomplete batch unless publication is coordinated. A compatible table format or a validated manifest-based protocol can help; row counts are useful but alone do not prove completeness or correctness.',
           },
           {
             q: 'Running two Spark jobs against the same Delta table at the same time without checking whether their writes could conflict',
-            a: 'This lesson\'s Error Library shows the DeltaAnalysisException that results — Delta\'s optimistic concurrency control detects the conflict and refuses the second write rather than silently corrupting data. That\'s the correct behavior, but it means concurrent writers to the same table need to be serialised or partitioned apart, not assumed safe by default.',
+            a: 'Optimistic concurrency control can reject conflicting commits. Check the actual operation, engine and isolation rules; serializing or separating workloads may reduce conflicts, but partitioning alone is not a universal guarantee.',
           },
           {
-            q: 'Querying a large Snowflake table repeatedly without a clustering key that matches the actual filter pattern',
-            a: 'This lesson\'s Error Library shows a single query that scanned 4.2 TB and cost $1,694 from exactly this gap — no clustering key aligned with the WHERE clause, so Snowflake had nothing to prune against. Check the query profile for partition pruning percentage before assuming a slow, expensive query is just "how big data is."',
+            q: 'Querying a large Snowflake table repeatedly without checking pruning, query patterns and warehouse usage',
+            a: 'A large scan can motivate checking Snowflake query profiles and pruning, but automatic micro-partition metadata exists without a clustering key. Clustering has its own cost; assess workload and billing rather than treating bytes scanned as a direct per-query charge.',
           },
           {
             q: 'Treating "storage is cheap" as a reason to skip tiering — leaving cold, rarely-queried data in the warehouse indefinitely',
-            a: 'Interview Prep Q5\'s tiered-storage answer shows the real cost gap directly: warehouse storage at ~$40/TB/month versus object storage at $23/TB/month for identical rarely-queried data. Part 05\'s comparison table is the reference for deciding what stays hot (Snowflake) versus what moves cold (Delta on S3, then Glacier) — leaving everything in the warehouse by default forgoes that saving for no analytical benefit.',
+            a: 'Interview Prep Q5 uses hypothetical rates to compare tiers. Weigh storage savings against compute, retrieval, migration, access patterns, governance and retained-copy requirements before moving data.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1263,27 +1280,27 @@ Expected outcome: keep 12 TB in Snowflake at $480/month, move 42 TB to S3 Delta 
           {
             error: `DeltaAnalysisException: Cannot perform MERGE INTO on table because the destination has concurrent writes — transaction conflict detected`,
             cause: 'Two Spark jobs tried to write to the same Delta table at the same time and their changes conflicted. Delta Lake uses optimistic concurrency control — both jobs read the table state, computed their changes, and then attempted to commit. The second commit detected that the table had changed since it read its snapshot and refused to write, preventing data corruption.',
-            fix: 'Delta\'s conflict detection is working correctly — this is better than silently corrupting data. For append-only pipelines: use delta.append mode instead of overwrite. For concurrent updates: serialise writes to the same table (run jobs sequentially rather than in parallel). For high-concurrency use cases: partition the table and ensure each job writes to a different partition, eliminating conflicts entirely. Review whether two jobs genuinely need to write to the same table simultaneously.',
+            fix: 'Inspect the specific operation and isolation rules. Retry safely when the operation is idempotent, coordinate or serialize conflicting jobs, and consider separating write ranges where supported. Partitioning can reduce conflicts but does not eliminate all of them.',
           },
           {
-            error: `Snowflake query cost alert: single query scanned 4.2 TB and consumed 847 credits ($1,694)`,
-            cause: 'A query ran a full table scan on a large table without a clustering key filter, causing Snowflake to scan the entire table. This commonly happens when: a WHERE filter references a column that is not the clustering key, a non-selective filter returns most of the table anyway, or the table has no clustering key and data is not organised for the query pattern.',
-            fix: 'Check the query profile in Snowflake UI — look for "Partition pruning: 0%" which confirms full scan. Add a clustering key on the most common filter column: ALTER TABLE orders CLUSTER BY (DATE(created_at)). Snowflake automatically reclusters over time. For immediate relief: add the clustering column to the WHERE clause with a selective filter. Investigate whether this query should be reading pre-aggregated Gold data instead of raw Silver records.',
+            error: `Illustrative Snowflake alert: a query scanned 4.2 TB; investigate warehouse usage and pruning`,
+            cause: 'A broad or poorly selective query can read many micro-partitions. Snowflake maintains micro-partition metadata even without an explicit clustering key. A 4.2 TB scan alone does not establish a cost of 847 credits or $1,694.',
+            fix: 'Inspect the query profile, actual filters and pruning, warehouse size and runtime, and relevant billing records. Consider query changes, pre-aggregation or clustering only after measuring the workload and automatic-clustering cost.',
           },
           {
             error: `Delta Lake: VACUUM removed files that an active Spark job was reading — FileNotFoundException on part-00147.parquet`,
             cause: 'A VACUUM command was run with the retention threshold set too low (or to 0), and it deleted Parquet files that belong to an earlier table version. A concurrent Spark job that had taken a snapshot of that earlier version was still reading those files when VACUUM deleted them.',
-            fix: 'Never run VACUUM with retentionDuration = 0 unless you have confirmed no active jobs reference historical versions. The default safe retention period is 7 days — keep it at least this long. Before running VACUUM on a production table: check for active streaming queries or long-running Spark jobs that reference this table. Run VACUUM in a maintenance window when no active jobs are reading the table. Set spark.databricks.delta.retentionDurationCheck.enabled = false only for testing, never in production.',
+            fix: 'Delta documents a default seven-day data-file retention threshold, not a universal safety guarantee. Choose retention longer than the longest relevant readers and writers and maximum streaming lag, accounting for recovery and policy. Coordinate maintenance and inspect active jobs; do not disable the retention safety check or use zero retention as a routine production shortcut.',
           },
           {
             error: `S3 data lake: query returned 12.4M rows but pipeline originally wrote 14.8M rows — 2.4M rows silently missing`,
-            cause: 'A pipeline writing to S3 without a table format (plain Parquet files, no Delta/Iceberg) failed partway through and left the directory in a partial state. Some partition directories contain complete data, others contain only the files written before the failure. The query engine counted only the files that exist, not the files that should exist. Without a transaction log, there is no way for the query engine to know the write was incomplete.',
-            fix: 'This is the core problem that Delta Lake and Iceberg solve. Migrate the table to Delta Lake or Iceberg — all future writes will be atomic, and partial writes will not be visible to readers. For the immediate data loss: re-run the pipeline for the affected date range to rewrite the missing partitions. Add a row count validation step to your pipeline that compares the count written to the count in the destination, alerting if they differ by more than 1%.',
+            cause: 'In this scenario, a pipeline writing plain Parquet files failed partway through and left an incomplete directory visible. A query engine reading the directory alone cannot infer the intended batch without a separate publication or validation protocol.',
+            fix: 'Investigate the affected batch and recover using the approved replay procedure. A compatible transactional table format or a validated publish manifest can prevent readers from treating an incomplete batch as committed. Check counts, keys, expected partitions and source reconciliation; a 1% threshold may hide material errors.',
           },
           {
             error: `Iceberg table: snapshot expired — cannot read table at version requested because snapshot 1710432000 has been removed by expire_snapshots`,
-            cause: 'An Iceberg maintenance job ran expire_snapshots to reclaim storage, and it removed the snapshot that a downstream pipeline was trying to reference for time-travel or incremental processing. The snapshot\'s Parquet files were deleted before the consuming pipeline completed its work.',
-            fix: 'Configure expire_snapshots with a minimum age that is longer than your longest pipeline run: spark.sql("CALL catalog.system.expire_snapshots(table => \'db.orders\', older_than => TIMESTAMP \'2026-02-01 00:00:00\', retain_last => 10)"). This retains at least 10 snapshots and only expires those older than 30 days. For pipelines that use time-travel references: store the snapshot ID at pipeline start and verify it still exists before beginning a long-running job. Never expire snapshots if any active pipeline holds a reference to them.',
+            cause: 'An Iceberg maintenance job expired a snapshot that a downstream pipeline needed for time travel or incremental processing. Expiration can also remove data files no longer needed by retained snapshots.',
+            fix: 'Coordinate expiration with readers, writers, streaming lag, recovery and retention policies. For example, Spark Iceberg syntax can include CALL catalog.system.expire_snapshots(table => \'db.orders\', older_than => TIMESTAMP \'2026-02-01 00:00:00\', retain_last => 10). This is an absolute cutoff, not automatically 30 days: do not run it without assessing the actual table and retention policy. Snapshot references also affect what is retained. Protect the snapshot for the whole job, not just at startup, and check version-specific maintenance documentation.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1334,20 +1351,29 @@ Serving model     Trusted metrics and usable datasets     Wrong grain or stale r
           <p>A managed warehouse with incremental loading and tested marts can be a reasonable starting point for the first workload. Keep a measured recovery and cost plan. Large binary assets may live in object storage with a governed metadata table while tabular reporting stays in the warehouse. A new workload need not force migration of every existing table.</p>
           <p>Completion evidence: describe ownership of commits, catalog access, data deletion, cost attribution and restore. Show a proof-of-concept query and recovery test rather than relying on an architecture label.</p>
         </WorkshopAnswer>
+        <h3>Practice: reason about retained snapshots</h3>
+        <p>Use this small conceptual model, not an actual cleanup command. Which files can be removed after snapshot 1 expires, assuming no other references or retention obligations?</p>
+        <WorkshopCode>{`Snapshot 1 references: A, B
+Snapshot 2 references: B, C
+Retained snapshot:     2
+Existing files:        A, B, C`}</WorkshopCode>
+        <WorkshopAnswer>
+          <p>Only A is no longer referenced by the retained snapshot. B and C are still needed. If a reader still needs snapshot 1, expiring it may break that reader; protect it for the duration of the job. Real maintenance must also consider other snapshots, references, concurrent writes, retention policies and format-specific rules.</p>
+        </WorkshopAnswer>
         <p>Continue with <a href="/learn/data-engineering/lakehouse-architecture">lakehouse transactions and snapshots</a> and <a href="/learn/data-engineering/warehouse-concepts">warehouse execution</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'The data warehouse (1980s–2000s) is a structured, columnar, SQL-queryable analytical database. It enforces schema on write, delivers fast SQL queries, and provides strong governance — but is expensive per GB and cannot store unstructured data or accept schema changes without migrations.',
-        'The data lake (2010s) is cheap object storage (S3/ADLS/GCS) that accepts any data in any format with no schema requirement. It solves the warehouse\'s cost and flexibility problems but creates new ones: no ACID transactions, no row-level updates, no schema enforcement, and the risk of becoming a data swamp.',
-        'A data swamp is a data lake that nobody can use — undocumented, inconsistent, ungoverned. Prevent it with four practices: convert raw files to Parquet, use date partitioning, maintain a data catalogue, and add a table format (Delta Lake or Iceberg).',
-        'The lakehouse (2020s) adds a transaction log layer (Delta Lake, Iceberg, Hudi) on top of object storage, giving it ACID transactions, row-level updates and deletes, time travel, and schema evolution — at lake storage prices. The convergence of warehouse reliability with lake economics.',
-        'Delta Lake uses a JSON transaction log (_delta_log/) alongside Parquet files to track every operation. Readers see only committed transactions. Time travel lets you query any historical version. Row-level deletes write new Parquet files excluding the deleted rows.',
-        'The three lakehouse table formats (Delta Lake, Iceberg, Hudi) solve the same core problems but differ in ecosystem: Delta is best for Databricks-heavy stacks, Iceberg is engine-agnostic and best for multi-engine environments, Hudi is best when high-frequency CDC upserts are the dominant workload.',
-        'Modern data platforms use all three architectures simultaneously: raw data in pure lake (S3), Silver/Gold as lakehouse tables (Delta/Iceberg), analytical serving via warehouse (Snowflake/BigQuery). Each layer uses the architecture suited to its purpose.',
-        'Time travel is practically useful for pipeline debugging (compare before/after a bad run), reprocessing (restore previous version after a bug), GDPR audit queries (what was the state on this date), and SCD implementation. Retain snapshots for at least 7 days.',
-        'The choice is not "lake or warehouse" — it is which combination matches your scale, team size, and requirements. A Series A startup with structured data and SQL analysts only needs a warehouse. A scale company with ML workloads, streaming data, and GDPR requirements needs a lakehouse.',
-        'The most impactful single migration a data engineer can make on a legacy CSV data lake is: convert all files to Parquet + add date partitioning + add Delta Lake. This typically reduces query time by 10–20×, reduces storage cost by 5–10×, and adds GDPR-compliant deletion capability — all without changing the downstream SQL interface.',
+        'A data warehouse is an analytical system commonly used for modelled data and SQL. Modern products can also support semi-structured values or external files; governance, schema enforcement, performance and costs vary by implementation.',
+        'A data lake often stores varied raw and processed data on object storage such as S3, ADLS or GCS. Plain files need coordination for multi-file transactions, and a lake still needs ownership, quality checks, security and retention.',
+        'A data swamp is difficult to discover, understand or trust. Cataloguing, ownership, validation and access controls help; suitable file formats, partitioning and table formats may also help depending on the workload.',
+        'A lakehouse combines lake storage with analytical table capabilities. Delta Lake, Iceberg and Hudi have different metadata designs and supported operations; transactional scope, governance and total costs depend on the implementation.',
+        'Delta Lake tracks table changes using a transaction log alongside data files. Compatible readers use committed snapshots. Historical reads require retained metadata and data; delete behavior depends on the implementation and enabled features.',
+        'Compare Delta Lake, Iceberg and Hudi against the actual engines, versions, write patterns, maintenance needs and interoperability requirements rather than assuming one is universally best for a particular workload.',
+        'Some platforms combine raw lake storage, transactional Silver/Gold tables and warehouse serving. Choose and operate each layer for a concrete purpose; not every platform requires all three.',
+        'Time travel can help compare snapshots and investigate pipeline failures while the required history remains available. It is not a replacement for business-effective SCD history, audit controls or tested backups.',
+        'A warehouse, a lakehouse or a combination may be appropriate depending on workloads, team capacity, data types, security, recovery and total cost. Evaluate actual requirements instead of deciding by company size alone.',
+        'For a legacy CSV lake, evaluate columnar formats, partitioning and a transactional table format against real queries. Measure migration and operational costs, verify downstream compatibility, and plan deletion across relevant copies; no fixed speedup, saving or legal compliance is guaranteed.',
       ]} />
 
 
