@@ -288,37 +288,41 @@ WHAT TO UNDERSTAND ABOUT EACH SOURCE:
 
         <CodeBox label="Full extraction — simple, correct, expensive at scale">{`SELECT * FROM orders;   -- every row, every time
 
-# Use for: small tables (<1M rows), reference/dimension tables,
+# Use for: suitably sized reference/dimension tables,
 #          tables with no reliable "changed at" timestamp
 # Avoid for: large transaction tables, high-velocity sources,
 #            sources with rate limits or shared connection pools`}</CodeBox>
 
-        <CodeBox label="Incremental extraction — a checkpoint-driven watermark">{`import json
-from pathlib import Path
-from datetime import datetime, timezone
+        <CodeBox label="Incremental extraction — a checkpoint-driven watermark">{`# Conceptual interfaces: implement these for your source and destination.
+# Assume a reliable UTC source updated_at and a documented overlap policy.
+last_run = destination.load_checkpoint('orders')
+current_run = source.current_timestamp()
+overlap_start = last_run - overlap_interval
+rows = source.query(
+    "SELECT * FROM orders WHERE updated_at >= %s AND updated_at < %s",
+    (overlap_start, current_run),
+)
 
-CHECKPOINT = Path('/data/checkpoints/orders.json')
-
-def load_checkpoint() -> datetime:
-    if CHECKPOINT.exists():
-        return datetime.fromisoformat(json.loads(CHECKPOINT.read_text())['last_updated_at'])
-    return datetime(2020, 1, 1, tzinfo=timezone.utc)
-
-def save_checkpoint(ts: datetime) -> None:
-    CHECKPOINT.write_text(json.dumps({'last_updated_at': ts.isoformat()}))
-
-last_run, current_run = load_checkpoint(), datetime.now(timezone.utc)
-rows = db.query("SELECT * FROM orders WHERE updated_at > %s AND updated_at <= %s",
-                 (last_run, current_run))
-
-write_to_destination(rows)
-save_checkpoint(current_run)   # advance ONLY after a successful write`}</CodeBox>
+# Commit both output and checkpoint in the SAME destination transaction.
+with destination.transaction() as tx:
+    tx.upsert_versioned_orders(rows)
+    tx.save_checkpoint('orders', current_run)
+# If commit fails, both changes roll back. Coordinate concurrent runs.`}</CodeBox>
 
         <Output>{`# four pitfalls this pattern has to account for:
-1. Late-arriving data past the window       → overlap by 30 min, upsert at destination
+1. Late-arriving data past the window       → measured overlap + reconciliation
 2. Deletes are invisible to incremental SQL → use CDC (Lesson 27)
-3. Clock skew between pipeline and source   → use the source DB's own NOW()
-4. No updated_at column at all              → use max(id) watermark, or full extract`}</Output>
+3. Clock skew between pipeline and source   → source time helps, but isn't a commit boundary
+4. No updated_at column at all              → evaluate CDC, snapshots or full extract
+# A max(id) watermark misses updates/deletes and requires monotonic IDs.`}</Output>
+        <Para>
+          Source timestamps can precede commit time; a transaction that becomes
+          visible after the query may fall behind the saved watermark. Overlap
+          reduces but cannot eliminate that risk without a proven lateness bound.
+          Prefer a commit-ordered CDC position or snapshot protocol where available,
+          and reconcile late changes. Handle tied timestamps with a stable key,
+          persist checkpoints durably, and account for source/destination failures.
+        </Para>
 
         <SubTitle>Transformation — the heart of the pipeline</SubTitle>
 
@@ -335,14 +339,12 @@ Filtering         WHERE status != 'test'
 Normalisation     LOWER(status), TRIM(name)
 Enrichment        JOIN to customers table
 Aggregation       SUM, COUNT, AVG, PERCENTILE
-Anonymisation     HMAC-SHA256(email, secret_key)
+Pseudonymisation  keyed transformation or tokenisation under an approved policy
 Window calc       SUM OVER (PARTITION BY ... ORDER BY ...)
 
-CAUTION — a bare SHA256(email) is NOT anonymous: email addresses are
-low-entropy, so an attacker can hash every plausible email and match
-it against your output (a rainbow-table / dictionary attack) in
-seconds. Real anonymisation needs a salted hash or HMAC with a secret
-key (shown above), or tokenisation — never an unsalted hash alone.
+CAUTION — hashing an email does not automatically anonymise it.
+Keyed pseudonyms and tokens can still be personal data; manage keys,
+access, retention and re-identification risks under the applicable policy.
 
 WHERE IT HAPPENS: Python/Pandas (general-purpose, easy to test) ·
 SQL/dbt (set-based, best for tabular data) · Spark (distributed, complex) ·
@@ -350,14 +352,16 @@ Flink/Spark Streaming (real-time)`}</CodeBox>
 
         <SubSubTitle>Loading — full replace, append, and upsert</SubSubTitle>
 
-        <CodeBox label="Full replace — simple, but the table is briefly empty">{`TRUNCATE TABLE silver.store_master;
-INSERT INTO silver.store_master SELECT * FROM source_store_master;
-
--- Fix the empty-window risk with a staging table + atomic rename swap:
-CREATE TABLE silver.store_master_staging AS SELECT * FROM source_store_master;
-ALTER TABLE silver.store_master RENAME TO store_master_old;
-ALTER TABLE silver.store_master_staging RENAME TO store_master;
-DROP TABLE silver.store_master_old;`}</CodeBox>
+        <CodeBox label="Full replace — validate staging, then use a transaction">{`-- PostgreSQL illustration: prepare and validate staging before publication.
+-- Confirm permissions, constraints, dependencies, locks and recovery first.
+BEGIN;
+TRUNCATE TABLE silver.store_master;
+INSERT INTO silver.store_master (store_id, store_name)
+SELECT store_id, store_name FROM silver.store_master_staging;
+COMMIT;
+-- On failure before COMMIT, ROLLBACK instead.
+-- TRUNCATE takes an exclusive lock; readers may wait during this transaction.
+-- A rename swap is platform-specific and can change object identity and dependencies.`}</CodeBox>
 
         <Para>
           Full replace only works for tables you can afford to fully overwrite
@@ -369,10 +373,11 @@ DROP TABLE silver.store_master_old;`}</CodeBox>
 
         <CodeBox label="Append-only — for immutable events, with a duplicate guard">{`INSERT INTO silver.events (event_id, user_id, event_type, ts)
 SELECT event_id, user_id, event_type, ts FROM staging.events
-WHERE ts > (SELECT MAX(ts) FROM silver.events)
+WHERE TRUE
 ON CONFLICT (event_id) DO NOTHING;
--- requires a UNIQUE constraint on event_id — without it, ON CONFLICT
--- has nothing to match against and a rerun inserts duplicates anyway`}</CodeBox>
+-- Requires a UNIQUE constraint on event_id.
+-- A max(ts) filter can lose late events and rows tied at the boundary.
+-- Detect conflicting payloads for the same event ID separately.`}</CodeBox>
 
         <Para>
           Most tables are neither purely overwritten nor purely appended —
@@ -392,13 +397,20 @@ WHERE silver.orders.updated_at < EXCLUDED.updated_at;
 -- Snowflake MERGE — same idea:
 MERGE INTO silver.orders AS target USING staging.orders AS source
 ON target.order_id = source.order_id
-WHEN MATCHED AND target.updated_at < source.updated_at THEN UPDATE SET status = source.status
+WHEN MATCHED AND target.updated_at < source.updated_at THEN UPDATE SET
+    status = source.status, amount = source.amount, updated_at = source.updated_at
 WHEN NOT MATCHED THEN INSERT (order_id, status, amount, updated_at)
     VALUES (source.order_id, source.status, source.amount, source.updated_at);`}</CodeBox>
 
         <Output>{`-- a replayed record with an OLDER updated_at than what's already in the table:
-UPDATE 0
+INSERT 0 0
 -- the WHERE clause silently skipped it — exactly the intended, idempotent behavior`}</Output>
+        <Para>
+          The version comparison assumes non-null, trustworthy source timestamps.
+          Equal timestamps with different payloads need an explicit tie-breaker or
+          conflict alert; multiple source rows for one key must be deduplicated
+          deterministically before a bulk upsert or MERGE.
+        </Para>
       </section>
 
       <Divider />
@@ -428,7 +440,7 @@ UPDATE 0
             name: 'Idempotency',
             color: '#00e676',
             def: 'Running the pipeline multiple times with the same input produces the same result. No duplicates, no data loss, no different outcomes based on how many times it ran.',
-            impl: 'Use upsert (ON CONFLICT DO UPDATE) instead of INSERT. Add UNIQUE constraints on business keys. Use fixed time windows as run parameters, not relative windows like "last 24 hours."',
+            impl: 'Use unique business keys and deliberate conflict/version handling; fixed run windows help reproduce bounds but do not freeze changing source data. Account for side effects, concurrent runs and partial publication.',
             violated: 'A pipeline reruns after a failure and inserts duplicate rows because it uses plain INSERT without a conflict handler.',
           },
           {
@@ -436,7 +448,7 @@ UPDATE 0
             name: 'Resumability',
             color: '#7b61ff',
             def: 'A pipeline that fails partway through can restart from where it stopped, not from the beginning. For a 10-hour pipeline, this means a failure after 9 hours retries the last hour, not all 10.',
-            impl: 'Save checkpoint state after each successful unit of work (batch, page, file). Load checkpoint at startup. Organise work into independent units that can each be retried independently.',
+            impl: 'Commit output and checkpoint together where possible; otherwise write output first and allow safe replay. Organise work into independently retryable units and coordinate overlapping runs.',
             violated: 'A pipeline that processes 100 files restarts from file 1 if file 73 fails — wasting 72 files of work and potentially double-processing them if output was not idempotent.',
           },
           {
@@ -452,7 +464,7 @@ UPDATE 0
             name: 'Isolation',
             color: '#4285f4',
             def: 'One pipeline\'s failure does not affect other pipelines. One pipeline\'s heavy resource usage does not degrade others. Pipelines are independent units.',
-            impl: 'Separate compute resources per pipeline (Spark cluster per job, not shared). Write to staging tables first, atomic swap to production. Use separate schemas/databases for each pipeline\'s work-in-progress.',
+            impl: 'Use appropriate resource isolation or quotas. Stage output and publish using a tested transaction or table-format protocol; separate work-in-progress where appropriate.',
             violated: 'A heavy Spark job and a lightweight Python script share a single Airflow worker. The Spark job exhausts memory, the Python script fails with OOMKilled.',
           },
           {
@@ -476,7 +488,7 @@ UPDATE 0
             name: 'Atomicity at the Right Granularity',
             color: '#8b5cf6',
             def: 'Writes succeed completely or not at all for each logical unit. Partial writes that leave the destination in an inconsistent state are prevented.',
-            impl: 'Wrap each batch in a transaction. For file systems, write to a temporary path first then rename atomically. For Delta Lake, each write is a transaction by default. Never commit a partial batch.',
+            impl: 'Wrap each batch in a suitable transaction. A same-filesystem rename may be atomic; object-store renames generally are not. Use a table-format transaction or publication protocol and define the visibility boundary.',
             violated: 'A pipeline writes 50,000 rows in a loop with one INSERT per row and auto-commit. A failure after row 23,000 leaves 23,000 rows in the destination — a partial state that is hard to detect and clean.',
           },
           {
@@ -582,12 +594,12 @@ FAN-IN — multiple sources merged into one sink
   [Extract orders] ─────┬──────────────────┐
   [Extract customers] ──┤→ [Silver orders] →┤→ [Gold daily revenue]
   [Extract restaurants] ─┘                  └→ [Gold customer LTV]
-  A failed upstream stage blocks all downstream stages — this is what Airflow models.
+  Upstream failure affects downstream tasks according to their trigger rules.
 
-STREAMING — continuous, event-driven, no concept of "a run"
+STREAMING — continuous or micro-batched, event-driven
   [Kafka: orders] → [Flink/Spark Streaming] → [Kafka: enriched_orders]
                                              → [Cassandra (real-time store)]
-  Failure means falling behind (consumer lag), not stopping completely.
+  Failures can cause lag, retries, restarts or complete stoppage.
 
 LAMBDA — batch path for accuracy + streaming path for low latency
   [Source] ──┬─ [Batch, nightly] ─────→ [Batch layer (accurate)]
@@ -624,8 +636,8 @@ LAMBDA — batch path for accuracy + streaming path for low latency
           ]}
         />
 
-        <CodeBox label="ETL — transform BEFORE loading, in Python">{`def etl_orders(source_conn, dest_conn):
-    raw = pd.read_sql("SELECT * FROM orders WHERE updated_at > %s", source_conn)
+        <CodeBox label="ETL — transform BEFORE loading, in Python">{`def etl_orders(source_conn, dest_conn, watermark):
+    raw = pd.read_sql("SELECT * FROM orders WHERE updated_at > %s", source_conn, params=(watermark,))
     raw = raw.drop_duplicates(subset=['order_id'])
     raw = raw[raw['amount'] > 0]
     raw['status'] = raw['status'].str.lower().str.strip()
@@ -633,9 +645,9 @@ LAMBDA — batch path for accuracy + streaming path for low latency
     raw.to_sql('silver_orders', dest_conn, if_exists='append', index=False)`}</CodeBox>
 
         <CodeBox label="ELT — load raw, THEN transform with dbt inside the warehouse">{`# Step 1: EL — load raw data as-is
-def extract_load_orders(source_conn, warehouse_conn):
-    raw = pd.read_sql("SELECT * FROM orders WHERE updated_at > %s", source_conn)
-    raw.to_sql('raw_orders', warehouse_conn, if_exists='append')
+def extract_load_orders(source_conn, warehouse_conn, watermark):
+    raw = pd.read_sql("SELECT * FROM orders WHERE updated_at > %s", source_conn, params=(watermark,))
+    raw.to_sql('raw_orders', warehouse_conn, if_exists='append', index=False)
 
 # Step 2: models/silver/orders.sql — dbt transforms the raw table in place
 # SELECT order_id, amount::DECIMAL(10,2), LOWER(TRIM(status)) AS status
@@ -643,8 +655,14 @@ def extract_load_orders(source_conn, warehouse_conn):
 # WHERE amount > 0 AND LOWER(status) IN ('placed','confirmed','delivered','cancelled')
 # QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1
 
-# 2026 default: EL raw into Bronze, dbt transforms Silver/Gold.
-# Python ETL only for PII masking, ML features, and complex flattening.`}</CodeBox>
+# Illustrative only: append alone does not provide idempotency or checkpointing.
+# Choose ETL or ELT for the source contract, governance and workload.`}</CodeBox>
+        <Para>
+          These two short examples illustrate ordering, not a complete production
+          ingestion design: define tie-breaking, late-data handling, durable
+          checkpoints, retry behavior, privacy controls and a safe write strategy.
+          Either ETL or ELT can retain a protected source copy when permitted.
+        </Para>
       </section>
 
       <Divider />
@@ -692,11 +710,26 @@ def extract_load_orders(source_conn, warehouse_conn):
 );
 
 -- day-over-day row count check, run after every load:
-SELECT run_date, rows_written, LAG(rows_written) OVER (ORDER BY run_date) prev_day_rows,
-    ABS(rows_written - LAG(rows_written) OVER (ORDER BY run_date))
-    / NULLIF(LAG(rows_written) OVER (ORDER BY run_date), 0) pct_change
-FROM monitoring.pipeline_runs WHERE pipeline_name = 'orders_ingestion'
+WITH ranked AS (
+    SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY run_date ORDER BY finished_at DESC NULLS LAST, run_id DESC
+    ) AS rn
+    FROM monitoring.pipeline_runs
+    WHERE pipeline_name = 'orders_ingestion' AND status = 'success'
+), daily AS (
+    SELECT run_date, rows_written,
+           LAG(rows_written) OVER (ORDER BY run_date) AS prev_day_rows
+    FROM ranked WHERE rn = 1
+)
+SELECT run_date, rows_written, prev_day_rows,
+       ABS(rows_written - prev_day_rows)::numeric / NULLIF(prev_day_rows, 0) AS pct_change
+FROM daily
 ORDER BY run_date DESC LIMIT 30;`}</CodeBox>
+        <Para>
+          This compares the latest successful run per date, not necessarily
+          consecutive calendar days. Zero or missing previous counts return NULL;
+          monitor missing, failed and partial runs separately.
+        </Para>
 
         <Output>{`ALERT CONDITIONS:
 status = 'failed'                     → immediate alert
@@ -756,9 +789,8 @@ No row inserted for today by 8 AM    → pipeline did not run at all`}</Output>
 
         <Para>
           The docstring at the top states the schedule, the owner, and —
-          explicitly — whether the pipeline is idempotent and resumable, so
-          the next engineer who touches this file doesn&rsquo;t have to reverse
-          it from the code. Config reads required environment variables at
+          explicitly — what guarantees the example does and does not provide.
+          Config reads required environment variables at
           import time, so a missing variable fails immediately on startup
           rather than partway through a run.
         </Para>
@@ -766,7 +798,8 @@ No row inserted for today by 8 AM    → pipeline did not run at all`}</Output>
         <CodeBox label="orders_ingestion_pipeline.py — header and configuration">{`"""
 Daily orders ingestion: PostgreSQL source → S3 Bronze Parquet
 Schedule: 00:30 UTC daily, previous day. Owner: data-team@freshcart.com
-Idempotent: yes (upserts on order_id). Resumable: yes (checkpoint per file).
+Output: isolated staging files; no automatic publication or checkpoints.
+Rerun: writes a new run prefix; reconcile and publish explicitly.
 """
 import os, json, logging, uuid
 from datetime import date, datetime, timedelta, timezone
@@ -775,14 +808,21 @@ from typing import Iterator
 import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pyarrow.fs as pafs
 
 BATCH_SIZE     = 100_000
-CHECKPOINT_DIR = Path('/data/checkpoints')
 DLQ_DIR        = Path('/data/dlq')
 
 class Config:
     db_url:  str = os.environ['SOURCE_DB_URL']
-    s3_path: str = os.environ['S3_OUTPUT_PATH']`}</CodeBox>
+    s3_path: str = os.environ['S3_OUTPUT_PATH']
+
+ORDER_SCHEMA = pa.schema([
+    pa.field('order_id', pa.int64(), nullable=False),
+    pa.field('amount', pa.decimal128(18, 2), nullable=False),
+    pa.field('status', pa.string(), nullable=False),
+    pa.field('created_at', pa.timestamp('us', tz='UTC'), nullable=False),
+])`}</CodeBox>
 
         <SubSubTitle>Extraction and validation — small, single-purpose functions</SubSubTitle>
 
@@ -796,27 +836,33 @@ class Config:
         </Para>
 
         <CodeBox label="Each function does one thing and has a clear name">{`def extract_orders(conn, run_date: date) -> Iterator[dict]:
-    """Extract all orders for run_date. Fixed window — idempotent for the same date."""
+    """Extract a fixed UTC window; the source can change between runs."""
     start_ts = datetime(run_date.year, run_date.month, run_date.day, tzinfo=timezone.utc)
     end_ts   = start_ts + timedelta(days=1)
     with conn.cursor('orders_cursor') as cur:   # server-side cursor: streams rows
-        cur.execute("SELECT * FROM orders WHERE created_at >= %s AND created_at < %s",
+        cur.execute("SELECT order_id, amount, status, created_at FROM orders WHERE created_at >= %s AND created_at < %s",
                      (start_ts, end_ts))
         for row in cur:
             yield dict(zip([d[0] for d in cur.description], row))
 
 def validate_row(row: dict) -> tuple[dict | None, str | None]:
     """Pure function — no I/O, fully unit-testable."""
-    if not row.get('order_id'):
+    from decimal import Decimal
+    if type(row.get('order_id')) is not int or row['order_id'] <= 0:
         return None, 'missing_order_id'
-    if (row.get('amount') or 0) <= 0:
-        return None, f'invalid_amount: {row.get("amount")}'
+    amount = row.get('amount')
+    if not isinstance(amount, Decimal) or not amount.is_finite() or amount <= 0:
+        return None, 'invalid_amount'
     if row.get('status') not in ('placed', 'confirmed', 'delivered', 'cancelled'):
-        return None, f'invalid_status: {row.get("status")}'
+        return None, 'invalid_status'
+    created = row.get('created_at')
+    if not isinstance(created, datetime) or created.tzinfo is None or created.utcoffset() is None:
+        return None, 'invalid_created_at'
     return row, None
 
-def write_parquet_batch(rows: list[dict], path: str) -> None:
-    pq.write_table(pa.Table.from_pylist(rows), path, compression='zstd')`}</CodeBox>
+def write_parquet_batch(rows: list[dict], path: str, filesystem) -> None:
+    table = pa.Table.from_pylist(rows, schema=ORDER_SCHEMA)
+    pq.write_table(table, path, filesystem=filesystem, compression='zstd')`}</CodeBox>
 
         <SubSubTitle>Orchestration — wiring extract, validate, and load together</SubSubTitle>
 
@@ -824,16 +870,20 @@ def write_parquet_batch(rows: list[dict], path: str) -> None:
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>run()</code> is
           the only function that calls the other three — it streams rows
           through extraction and validation, batches the valid ones into
-          Parquet writes, and routes rejects to the DLQ instead of crashing
-          the run. The exit code at the bottom turns the rejection rate into
-          a pass/fail signal an orchestrator can act on directly.
+          Parquet staging writes, and records rejects in a local DLQ. This is
+          not a published, checkpointed or automatically idempotent pipeline:
+          a failed or repeated run has a separate staging prefix.
         </Para>
 
         <CodeBox label="run() — the main function, and its entry point">{`def run(run_date: date) -> dict:
     run_id, log = str(uuid.uuid4()), logging.getLogger('orders_ingestion')
     stats = {'run_id': run_id, 'rows_extracted': 0, 'rows_written': 0, 'rows_rejected': 0}
-    log.info('Pipeline started', extra={'run_date': str(run_date), 'run_id': run_id})
+    log.info('Pipeline started: run_date=%s run_id=%s', run_date, run_id)
 
+    filesystem, root = pafs.FileSystem.from_uri(Config.s3_path)
+    staging = f'{root.rstrip("/")}/date={run_date}/run-{run_id}'
+    filesystem.create_dir(staging, recursive=True)
+    DLQ_DIR.mkdir(parents=True, exist_ok=True)
     conn, batch, chunk = psycopg2.connect(Config.db_url), [], 0
     try:
         for row in extract_orders(conn, run_date):
@@ -842,36 +892,46 @@ def write_parquet_batch(rows: list[dict], path: str) -> None:
             if error:
                 stats['rows_rejected'] += 1
                 with open(DLQ_DIR / f'orders_{run_date}_{run_id}.ndjson', 'a') as f:
-                    f.write(json.dumps({'error': error, 'row': row}) + '\\n')
+                    f.write(json.dumps({'error': error, 'row': row}, default=str) + '\\n')
                 continue
             batch.append(clean)
             if len(batch) >= BATCH_SIZE:
                 chunk += 1
-                write_parquet_batch(batch, f'{Config.s3_path}/date={run_date}/part-{chunk:05d}.parquet')
+                write_parquet_batch(batch, f'{staging}/part-{chunk:05d}.parquet', filesystem)
                 stats['rows_written'] += len(batch)
                 batch = []
         if batch:
             chunk += 1
-            write_parquet_batch(batch, f'{Config.s3_path}/date={run_date}/part-{chunk:05d}.parquet')
+            write_parquet_batch(batch, f'{staging}/part-{chunk:05d}.parquet', filesystem)
             stats['rows_written'] += len(batch)
     finally:
         conn.close()
 
-    log.info('Pipeline complete', extra=stats)
+    stats['staging_path'] = staging
+    if stats['rows_rejected']:
+        raise RuntimeError(f"Run incomplete: {stats['rows_rejected']} rows in DLQ; run_id={run_id}")
+    log.info('Pipeline staged: %s', stats)
     return stats
 
 if __name__ == '__main__':
     import sys
     logging.basicConfig(level=logging.INFO, format='%(message)s')
-    run_date = date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else date.today() - timedelta(days=1)
-    result = run(run_date)
-    sys.exit(0 if result['rows_rejected'] / max(result['rows_extracted'], 1) < 0.05 else 1)`}</CodeBox>
+    run_date = date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else datetime.now(timezone.utc).date() - timedelta(days=1)
+    run(run_date)`}</CodeBox>
 
-        <Output>{`{"run_date": "2026-03-17", "run_id": "a1f9-...", "msg": "Pipeline started"}
+        <Output>{`Pipeline started
 ...
-{"rows_extracted": 812400, "rows_written": 811980, "rows_rejected": 420, "msg": "Pipeline complete"}
+RuntimeError: Run incomplete: 420 rows in DLQ; run_id=a1f9-...
 $ echo $?
-0   # 420/812400 = 0.05% rejection — well under the 5% exit-code threshold`}</Output>
+1   # the staged output must not be published as a complete run`}</Output>
+        <Para>
+          Validate counts, keys and file inventory before an explicitly coordinated
+          publish. A new run prefix does not deduplicate data if readers scan all
+          prefixes; use a manifest or transactional table format. Local DLQ files
+          require durable storage, access controls and retention before production.
+          The server-side cursor holds a source transaction while processing; size
+          batches and source isolation must be reviewed with the database owner.
+        </Para>
       </section>
 
       <Divider />
@@ -888,7 +948,7 @@ $ echo $?
           },
           {
             wrong: '"ETL and ELT are basically the same thing with the letters reordered"',
-            right: 'The reordering changes who can see and edit the transformation logic, not just where the compute happens — Part 05\'s ELT preserves raw data (so any transformation bug is fixable by re-running SQL against the same Bronze data) while ETL discards raw input the moment it\'s transformed, so a bug found later means re-extracting from the source all over again.',
+            right: 'The order changes where transformation runs and what lands in the destination. ELT often retains raw data, but ETL can also preserve an authorized raw copy. Reprocessing depends on actual retention, source versions and permissions.',
           },
           {
             wrong: '"A DAG and a pipeline are interchangeable terms — everyone knows what you mean"',
@@ -980,8 +1040,9 @@ print("done")                                          # PROBLEM 5`}</CodeBox>
           <Para>
             <strong>Problem 4 — Truncate-and-replace every run:</strong>{' '}
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>if_exists=&apos;replace&apos;</code>{' '}
-            drops and recreates the table every run — empty for the whole 4-hour
-            window (violates Idempotency and Atomicity).
+            drops and recreates the table. The timing and reader impact depend on
+            the database and transaction behavior; the operation can also affect
+            grants, indexes and dependencies.
           </Para>
           <Para>
             <strong>Problem 5 — No observability:</strong> the only output is
@@ -989,13 +1050,11 @@ print("done")                                          # PROBLEM 5`}</CodeBox>
           </Para>
 
           <Para>
-            After applying the eight design principles, the pipeline becomes the
-            structured, resumable, observable version shown in Part 08. It
-            processes only yesterday&rsquo;s new orders (incremental), validates each
-            row and routes failures to a DLQ (data quality enforcement), writes
-            in batches with upserts (idempotency), logs structured metrics
-            (observability), and takes 4 minutes instead of 4 hours (source
-            isolation). Every principle has a direct, measurable impact.
+            The Part 08 example improves structure, uses a fixed daily window,
+            validates records and stages batches with run-level metrics. It does
+            not implement database upserts, durable checkpoints or automatic
+            publication. A real redesign must add those guarantees where needed,
+            measure source load and validate recovery before claiming an improvement.
           </Para>
         </div>
       </section>
@@ -1024,19 +1083,19 @@ A mature pipeline is not just correct — it is also idempotent (safe to rerun),
 
 ELT (Extract, Load, Transform) lands raw data in the destination first, then performs transformation inside the destination using SQL. The data warehouse or data lake receives raw data, and a separate transformation step (typically dbt models) applies cleaning, typing, and business logic to produce clean tables within the same system.
 
-Modern data engineering strongly prefers ELT for most workloads, for four reasons. First, modern cloud data warehouses (Snowflake, BigQuery, Redshift) have enormous compute capacity and can run SQL transformations on terabytes of data in seconds — there is no performance advantage to pre-transforming in Python. Second, ELT preserves raw data: since the raw data lands first, you can always reprocess it by re-running the transformation, which is impossible if the raw data was transformed and discarded in the ETL pipeline. Third, dbt (the dominant transformation layer) works on top of ELT — it version-controls SQL transformations, runs automated tests, and generates documentation from within the warehouse. Fourth, analysts and analytics engineers can see and modify the transformation logic in SQL without needing Python access or execution environments.
+ELT can use warehouse compute and make SQL transformations accessible to analytics teams; dbt can version, test and document those transformations. Performance depends on data, architecture and cost. Either pattern can retain a protected source copy when allowed; reprocessing requires retained inputs, compatible schemas and dependencies.
 
 ETL remains appropriate when transformation must happen before data can be safely loaded — PII masking before raw data touches the warehouse, ML feature engineering that requires Python, complex JSON flattening, or transformations that require libraries unavailable in SQL.`,
           },
           {
             q: 'Q3. What does it mean for a pipeline to be idempotent and why is this property critical?',
-            a: `An idempotent pipeline produces the same result whether it runs once or a hundred times with the same input parameters. Running it twice does not create duplicate rows. Running it after a failure and a successful retry does not produce a different dataset than if it had succeeded on the first attempt. The output is deterministic and collision-free.
+            a: `            An idempotent operation has the same intended effect when repeated with the same input. A fixed date parameter does not make the source immutable, and idempotency alone does not guarantee deterministic ordering, concurrency safety or complete recovery.
 
 Idempotency is critical because pipeline failures and reruns are not exceptions — they are routine operational events. Network timeouts, database connection failures, API rate limits, infrastructure restarts, and bugs that require reprocessing all result in pipelines being re-executed. A pipeline that is not idempotent turns each of these routine events into a data quality incident: duplicate records inflate metrics, partial states cause inconsistencies, and manual cleanup is required before normal operation can resume.
 
-Achieving idempotency requires two things. First, use upsert operations (INSERT ... ON CONFLICT DO UPDATE) rather than plain INSERT, combined with a UNIQUE constraint on the business key. This ensures that re-inserting a record that already exists updates it to the correct state rather than creating a duplicate. Second, use fixed, deterministic parameters for extraction windows. A pipeline parameter of run_date=2026-03-17 always extracts the same date range, whether it runs at 6 AM or is re-run at 4 PM. Relative windows like "last 24 hours" produce different results depending on when the pipeline runs, making reruns non-idempotent.
+Unique business keys, version-aware upserts and fixed extraction bounds are useful building blocks. Define conflict and tie handling, external side effects, late-arriving records, and how checkpoints and published data commit together. A rerun for the same bounds can see different records.
 
-In practice, idempotent pipelines are dramatically easier to operate: you can rerun any failed pipeline at any time without checking whether partial data was written, without cleaning up the destination first, and without worrying about duplicate effects.`,
+In practice, validate the retry and concurrency policy before rerunning, including whether partial data or external side effects already exist. Reconcile results after recovery.`,
           },
           {
             q: 'Q4. A pipeline has been running successfully for six months and suddenly starts producing incorrect aggregation results. No code was changed. How would you diagnose this?',
@@ -1095,7 +1154,7 @@ The distinction matters practically: a pipeline can exist without a DAG (a cron 
           },
           {
             q: 'Using if_exists="replace" on a table anything else depends on',
-            a: 'The table is genuinely empty for the entire duration of the write — any dashboard or downstream job reading it mid-run sees zero rows, not an error. Part 02\'s staging-table-plus-atomic-rename pattern exists specifically to remove this window.',
+            a: 'Replace can drop and recreate a table, impacting readers, grants, indexes and dependencies. Visibility and locking vary by database. Validate staged data and use a tested publication strategy suited to the platform.',
           },
           {
             q: 'Treating "the pipeline finished without an exception" as proof it worked correctly',
@@ -1131,7 +1190,7 @@ The distinction matters practically: a pipeline can exist without a DAG (a cron 
           {
             error: `Pipeline succeeds but row count in destination is 30% lower than source — no error raised, no rows in DLQ`,
             cause: 'A silent filter is removing rows. The most common culprit is a dropna() call or a WHERE clause condition that filters out rows with NULL in a column that recently started receiving NULLs. The pipeline reports success because technically it ran without errors — it just filtered more rows than expected. This is why row count validation is part of every production pipeline.',
-            fix: 'Add a row count check after every pipeline run: assert abs(rows_written - rows_extracted) / rows_extracted < 0.05, or alert when the ratio falls outside an expected range. Audit every filter in the transformation layer to verify it is intentional. Replace broad dropna() with column-specific null handling: df.dropna(subset=["order_id", "amount"]) drops only rows where these specific required columns are null, not rows with any null anywhere.',
+            fix: 'Reconcile extracted, intentionally filtered, rejected and written counts against the business contract; handle a valid zero-row input separately. Audit filters and null handling. A fixed 5% threshold is only an example and can miss serious errors.',
           },
           {
             error: `Pipeline fails with "relation silver_orders does not exist" after running successfully in development — production uses a different schema`,
@@ -1141,12 +1200,12 @@ The distinction matters practically: a pipeline can exist without a DAG (a cron 
           {
             error: `Two pipeline instances ran simultaneously and produced duplicate rows — the pipeline does not have concurrency protection`,
             cause: 'The Airflow DAG did not have max_active_runs=1 set, or a manual backfill triggered while the scheduled run was already executing. Both instances extracted the same data, both wrote it with INSERT (not upsert), and both committed successfully — creating duplicates that now exist in the destination.',
-            fix: 'Two complementary fixes are needed. First, prevent concurrent runs at the orchestration level: set max_active_runs=1 in the Airflow DAG definition. Second, make the pipeline idempotent so concurrent runs produce correct results even if they occur: change INSERT to INSERT ... ON CONFLICT (order_id) DO UPDATE. Add a UNIQUE constraint on order_id in the destination table. With both fixes, concurrent accidental runs are prevented AND if they do occur, the result is correct rather than corrupt.',
+            fix: 'Limit overlapping scheduled DAG runs where appropriate and enforce a unique business key in the destination. Design transaction, ordering and side-effect policies for concurrent writers; an upsert or scheduler setting alone does not guarantee correct results.',
           },
           {
             error: `Checkpoint file is corrupt — pipeline fails with JSON decode error on startup and cannot resume`,
             cause: 'The pipeline was killed (SIGKILL or OOMKilled by Kubernetes) while writing the checkpoint file, leaving a partial JSON write on disk. The next run tries to load the checkpoint, fails to parse the incomplete JSON, and crashes before processing any data.',
-            fix: 'Write checkpoint files atomically: write to a temporary file first, then rename to the final path. The rename operation is atomic on most filesystems. from pathlib import Path: tmp = checkpoint_path.with_suffix(".tmp"); tmp.write_text(json.dumps(data)); tmp.rename(checkpoint_path). On startup, add error handling: try: checkpoint = json.loads(path.read_text()) except (json.JSONDecodeError, FileNotFoundError): checkpoint = None; log.warning("Could not load checkpoint — starting from beginning"). Never crash the pipeline on a corrupt checkpoint — starting from scratch is safer than not running at all.',
+            fix: 'Stop and alert on a corrupt checkpoint; restore a verified checkpoint or follow an approved replay procedure. A same-filesystem atomic replace can prevent partial visibility but is not atomic with a remote database write and has durability requirements. Starting from scratch is safe only when replay and all side effects have been verified as idempotent.',
           },
           {
             error: `dbt run succeeds but the Gold model has wrong totals — a Silver model it depends on also ran successfully`,
@@ -1202,16 +1261,39 @@ Complete     run ID, code/input versions, counts, freshness and outcome`}</Works
           <p>A verified empty day can publish a complete empty result. A partial response cannot claim completeness. Quarantined records require an explicit consumer policy: finance may block publication while a less critical exploratory dataset may publish a visibly degraded result. All three need different operational signals.</p>
           <p>Assessment: draw the boundary where staged work becomes consumer-visible, identify the idempotency key and show how a failure just before and just after publication is recovered.</p>
         </WorkshopAnswer>
-        <p>Next implementation: <a href="/learn/data-engineering/batch-pipeline-from-scratch">build and test a complete local pipeline</a>.</p>
+        <h3>Practice: trace a failure across the checkpoint boundary</h3>
+        <p>Suppose the source provides records A and B in a fixed interval. The
+          destination writes A, then the worker crashes before B and before saving
+          the checkpoint. List what a consumer can see, what the next run reads,
+          and whether retrying can duplicate A. Repeat the exercise for a crash
+          immediately after the destination commits both records and the checkpoint.
+          Include a late-committing source transaction whose update timestamp is
+          earlier than the saved upper bound.</p>
+        <WorkshopAnswer>
+          <p>With one destination transaction covering both records and the
+            checkpoint, a failure before commit rolls back that unit; a failure
+            after commit resumes from the committed checkpoint. With separate
+            commits, A can already be visible while the checkpoint is old, so a
+            retry must safely replay A. A timestamp assigned before source commit
+            can still be missed despite using the source clock. Use a documented
+            source change position or bounded overlap plus reconciliation, and
+            treat out-of-bound late changes as a recovery scenario.</p>
+          <p>Also identify who can see staging files. A unique run path avoids
+            overwriting a previous run, but it does not stop a broad prefix scan
+            from reading incomplete or duplicate runs. Publication needs a
+            validated manifest or table transaction and an explicit consumer
+            policy. Keep rejected records protected and alert on partial results.</p>
+        </WorkshopAnswer>
+        <p>References: <a href="https://www.postgresql.org/docs/current/sql-insert.html">PostgreSQL INSERT and conflict handling</a>, <a href="https://www.postgresql.org/docs/current/transaction-iso.html">transaction isolation</a>, and <a href="https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html">Airflow DAG runs</a>. Next implementation: <a href="/learn/data-engineering/batch-pipeline-from-scratch">build and test a complete local pipeline</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'A data pipeline moves data from sources to sinks through transformations. Every pipeline has the same anatomy: Source → Extraction → Transformation → Loading → Sink, with Orchestration and Monitoring around it. The technology changes; the anatomy does not.',
-        'Extraction is either full (read everything, every run — simple, expensive) or incremental (read only changes since last run — efficient, requires a watermark column and checkpoint). Use incremental extraction for any table with more than 1 million rows.',
-        'Loading patterns: full replace (truncate + reload — simple, destination empty during run), append-only (INSERT for immutable events), upsert (INSERT ... ON CONFLICT DO UPDATE — the correct default for mutable entities). Always use upserts with a UNIQUE constraint on the business key.',
-        'ETL transforms before loading — good for PII masking, complex Python logic. ELT loads raw then transforms with SQL/dbt inside the warehouse — the modern standard. Most teams in 2026 use ELT with dbt for transformations and raw data preserved in the landing zone.',
+        'Full extraction and incremental extraction have different source-load, correctness and recovery tradeoffs. Choose using the source contract, workload and available change history rather than a fixed row-count threshold.',
+        'Full replace, append and upsert require different publication and conflict policies. Validate transaction boundaries, locks, keys, late records and concurrent writers.',
+        'ETL transforms before loading; ELT transforms after loading. Both require governance and may retain a protected source copy when permitted.',
         'The eight design principles: Idempotency, Resumability, Observability, Isolation, Data Quality Enforcement, Source Isolation, Atomicity at the right granularity, Minimal Footprint. Apply all eight and pipelines become reliable infrastructure. Ignore them and they become fragile scripts.',
-        'Idempotency is the most critical single principle. Achieved by: upserts not inserts, UNIQUE constraints on business keys, fixed time windows as parameters. An idempotent pipeline can be rerun at any time without causing data quality issues.',
+        'Idempotency requires explicit keys, version ordering, side-effect handling and safe publication. Fixed windows reproduce bounds, not necessarily the changing source data.',
         'The most dangerous pipeline failure is silent data incorrectness — the pipeline reports success but the data is wrong. Prevent it with row count validation after every run, value range checks in dbt tests, and comparing output row counts to source row counts.',
         'Pipeline topologies: linear (one source, one sink), fan-out (one source, multiple sinks), fan-in (multiple sources, one sink), DAG (multiple stages with dependencies). Each topology has different failure modes and parallelism opportunities.',
         'Write pipeline runs metadata to a monitoring table: run_id, pipeline_name, started_at, finished_at, status, rows_extracted, rows_written, rows_rejected, duration_seconds. Alert on failures, SLA breaches, and anomalous row counts — not just outright failures.',
