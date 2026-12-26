@@ -185,7 +185,9 @@ export default function SQLForDEModule() {
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> silver.orders</code>,{' '}
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>silver.customers</code>,{' '}
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>silver.stores</code>.
-          SQL dialect is standard PostgreSQL / Snowflake compatible unless noted.
+          Examples are primarily PostgreSQL; Snowflake, BigQuery, dbt/Jinja, and
+          other dialect examples are explicitly identified. Syntax and behavior
+          should be checked against the version and engine you use.
         </Callout>
 
         <TryThis>
@@ -235,10 +237,11 @@ SUM(order_amount) OVER (ORDER BY order_date) AS running_total_all_stores
 
 -- ORDER BY inside OVER is optional — omit it for unordered aggregations:
 SUM(order_amount) OVER (PARTITION BY store_id) AS store_total
--- gives every row the store's total — same as a correlated subquery but much faster
+-- gives every row the store's total; compare plans before claiming a speedup
 
--- Frame clause defaults: with ORDER BY → RANGE UNBOUNDED PRECEDING TO CURRENT ROW
---                         without ORDER BY → ROWS UNBOUNDED PRECEDING TO UNBOUNDED FOLLOWING`}</CodeBox>
+-- For PostgreSQL aggregate windows: ORDER BY defaults to RANGE UNBOUNDED
+-- PRECEDING THROUGH CURRENT ROW (including peers); without ORDER BY the
+-- default frame covers the partition. Defaults can differ across engines.`}</CodeBox>
 
         <SubSubTitle>Ranking functions — ROW_NUMBER, RANK, DENSE_RANK</SubSubTitle>
 
@@ -260,7 +263,7 @@ WHERE order_date = '2026-03-17';`}</CodeBox>
 
         <CodeBox label="Real use case — top 3 orders per store, and why ROW_NUMBER for dedup">{`WITH ranked AS (
     SELECT order_id, store_id, order_amount,
-        ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY order_amount DESC) AS rn
+        ROW_NUMBER() OVER (PARTITION BY store_id ORDER BY order_amount DESC, order_id) AS rn
     FROM silver.orders
     WHERE order_date = '2026-03-17'
 )
@@ -269,9 +272,10 @@ FROM ranked
 WHERE rn <= 3;   -- keep only top 3 per store
 
 -- WHY ROW_NUMBER FOR DEDUP vs RANK:
--- ROW_NUMBER guarantees one row per group even when values tie.
+-- ROW_NUMBER plus rn = 1 returns one row per group, even when values tie.
+-- Include a stable unique tie-breaker to choose the same winner on every run.
 -- RANK may return 2 rows when two rows tie for position 1.
--- For deduplication, always use ROW_NUMBER.`}</CodeBox>
+-- ROW_NUMBER is one common choice for selecting a single version per key.`}</CodeBox>
 
         <SubSubTitle>LAG and LEAD — comparing current row to previous or next</SubSubTitle>
 
@@ -280,7 +284,7 @@ WHERE rn <= 3;   -- keep only top 3 per store
 
 SELECT store_id, order_date, daily_revenue,
 
-    -- Yesterday's revenue for this store. Args: (column, offset, default_if_null)
+    -- Previous available row. Args: (column, offset, default_if_no_row)
     LAG(daily_revenue, 1, 0) OVER (PARTITION BY store_id ORDER BY order_date)
         AS prev_day_revenue,
 
@@ -295,6 +299,14 @@ SELECT store_id, order_date, daily_revenue,
 FROM gold.daily_store_revenue
 WHERE order_date BETWEEN '2026-03-01' AND '2026-03-17'
 ORDER BY store_id, order_date;`}</CodeBox>
+
+        <Para>
+          <code>LAG</code> returns the previous available row, not necessarily
+          yesterday. Its third argument is used when the offset row does not exist,
+          not when that row exists but its revenue is NULL. Filtering dates before
+          the window also excludes earlier rows from the comparison. A calendar
+          spine is needed when missing dates must be represented explicitly.
+        </Para>
 
         <CodeBox label="Real DE use case — detecting gaps in daily data">{`-- Careful with % change — LAG can be 0, so guard the division:
 SELECT store_id, order_date, daily_revenue,
@@ -343,9 +355,9 @@ ORDER BY missing_days DESC;`}</CodeBox>
     ) AS mtd_revenue,
 
     -- Percentage of store's total monthly revenue
-    daily_revenue / SUM(daily_revenue) OVER (
+    daily_revenue / NULLIF(SUM(daily_revenue) OVER (
         PARTITION BY store_id, DATE_TRUNC('month', order_date)
-    ) * 100 AS pct_of_monthly_total
+    ), 0) * 100 AS pct_of_monthly_total
 
 FROM gold.daily_store_revenue
 ORDER BY store_id, order_date;`}</CodeBox>
@@ -353,30 +365,31 @@ ORDER BY store_id, order_date;`}</CodeBox>
         <Output>{`ROWS vs RANGE — an important distinction:
 
 ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
-  → exactly 6 rows before current row, regardless of value gaps
+  → at most 6 rows before current row, regardless of value gaps
   → correct for "last 7 rows"
 
 RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW
   → all rows within the last 6 calendar days by value
   → correct for "last 7 calendar days" even if some days have no data
-  → only works when ORDER BY column is DATE or TIMESTAMP
+  → interval offsets and supported ORDER BY types vary by SQL engine
 
-For moving averages over time series with gaps, RANGE is more correct.
-For moving averages over sequences of rows, ROWS is more correct.`}</Output>
+RANGE includes available rows in the date range, not invented missing days.
+For a calendar-day average where missing days mean zero, first join a date
+spine and apply that business rule. ROWS describes a sequence of rows.`}</Output>
 
         <SubSubTitle>NTILE and PERCENT_RANK — distribution functions</SubSubTitle>
 
         <CodeBox label="Bucketing and percentile calculations">{`SELECT customer_id, total_spend_ytd,
 
-    -- NTILE(n): divide rows into n equal-sized buckets (quartile/decile segmentation)
+    -- NTILE(n): distribute rows as evenly as possible across n buckets
     NTILE(4) OVER (ORDER BY total_spend_ytd DESC) AS spend_quartile,
     -- 1 = top 25%, 2 = next 25%, 3 = next 25%, 4 = bottom 25%
 
     -- PERCENT_RANK: what percentile is this row in? (0.0 to 1.0)
-    ROUND(PERCENT_RANK() OVER (ORDER BY total_spend_ytd) * 100, 1) AS percentile_rank,
+    ROUND((PERCENT_RANK() OVER (ORDER BY total_spend_ytd) * 100)::numeric, 1) AS percentile_rank,
 
     -- CUME_DIST: cumulative distribution (fraction of rows <= current)
-    ROUND(CUME_DIST() OVER (ORDER BY total_spend_ytd) * 100, 1) AS cumulative_pct
+    ROUND((CUME_DIST() OVER (ORDER BY total_spend_ytd) * 100)::numeric, 1) AS cumulative_pct
 
 FROM silver.customer_annual_stats
 ORDER BY total_spend_ytd DESC;
@@ -388,6 +401,14 @@ SELECT customer_id, total_orders, total_spend_ytd,
         WHEN 4 THEN 'Bronze'   WHEN 5 THEN 'Standard'
     END AS customer_tier
 FROM silver.customer_annual_stats;`}</CodeBox>
+        <Para>
+          PostgreSQL returns double precision from <code>PERCENT_RANK</code> and{' '}
+          <code>CUME_DIST</code>, so the example casts to numeric for two-argument{' '}
+          <code>ROUND</code>. Buckets may differ in size by one and ties can be
+          split; provide a stable tie-breaker if row assignment must be repeatable.
+          A percentile rank is a rank-based measure, not necessarily a percentile
+          threshold or the exact percentage of customers below a value.
+        </Para>
       </section>
 
       <Divider />
@@ -406,13 +427,12 @@ FROM silver.customer_annual_stats;`}</CodeBox>
         </Para>
 
         <Para>
-          In dbt, every model is essentially a CTE chain — each model builds on the
-          previous one, with each CTE representing one logical transformation step.
-          The ability to write clear, modular CTEs is the most important SQL skill
-          for a data engineer.
+          In dbt, many teams use CTE chains to name logical transformation steps,
+          while models can also use other valid SQL structures. Clear, modular SQL
+          is a valuable skill for reviewing and maintaining transformations.
         </Para>
 
-        <CodeBox label="BAD — nested subquery, unreadable and impossible to test in steps">{`SELECT s.store_name, ranked.daily_revenue, ranked.revenue_rank
+        <CodeBox label="Nested subquery — an alternative that can be harder to follow">{`SELECT s.store_name, ranked.daily_revenue, ranked.revenue_rank
 FROM (
     SELECT store_id, SUM(order_amount) AS daily_revenue,
         RANK() OVER (ORDER BY SUM(order_amount) DESC) AS revenue_rank
@@ -465,7 +485,7 @@ base_orders AS (
 ),
 -- Customer first order date (for cohort analysis)
 customer_first_order AS (
-    SELECT customer_id, MIN(order_date) AS first_order_date, MIN(order_id) AS first_order_id
+    SELECT customer_id, MIN(order_date) AS first_order_date
     FROM base_orders
     WHERE status = 'delivered'
     GROUP BY customer_id
@@ -513,6 +533,12 @@ delivered AS (
 )
 SELECT * FROM final;`}</CodeBox>
 
+        <Para>
+          The cohort above uses the first delivered order <em>within the selected
+          analysis window</em>, not necessarily the customer&rsquo;s first-ever
+          order. Use full history or a trusted persisted first-order dimension when
+          lifetime cohort assignment is required.
+        </Para>
         <SubSubTitle>Recursive CTEs — for hierarchical and graph data</SubSubTitle>
 
         <CodeBox label="Traversing a product category hierarchy">{`-- categories table: (category_id, name, parent_category_id)
@@ -539,13 +565,14 @@ FROM category_tree
 ORDER BY full_path;`}</CodeBox>
 
         <Output>{`Electronics                              depth=0
-Electronics > Phones                     depth=1
-Electronics > Phones > Smartphones       depth=2
-Electronics > Phones > Feature Phones    depth=2
 Electronics > Laptops                    depth=1
+Electronics > Phones                     depth=1
+Electronics > Phones > Feature Phones    depth=2
+Electronics > Phones > Smartphones       depth=2
 
-GUARD AGAINST INFINITE LOOPS: add WHERE depth < 10 to the recursive case.
-Some databases support a MAXRECURSION hint as an additional safeguard.`}</Output>
+Illustrative paths; output ordering follows full_path.
+For untrusted graphs, guard recursion with cycle detection and a depth limit.
+A depth limit is a safety bound, not proof that all hierarchy levels were returned.`}</Output>
       </section>
 
       <Divider />
@@ -568,15 +595,20 @@ Some databases support a MAXRECURSION hint as an additional safeguard.`}</Output
         <SubSubTitle>Scenario 1 — exact duplicates (all columns identical)</SubSubTitle>
 
         <CodeBox label="Keeping one copy of each fully-identical row">{`SELECT DISTINCT * FROM silver.orders;
--- Simple but scans all rows and you cannot control which row is kept
+        -- Exact duplicates have identical projected values; DISTINCT returns one value set.
 
--- Better with a CTE — explicit control over which copy survives:
+        -- For a chosen projection, a CTE can also retain one representative:
 WITH deduped AS (
     SELECT *,
-        ROW_NUMBER() OVER (PARTITION BY order_id, customer_id, amount, status) AS rn
+                ROW_NUMBER() OVER (
+                    PARTITION BY order_id, customer_id, store_id, order_amount,
+                                 status, order_date, created_at, updated_at
+                ) AS rn
     FROM silver.orders
 )
 SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
+        -- This is exact only if the listed columns are the entire comparison grain.
+        -- Other columns can differ; choose the complete business rule explicitly.
 -- NOTE: SELECT * EXCLUDE (...) is Snowflake/DuckDB-specific syntax — it does
 -- NOT exist in PostgreSQL. PostgreSQL-portable alternative: list columns
 -- explicitly instead of *, e.g.
@@ -590,12 +622,14 @@ SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
     SELECT *,
         ROW_NUMBER() OVER (
             PARTITION BY order_id          -- group by business key
-            ORDER BY updated_at DESC       -- most recent first
+            ORDER BY updated_at DESC NULLS LAST,
+                     ingested_at DESC NULLS LAST, source_sequence DESC
         ) AS rn
     FROM silver.orders
 )
 SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
--- For each order_id, keeps exactly one row — the one with the latest updated_at
+-- Assumes source_sequence is stable, non-null, and unique per order.
+-- For each order_id, keeps one row using the documented ordering.
 -- NOTE: EXCLUDE (...) is Snowflake/DuckDB only — not valid PostgreSQL syntax.
 -- In PostgreSQL, list the columns you want explicitly instead of SELECT *, e.g.
 -- SELECT order_id, customer_id, store_id, order_amount, status, updated_at
@@ -608,7 +642,8 @@ SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
         ROW_NUMBER() OVER (
             PARTITION BY order_id
             ORDER BY created_at ASC,    -- oldest first
-                     ingested_at ASC    -- tiebreak by when the pipeline saw it
+                     ingested_at ASC,
+                     source_sequence ASC    -- stable unique final tie-breaker
         ) AS rn
     FROM silver.orders
 )
@@ -623,35 +658,44 @@ SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
         <CodeBox label="QUALIFY skips the wrapping CTE entirely">{`-- Snowflake supports QUALIFY to filter on window function results directly:
 SELECT *
 FROM silver.orders
-QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1;
+QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY order_id ORDER BY updated_at DESC NULLS LAST,
+    ingested_at DESC NULLS LAST, source_sequence DESC
+) = 1;
 -- Cleaner than wrapping in a CTE — equivalent result`}</CodeBox>
 
-        <CodeBox label="In-place deduplication of a table that already has duplicates">{`-- Step 1: identify rows to keep
-CREATE TEMP TABLE orders_deduped AS
-SELECT * EXCLUDE (rn)
-FROM (
-    SELECT *, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn
-    FROM silver.orders
-) t
-WHERE rn = 1;
--- NOTE: SELECT * EXCLUDE (...) is Snowflake/DuckDB-specific — not valid PostgreSQL.
--- PostgreSQL alternative: list columns explicitly in the outer SELECT instead of *, e.g.
--- SELECT order_id, customer_id, store_id, order_amount, status, updated_at
--- FROM (...) t WHERE rn = 1;
-
--- Step 2: swap (truncate original, insert clean version)
+        <CodeBox label="In-place deduplication of a table that already has duplicates">{`-- PostgreSQL only. Test on a copy first and preserve a recoverable backup.
+-- Exclude concurrent writes during this transaction; assess foreign keys,
+-- triggers, locks, permissions, and the intended business-key ordering.
 BEGIN;
-TRUNCATE silver.orders;
-INSERT INTO silver.orders SELECT * FROM orders_deduped;
-COMMIT;
-
--- Or use DELETE with a CTE (PostgreSQL / Snowflake):
+LOCK TABLE silver.orders IN EXCLUSIVE MODE;
 WITH duplicates AS (
-    SELECT ctid, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn
+    SELECT ctid, ROW_NUMBER() OVER (
+        PARTITION BY order_id
+        ORDER BY updated_at DESC NULLS LAST, ingested_at DESC NULLS LAST,
+                 source_sequence DESC
+    ) AS rn
     FROM silver.orders
 )
 DELETE FROM silver.orders
-WHERE ctid IN (SELECT ctid FROM duplicates WHERE rn > 1);`}</CodeBox>
+WHERE ctid IN (SELECT ctid FROM duplicates WHERE rn > 1);
+-- Verify counts and survivors within the transaction before COMMIT.
+-- Use ROLLBACK instead if verification fails.
+COMMIT;
+
+-- ctid is a PostgreSQL physical row locator, not a durable identifier and not
+-- Snowflake syntax. For partitioned tables, use a validated engine-specific
+-- strategy including table identity, or rebuild from a reviewed staging table.
+-- TRUNCATE + INSERT swaps require separate engine-specific transaction, safety,
+-- constraint and concurrency analysis; do not assume Snowflake DDL rolls back.`}</CodeBox>
+
+        <Para>
+          These examples assume a stable source sequence that orders ties per order.
+          If that contract does not exist, preserve the unresolved versions and
+          define a business resolution policy instead of pretending the winner is
+          known. Row-number selection does not prevent new duplicates; enforce an
+          appropriate uniqueness rule at the destination where supported.
+        </Para>
       </section>
 
       <Divider />
@@ -696,7 +740,7 @@ SELECT * FROM orders WHERE promo_code != 'SAVE10' OR promo_code IS NULL;`}</Code
 
         <SubSubTitle>NULL in aggregations</SubSubTitle>
 
-        <CodeBox label="NULLs are ignored by every aggregate function except COUNT(*)">{`SELECT
+        <CodeBox label="NULLs in common aggregate functions">{`SELECT
     COUNT(*)              AS total_rows,         -- counts ALL rows including NULL
     COUNT(promo_code)     AS rows_with_promo,    -- counts only non-NULL promo_code
     COUNT(*) - COUNT(promo_code) AS rows_without_promo,
@@ -784,6 +828,7 @@ SELECT customer_id FROM silver.sms_subscribers;
 SELECT DISTINCT e.customer_id
 FROM silver.email_subscribers e
 INNER JOIN silver.sms_subscribers s USING (customer_id);
+-- For nullable IDs, this equality join does not match NULLs; INTERSECT can.
 
 -- EXCEPT: rows in the first query but NOT in the second (MINUS in Oracle)
 SELECT customer_id FROM silver.email_subscribers
@@ -796,8 +841,14 @@ SELECT customer_id FROM silver.sms_subscribers;`}</CodeBox>
 SELECT order_id FROM source.orders WHERE order_date = '2026-03-17'
 EXCEPT
 SELECT order_id FROM silver.orders WHERE order_date = '2026-03-17';
--- Returns order_ids that were ingested but not yet in the warehouse.
+-- Returns order_ids present in the source query but absent from the warehouse query.
 -- If this returns rows: the pipeline has a gap.`}</CodeBox>
+        <Para>
+          The comparison assumes both datasets are queryable in the same engine and
+          represent comparable snapshots, filters, and time boundaries. Set operations
+          remove duplicates by default, so also reconcile counts and duplicate keys
+          when multiplicity matters. A matching key set alone does not prove equal values.
+        </Para>
 
         <CodeBox label="Combining payments from multiple providers with UNION ALL">{`WITH all_payments AS (
     SELECT payment_id, merchant_id, amount, 'stripe' AS provider, created_at
@@ -850,21 +901,41 @@ DO UPDATE SET city = EXCLUDED.city, updated_at = EXCLUDED.updated_at;
     city           VARCHAR   NOT NULL,
     tier           VARCHAR   NOT NULL,
     valid_from     DATE      NOT NULL,      -- when this version became active
-    valid_to       DATE,                    -- when this version expired (NULL = current)
+    valid_to       DATE,                    -- exclusive end date (NULL = current)
     is_current     BOOLEAN   NOT NULL DEFAULT TRUE,
-    UNIQUE (customer_id, valid_from)
+    UNIQUE (customer_id, valid_from),
+    CHECK (valid_to IS NULL OR valid_to > valid_from),
+    CHECK (is_current = (valid_to IS NULL))
 );
+CREATE UNIQUE INDEX one_current_customer
+ON silver.customers_scd2 (customer_id) WHERE is_current;
 
--- STEP 1: expire the current row
+-- Existing customer, one change per day: coordinate concurrent writers.
+BEGIN;
+SELECT customer_sk FROM silver.customers_scd2
+WHERE customer_id = 4201938 AND is_current FOR UPDATE;
+
+-- STEP 1: expire the current row at the new version's exclusive boundary
 UPDATE silver.customers_scd2
-SET valid_to = CURRENT_DATE - INTERVAL '1 day', is_current = FALSE
-WHERE customer_id = 4201938 AND is_current = TRUE;
+SET valid_to = CURRENT_DATE, is_current = FALSE
+WHERE customer_id = 4201938 AND is_current = TRUE
+  AND valid_from < CURRENT_DATE;
+-- Application must verify that exactly one row was updated; otherwise ROLLBACK.
 
 -- STEP 2: insert the new version
 INSERT INTO silver.customers_scd2
     (customer_id, name, city, tier, valid_from, valid_to, is_current)
 VALUES
-    (4201938, 'Emily Johnson', 'Austin', 'Gold', CURRENT_DATE, NULL, TRUE);`}</CodeBox>
+    (4201938, 'Emily Johnson', 'Austin', 'Gold', CURRENT_DATE, NULL, TRUE);
+COMMIT;`}</CodeBox>
+        <Para>
+          The application must enforce the update-count check before the insert and
+          handle transaction errors, retries, and concurrent writers. This date-grain
+          example cannot represent multiple changes on the same day. For those or
+          late-arriving corrections, define timestamp precision, effective-time
+          ordering, interval-overlap constraints, and a backfill policy. A unique
+          current-row index alone does not prevent all historical overlaps.
+        </Para>
 
         <SubSubTitle>Point-in-time queries, and the dbt snapshot equivalent</SubSubTitle>
 
@@ -873,11 +944,12 @@ SELECT c.city
 FROM silver.orders o
 JOIN silver.customers_scd2 c
   ON o.customer_id = c.customer_id
- AND o.order_date BETWEEN c.valid_from AND COALESCE(c.valid_to, '9999-12-31')
+ AND o.order_date >= c.valid_from
+ AND (o.order_date < c.valid_to OR c.valid_to IS NULL)
 WHERE o.order_id = 9284751;
 -- Returns 'Seattle' if placed before the move, 'Austin' if placed after
 
--- dbt snapshot pattern (generates SCD2 automatically):
+-- dbt snapshot pattern (change tracking; configure for your dbt version/adapter):
 -- {% snapshot customers_snapshot %}
 -- {{ config(target_schema='snapshots', unique_key='customer_id',
 --           strategy='check', check_cols=['city', 'tier']) }}
@@ -944,6 +1016,7 @@ FROM silver.orders;`}</CodeBox>
 
         <CodeBox label="Last 7 days, month-to-date, previous month, same day last year">{`-- Last 7 days (inclusive of today):
 WHERE order_date >= CURRENT_DATE - INTERVAL '6 days'
+          AND order_date < CURRENT_DATE + INTERVAL '1 day'
 
 -- Month-to-date:
 WHERE order_date >= DATE_TRUNC('month', CURRENT_DATE)
@@ -959,11 +1032,12 @@ WHERE order_date >= DATE_TRUNC('week', CURRENT_DATE - INTERVAL '7 days')
 
         <SubSubTitle>Timezone handling</SubSubTitle>
 
-        <CodeBox label="Converting UTC storage to local time for display only">{`-- Always work in UTC internally, convert to local time only for display
+        <CodeBox label="Converting UTC storage to local time for display and reporting">{`-- PostgreSQL example assumes created_at is TIMESTAMPTZ (an instant).
+-- Use a business timezone for local reporting boundaries, not only display.
 
 -- PostgreSQL:
 SELECT order_id,
-    created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/New_York' AS created_at_local
+    created_at AT TIME ZONE 'America/New_York' AS created_at_local
 FROM silver.orders;
 
 -- Snowflake:  SELECT CONVERT_TIMEZONE('UTC', 'America/New_York', created_at) ...
@@ -974,6 +1048,13 @@ SELECT DATE(created_at AT TIME ZONE 'America/New_York') AS order_date_local,
     COUNT(*) AS order_count
 FROM silver.orders
 GROUP BY 1 ORDER BY 1;`}</CodeBox>
+        <Para>
+          PostgreSQL <code>timestamptz</code> represents an instant; conversion to
+          local wall time depends on the named timezone and daylight-saving rules.
+          A <code>timestamp without time zone</code> needs its source timezone
+          interpreted first. Date filters and <code>CURRENT_DATE</code> also depend
+          on the session or reporting timezone; choose it explicitly.
+        </Para>
 
         <SubTitle>Cohort analysis — the classic date SQL challenge</SubTitle>
 
@@ -1037,7 +1118,7 @@ ORDER BY cohort_month, cohort_period;`}</CodeBox>
         <SubSubTitle>Reading EXPLAIN ANALYZE in PostgreSQL</SubSubTitle>
 
         <CodeBox label="A query plan, and the signals that matter">{`EXPLAIN ANALYZE
-SELECT s.store_name, COUNT(*) AS order_count, SUM(o.amount) AS total_revenue
+SELECT s.store_name, COUNT(*) AS order_count, SUM(o.order_amount) AS total_revenue
 FROM silver.orders o
 JOIN silver.stores s ON o.store_id = s.store_id
 WHERE o.order_date >= '2026-01-01'
@@ -1051,12 +1132,11 @@ GROUP BY s.store_name;
 -- Execution Time: 896 ms`}</CodeBox>
 
         <Output>{`KEY THINGS TO LOOK FOR:
-"Seq Scan" on a large table       → likely missing index
-"Index Scan"                      → index is being used ✓
-"Hash Join"                       → joining medium tables efficiently ✓
-"Nested Loop" on large tables      → may be slow
-rows estimate vs actual differing by 10×+  → stale statistics
-high "actual time" on one node     → that node is the bottleneck`}</Output>
+"Seq Scan" on a large table       → may be appropriate or worth investigating
+"Index Scan"                      → index is used; not automatically fastest
+"Hash Join" / "Nested Loop"       → inspect actual rows, loops and resource use
+large estimate/actual differences  → investigate statistics, skew, correlations
+node timing                        → interpret alongside loops and child timings`}</Output>
 
         <SubSubTitle>Reading EXPLAIN in Snowflake</SubSubTitle>
 
@@ -1064,11 +1144,10 @@ high "actual time" on one node     → that node is the bottleneck`}</Output>
 SELECT store_name, SUM(amount) FROM orders WHERE order_date >= '2026-01-01'
 GROUP BY store_name;
 
--- Look for in Snowflake:
---   "Partition pruning: 847 of 1024 partitions pruned" → filter is working ✓
---   "TableScan: ALL PARTITIONS" → no pruning → check clustering key
---   "SpillToLocalStorage" → query is spilling — increase warehouse size or
---                           rewrite the query to reduce intermediate result size`}</CodeBox>
+-- EXPLAIN shows a logical plan with estimated assigned partitions and bytes.
+-- Inspect the executed query's Query Profile for actual scan and spill metrics.
+-- Investigate pruning, data layout and filter selectivity before changing
+-- clustering; compare rewrite cost and warehouse size if actual spill occurs.`}</CodeBox>
 
         <SubSubTitle>Ten impactful optimisation rules — 1 through 5</SubSubTitle>
 
@@ -1081,12 +1160,13 @@ SELECT * FROM recent_orders o JOIN customers c USING (customer_id);
 -- negating the columnar benefit
 SELECT order_id, customer_id, amount FROM orders;
 
--- 3. AVOID FUNCTIONS ON INDEXED/FILTERED COLUMNS — prevents index/pruning use
--- BAD:  WHERE EXTRACT(YEAR FROM order_date) = 2026    (full scan!)
+-- 3. CONSIDER FILTER SHAPE — functions may affect indexes or pruning.
+-- PostgreSQL expression indexes and optimizers can change the outcome.
+-- Example: WHERE EXTRACT(YEAR FROM order_date) = 2026
 -- GOOD: WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01'
 
--- 4. USE JOINS INSTEAD OF CORRELATED SUBQUERIES — a correlated subquery
--- runs once per outer row; a JOIN runs once.
+-- 4. COMPARE JOINS AND CORRELATED SUBQUERIES using actual plans.
+-- Optimizers may transform or decorrelate a query; neither form always wins.
 
 -- 5. COUNT(*) is the SQL standard — no practical difference from COUNT(1)
 -- in modern databases. Use COUNT(*).`}</CodeBox>
@@ -1096,17 +1176,14 @@ SELECT order_id, customer_id, amount FROM orders;
         <CodeBox label="Avoid unneeded DISTINCT, materialise reused CTEs, prune partitions, join order, approximation">{`-- 6. AVOID DISTINCT WHEN NOT NEEDED — it triggers an extra sort/hash step.
 -- If the join is known to produce unique rows, omit DISTINCT.
 
--- 7. MATERIALISE INTERMEDIATE CTEs for reuse in Snowflake / BigQuery —
--- a CTE referenced multiple times may be re-executed each time
--- (database-dependent). Use CREATE TEMP TABLE for CTEs referenced >once
--- in complex queries.
+-- 7. COMPARE MATERIALISATION when reusing complex CTEs — engine behavior
+-- varies. A temporary table may help or add I/O and operational costs.
 
--- 8. PARTITION PRUNING — always filter on partition columns. Without a
--- partition filter: full table scan regardless of other filters.
+-- 8. PARTITION PRUNING — when appropriate, filter partition columns and
+-- inspect the plan; other optimizations and table layouts also affect scans.
 
--- 9. JOIN ORDER — put the smaller table on the right in HASH JOINs.
--- Most optimisers (PostgreSQL) handle this automatically; for very large
--- tables in Snowflake/BigQuery, hint with the smaller table on the right.
+-- 9. JOIN ORDER — inspect the chosen plan. Cost-based optimizers may reorder
+-- joins; query text position alone is not a portable build-side hint.
 
 -- 10. APPROXIMATE FUNCTIONS for exploration on very large datasets:
 SELECT APPROX_COUNT_DISTINCT(customer_id) FROM orders;              -- Snowflake
@@ -1123,7 +1200,8 @@ FROM (
     FROM orders
     GROUP BY order_date
 );
--- Typically within 1–2% of the exact count, but runs much faster.`}</CodeBox>
+-- Approximation error, resources, and speed depend on implementation and data;
+-- validate the error budget and benchmark the actual workload.`}</CodeBox>
       </section>
 
       <Divider />
@@ -1178,7 +1256,7 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1;
 -- BigQuery:             SPLIT(str, delimiter)[OFFSET(0)]  — returns an array
 
 -- Regex:
--- PostgreSQL: ~ for match, regexp_replace(), regexp_extract()
+-- PostgreSQL: ~ for match, regexp_replace(), regexp_match()
 -- Snowflake:  REGEXP_LIKE(), REGEXP_REPLACE(), REGEXP_SUBSTR()
 -- BigQuery:   REGEXP_CONTAINS(), REGEXP_REPLACE(), REGEXP_EXTRACT()`}</CodeBox>
 
@@ -1217,7 +1295,7 @@ SELECT * FROM orders FETCH FIRST 10 ROWS ONLY;     -- SQL standard`}</CodeBox>
           },
           {
             wrong: '"SUM() and AVG() treat NULL the same way COALESCE(x, 0) would"',
-            right: 'Part 05 spells out the actual behavior: aggregate functions IGNORE NULLs rather than counting them as zero — SUM(discount_amount) on a column with NULLs silently produces a smaller total than expected, which is a different bug than treating NULL as 0 would be.',
+            right: 'Part 05 explains that common aggregates ignore NULL inputs. For SUM, replacing NULL with zero does not change the result when at least one non-NULL input exists, but changes an all-NULL group to zero. AVG changes because zero inputs affect the denominator. Neither substitution reconstructs unknown values.',
           },
           {
             wrong: '"UNION is the safe default when combining data from multiple sources"',
@@ -1267,8 +1345,12 @@ SELECT * FROM orders FETCH FIRST 10 ROWS ONLY;     -- SQL standard`}</CodeBox>
             The analytics team needs a Gold layer table that powers the daily revenue
             dashboard. Requirements: daily revenue per store per category, with
             running month-to-date totals, day-over-day change, and store ranking
-            within category. This is a complete production dbt model using every
-            pattern from this lesson.
+            within category. This is an illustrative PostgreSQL-oriented dbt model,
+            not a production-ready model or evidence of live FreshCart operations.
+            It assumes one row per item line and an exact numeric{' '}
+            <code>oi.line_amount</code> representing that line&rsquo;s allocated net
+            merchandise revenue. Define treatment of discounts, refunds, tax, shipping,
+            and late changes before using real data.
           </Para>
 
           <SubSubTitle>Base and daily aggregation</SubSubTitle>
@@ -1279,20 +1361,24 @@ WITH
 -- Step 1: Base — delivered orders in the analysis window,
 -- filter pushed down to Silver before any aggregation
 base AS (
-    SELECT o.order_id, o.store_id, p.category, o.order_amount,
+    SELECT o.order_id, o.store_id, p.category, oi.line_amount,
         DATE(o.created_at AT TIME ZONE 'America/New_York') AS order_date
     FROM silver.orders o
     JOIN silver.order_items oi ON o.order_id = oi.order_id
     JOIN silver.products p    ON oi.product_id = p.product_id
     WHERE o.status = 'delivered'
-      AND o.created_at >= DATE_TRUNC('month', CURRENT_DATE - INTERVAL '2 months')
-    -- 2 months back to support MoM comparisons
+      AND o.created_at >= (
+          DATE_TRUNC('month',
+              (CURRENT_TIMESTAMP AT TIME ZONE 'America/New_York') - INTERVAL '2 months')
+          AT TIME ZONE 'America/New_York'
+      )
+    -- Local month boundary converted to an instant; two months of context
 ),
 -- Step 2: Daily aggregation by store + category
 daily_agg AS (
     SELECT store_id, category, order_date,
         COUNT(DISTINCT order_id) AS order_count,
-        SUM(order_amount)        AS daily_revenue
+        SUM(line_amount)         AS daily_revenue
     FROM base
     GROUP BY 1, 2, 3
 ),`}</CodeBox>
@@ -1310,16 +1396,19 @@ enriched AS (
             ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
         ) AS mtd_revenue,
 
-        -- Day-over-day revenue change
-        daily_revenue - COALESCE(LAG(daily_revenue) OVER (
+        -- Compare only when the previous available row is the previous day.
+        CASE WHEN LAG(order_date) OVER (
             PARTITION BY store_id, category ORDER BY order_date
-        ), 0) AS dod_revenue_change,
+        ) = order_date - 1
+        THEN daily_revenue - LAG(daily_revenue) OVER (
+            PARTITION BY store_id, category ORDER BY order_date
+        ) ELSE NULL END AS dod_revenue_change,
 
-        -- 7-day moving average
+        -- Average of up to 7 observed daily rows, not necessarily calendar days
         ROUND(AVG(daily_revenue) OVER (
             PARTITION BY store_id, category ORDER BY order_date
             ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
-        ), 2) AS moving_avg_7d,
+        ), 2) AS moving_avg_7_observed_rows,
 
         -- Rank within category on each day (which store performed best?)
         RANK() OVER (
@@ -1342,10 +1431,14 @@ ORDER BY order_date DESC, category, store_rank_in_category;`}</CodeBox>
           <Para>
             This model uses every major pattern from this lesson: CTE chain for
             readability and testability, filter pushdown in the base CTE, window
-            functions for running totals and rankings, LAG with COALESCE for safe
-            day-over-day comparison, and a clean final JOIN to dimension attributes.
-            A data engineer who can write this kind of SQL confidently is ready for
-            a production data engineering role.
+            functions for running totals and rankings, a date-aware LAG comparison,
+            and a final JOIN to dimension attributes. Order counts are distinct
+            within each category; an order spanning categories appears in each
+            category and must not be summed across categories as a unique count.
+            Validate line uniqueness, product and store join cardinality, currency,
+            time boundaries, completeness, and metric definitions before deployment.
+            To report zero-sales calendar days or a true seven-calendar-day average,
+            add a calendar spine and define how missing observations are treated.
           </Para>
         </div>
       </section>
@@ -1379,16 +1472,19 @@ The query structure: wrap the table in a CTE that assigns a row number to each r
 Using order_id as the business key and updated_at as the recency indicator:
 
 WITH deduped AS (
-  SELECT *, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) AS rn
+  SELECT *, ROW_NUMBER() OVER (
+    PARTITION BY order_id ORDER BY updated_at DESC NULLS LAST,
+    ingested_at DESC NULLS LAST, source_sequence DESC
+  ) AS rn
   FROM silver.orders
 )
 SELECT * EXCLUDE (rn) FROM deduped WHERE rn = 1;
 
 Note: SELECT * EXCLUDE (...) is Snowflake/DuckDB-specific syntax — it does not exist in PostgreSQL. In PostgreSQL, list the columns you want explicitly instead of using *: SELECT order_id, customer_id, store_id, order_amount, status, updated_at FROM deduped WHERE rn = 1.
 
-The choice of ORDER BY inside the window determines which copy is kept. DESC on updated_at keeps the most recently modified version. ASC keeps the earliest version. Adding a secondary sort on ingested_at as a tiebreaker handles cases where multiple versions have identical timestamps.
+The choice of ORDER BY inside the window determines which copy is kept. DESC on updated_at keeps the most recently modified version; specify NULL ordering. ASC keeps the earliest version. Adding ingested_at can break some ties, but a stable unique source sequence is needed to resolve any remaining ties deterministically. If the source offers no valid ordering, retain and investigate the ambiguity.
 
-In Snowflake, QUALIFY simplifies this to a single SELECT without a wrapping CTE: SELECT * FROM silver.orders QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1.
+In Snowflake, QUALIFY simplifies this to a single SELECT without a wrapping CTE: SELECT * FROM silver.orders QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC NULLS LAST, ingested_at DESC NULLS LAST, source_sequence DESC) = 1.
 
 The key distinction to understand: ROW_NUMBER should be used for deduplication rather than RANK or DENSE_RANK, because ROW_NUMBER guarantees exactly one row per partition group regardless of ties. RANK can return multiple rows with rank=1 when two rows tie on the ORDER BY column.`,
           },
@@ -1398,18 +1494,23 @@ The key distinction to understand: ROW_NUMBER should be used for deduplication r
 
 The table has three metadata columns: valid_from (the date this version became active), valid_to (the date this version was superseded — NULL for the current version), and is_current (a boolean flag for easy filtering of current records).
 
-When a customer's city changes from Seattle to Austin, two operations are needed in a single transaction. First, expire the currently active row by setting valid_to to yesterday's date and is_current to FALSE. Second, insert a new row with the new city, valid_from set to today's date, valid_to set to NULL, and is_current set to TRUE.
+When a customer's city changes from Seattle to Austin, two operations are needed in a single transaction. With the half-open date intervals used in Part 07, expire the active row at today's date, then insert a new row beginning today. Lock the current row, verify exactly one row was updated before inserting, and roll back on failure. This date-grain example assumes at most one change per day.
 
+BEGIN;
+SELECT customer_sk FROM silver.customers_scd2
+WHERE customer_id = 4201938 AND is_current FOR UPDATE;
 UPDATE silver.customers_scd2
-SET valid_to = CURRENT_DATE - 1, is_current = FALSE
-WHERE customer_id = 4201938 AND is_current = TRUE;
+SET valid_to = CURRENT_DATE, is_current = FALSE
+WHERE customer_id = 4201938 AND is_current = TRUE AND valid_from < CURRENT_DATE;
+-- Verify one row was updated; otherwise ROLLBACK instead of continuing.
 
-INSERT INTO silver.customers_scd2 (customer_id, name, city, valid_from, valid_to, is_current)
-VALUES (4201938, 'Emily Johnson', 'Austin', CURRENT_DATE, NULL, TRUE);
+INSERT INTO silver.customers_scd2 (customer_id, name, city, tier, valid_from, valid_to, is_current)
+VALUES (4201938, 'Emily Johnson', 'Austin', 'Gold', CURRENT_DATE, NULL, TRUE);
+COMMIT;
 
 The value of this pattern becomes clear when you need to answer time-sensitive questions. To find the city a customer lived in when they placed a specific order, join the order to the SCD2 table on both customer_id and the condition that the order date falls within the row's valid_from to valid_to range. This correctly returns Seattle for orders placed before the move and Austin for orders placed after.
 
-In practice, most teams implement SCD2 using dbt snapshots rather than hand-written UPDATE/INSERT logic, because dbt handles the expiry and insertion atomically based on a change detection strategy.`,
+dbt snapshots are one option for change tracking; their behavior and transactional guarantees depend on the adapter and configuration. Snapshot cadence also determines which intermediate changes can be observed.`,
           },
           {
             q: 'Q4. A query is returning wrong results when filtering with WHERE status != "cancelled". What might be wrong and how do you fix it?',
@@ -1471,7 +1572,7 @@ Use UNION (without ALL) only when you genuinely want to find the set of distinct
           },
           {
             q: 'Reaching for a nested subquery instead of a CTE chain when a query has more than one logical step',
-            a: 'Part 03\'s BAD/GOOD comparison is built specifically to make this visible — the nested version and the CTE version return identical results, but only the CTE chain lets you test step 2 in isolation or hand the query to a reviewer who can follow it without mentally un-nesting three levels of parentheses.',
+            a: 'Part 03 compares nested and CTE versions of the same approach, although the illustrated output columns differ. Either can be tested in isolation; naming logical stages can make review and debugging easier when it improves clarity.',
           },
           {
             q: 'Assuming SUM() or AVG() over a column with NULLs is equivalent to treating those NULLs as zero',
@@ -1479,7 +1580,7 @@ Use UNION (without ALL) only when you genuinely want to find the set of distinct
           },
           {
             q: 'Filtering with a plain != or NOT IN on a column that can contain NULL',
-            a: 'Part 05 and Interview Prep Q4 both walk through the same silent trap: three-valued logic makes NULL != x evaluate to NULL, not TRUE, so those rows vanish from the result with no error and no warning. Add OR column IS NULL explicitly whenever NULL is a real possibility.',
+            a: 'Three-valued logic makes NULL != x evaluate to UNKNOWN, so those rows are excluded. Add OR column IS NULL only when the business rule includes them. NOT IN also behaves unexpectedly if its subquery returns NULL; consider a carefully specified NOT EXISTS and test nullable keys on both sides.',
           },
           {
             q: 'Defaulting to UNION instead of UNION ALL when combining rows from multiple sources',
@@ -1503,8 +1604,8 @@ Use UNION (without ALL) only when you genuinely want to find the set of distinct
         {[
           {
             error: `Incorrect revenue total — SUM(order_amount) returns less than expected; COUNT(*) and COUNT(order_amount) return different numbers`,
-            cause: 'The order_amount column contains NULL values for some rows. SUM() and AVG() silently ignore NULL values in their calculation, producing a result that is lower than the true total. COUNT(*) counts all rows including those with NULL order_amount; COUNT(order_amount) counts only rows with non-NULL amounts. The discrepancy between the two counts reveals the extent of the NULL contamination.',
-            fix: 'Use COALESCE to treat NULL as zero in sums: SUM(COALESCE(order_amount, 0)). Add a NOT NULL constraint to the order_amount column to prevent future NULLs from entering. Audit which pipeline run introduced the NULLs using ingested_at and pipeline_run_id, and reprocess those records from the source.',
+            cause: 'COUNT(*) counts rows while COUNT(order_amount) counts non-NULL values; their difference identifies missing amounts. SUM and AVG ignore NULLs, but the missing true amounts are unknown, so the correct total cannot be inferred from the aggregate alone.',
+            fix: 'Investigate and restore missing values from an authoritative source. Use SUM(COALESCE(order_amount, 0)) only when the business contract says NULL means zero; an empty input still yields NULL. Add a NOT NULL constraint when appropriate and audit ingestion metadata and reprocessing.',
           },
           {
             error: `Window function error: column "store_id" must appear in GROUP BY or be used in an aggregate function`,
@@ -1513,18 +1614,18 @@ Use UNION (without ALL) only when you genuinely want to find the set of distinct
           },
           {
             error: `Snowflake query scanned ALL partitions despite a WHERE clause on the date column — partition pruning not occurring`,
-            cause: 'The table was not clustered on the date column used in the WHERE filter, or the filter uses a function on the clustered column (such as DATE_TRUNC or EXTRACT) which prevents Snowflake from using the clustering metadata to prune partitions.',
-            fix: 'For Snowflake: ALTER TABLE orders CLUSTER BY (order_date) to cluster by the most common filter column. Avoid applying functions to the clustering key in WHERE clauses — filter on the raw column value. For partitioned data lakes: ensure files are stored in Hive-style date partition directories and the query engine (Athena, Spark) is using the partition column in the WHERE clause with a direct comparison, not a function application.',
+            cause: 'Limited pruning may reflect data distribution, filter selectivity, clustering, expression support, or query shape. A missing clustering key or a function in a filter does not by itself prove why pruning did not occur.',
+            fix: 'Inspect the actual query profile and partition metrics, then test direct range filters and assess clustering costs and benefit for the workload. For partitioned data lakes, verify the engine recognizes partition columns and filters; layout and pruning behavior are engine-specific.',
           },
           {
-            error: `Recursive CTE causes: ERROR: infinite recursion detected in rules for relation "category_tree"`,
-            cause: 'The recursive CTE has a cycle in the data — a category is its own ancestor (perhaps through a data entry error where parent_category_id was set to category_id). Without a cycle-breaking condition, the recursion continues indefinitely until the database detects it and raises an error.',
-            fix: 'Add a depth limit to the recursive case: AND ct.depth < 10 prevents the recursion from going beyond 10 levels. In PostgreSQL you can also track the path as an array and add WHERE NOT (category_id = ANY(path)) to explicitly detect and break cycles. Fix the underlying data: find and correct the circular reference in the categories table.',
+            error: `A recursive hierarchy query keeps running or exceeds its resource or timeout limit`,
+            cause: 'A reachable cycle or an incorrect recursive join can repeatedly generate rows. PostgreSQL does not guarantee that such a query automatically raises the quoted rules-recursion error; a root-only tree traversal may not reach a disconnected cycle at all.',
+            fix: 'Track visited identifiers or use the PostgreSQL CYCLE clause where supported; set an appropriate depth bound and statement timeout as additional safeguards. A bound may truncate legitimate results. Separately audit disconnected or cyclic components and repair source data.',
           },
           {
             error: `dbt model fails: column "rn" does not exist — after refactoring a CTE that used ROW_NUMBER() AS rn`,
-            cause: 'A column alias defined inside a CTE (rn in this case) was referenced in the outer SELECT or WHERE clause of a query that no longer wraps the CTE. Snowflake supports QUALIFY to filter on window functions directly, but in PostgreSQL the window function result must be wrapped in a CTE or subquery before filtering on it. The column alias rn is not visible outside the CTE where it was defined.',
-            fix: 'Ensure that the column alias created by a window function is only referenced in the same query level where the window function is defined, or in an outer CTE that references the inner CTE. Do not try to use rn in a WHERE clause at the same level as the SELECT where rn is computed — wrap it: WITH ranked AS (SELECT *, ROW_NUMBER() OVER (...) AS rn FROM orders) SELECT * FROM ranked WHERE rn = 1.',
+            cause: 'The SELECT alias was used in a WHERE clause at the same query level, or the CTE that exposes it was no longer referenced. In PostgreSQL, a SELECT alias is not available in that same level\'s WHERE clause; an outer query can reference it when the CTE projects it.',
+            fix: 'Wrap the window result in a CTE or subquery and reference the projected alias from the outer WHERE: WITH ranked AS (SELECT *, ROW_NUMBER() OVER (...) AS rn FROM orders) SELECT * FROM ranked WHERE rn = 1. Snowflake QUALIFY offers an engine-specific alternative.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1595,15 +1696,27 @@ for order_id, status in db.execute(query):
       <KeyTakeaways items={[
         'Window functions perform calculations across related rows without collapsing them like GROUP BY does. The OVER clause defines the window: PARTITION BY divides rows into groups, ORDER BY sequences them, and the frame clause (ROWS/RANGE BETWEEN) defines which rows are included per calculation.',
         'ROW_NUMBER, RANK, and DENSE_RANK all assign sequential numbers within a partition. Use ROW_NUMBER for deduplication — it guarantees exactly one row per group. RANK allows ties and skips numbers. DENSE_RANK allows ties without skipping. ROW_NUMBER is the correct choice when you need exactly one row kept per key.',
-        'LAG and LEAD access values from previous and next rows without self-joins. Always provide a default value as the third argument to handle the first/last row in a partition where no previous/next row exists: LAG(amount, 1, 0).',
-        'CTEs (WITH clauses) are the foundation of readable, maintainable data engineering SQL. Every complex query should be written as a CTE chain — each step named, documented, and independently understandable. Avoid nested subqueries in production code.',
-        'Deduplication uses ROW_NUMBER() OVER (PARTITION BY business_key ORDER BY timestamp DESC) = 1. This efficiently keeps one row per business key in a single pass. In Snowflake and BigQuery, QUALIFY eliminates the need for a wrapping CTE.',
+        'LAG and LEAD access previous and next rows, not necessarily adjacent dates. Their optional third argument applies when the offset row does not exist, not when its value is NULL. Choose a default only when it matches the business meaning.',
+        'CTEs (WITH clauses) can make multi-step data engineering SQL readable and maintainable. Name meaningful stages, and compare alternatives and actual plans; nested subqueries are also valid when they make the query clearer.',
+        'Deduplication can use ROW_NUMBER() over a business key and a stable, meaningful ordering. Add explicit NULL handling and a unique tie-breaker, or surface unresolved ties. In Snowflake and BigQuery, QUALIFY can eliminate a wrapping CTE.',
         'NULL in SQL means unknown — not zero, not empty. NULL != "anything" evaluates to NULL (not TRUE), causing rows to be silently excluded from WHERE clauses. Always handle NULL explicitly: use IS NULL / IS NOT NULL for comparison, COALESCE for defaults, NULLIF for converting values to NULL.',
         'SCD Type 1 overwrites — simple but loses history. SCD Type 2 adds a new row with valid_from/valid_to dates — preserves full history, enables point-in-time queries. SCD Type 3 adds a previous-value column — simple but only one change back. Use SCD2 for dimensions where historical analysis matters.',
-        'DATE_TRUNC is the standard way to group by time period. Always use TIMESTAMPTZ for event timestamps and convert to local time (AT TIME ZONE "America/New_York") only for display, not for storage. BigQuery reverses the argument order of DATE_TRUNC — a common cross-warehouse bug.',
-        'Query optimisation priorities: filter early in CTEs to reduce rows before joins, avoid SELECT *, never apply functions to indexed columns in WHERE (prevents index use), prefer JOINs over correlated subqueries, always filter on partition columns in cloud warehouses.',
+        'Choose appropriate temporal types and reporting timezones. PostgreSQL TIMESTAMPTZ represents an instant; local time conversion is also needed for local-day reporting, not only display. DATE_TRUNC signatures and supported types vary between warehouses.',
+        'Query optimisation begins with measured plans, data distribution, and workload. Evaluate filter shape, projection, indexes, partition pruning, joins, and materialisation; optimizer behavior varies by engine and no single rule guarantees a faster query.',
         'UNION ALL is almost always the right choice over UNION. UNION ALL is faster (no deduplication step) and preserves all records from all sources. Use UNION only when you explicitly want distinct values across two sets. When deduplication is needed, do it explicitly with ROW_NUMBER rather than implicitly with UNION.',
       ]} />
+
+      <HighlightBox>
+        <SubSubTitle>Official references for further study</SubSubTitle>
+        <Para>
+          Consult <a href="https://www.postgresql.org/docs/16/functions-window.html">PostgreSQL window functions</a>,{' '}
+          <a href="https://www.postgresql.org/docs/16/functions-datetime.html">PostgreSQL date and time functions</a>,{' '}
+          <a href="https://docs.snowflake.com/en/sql-reference/sql/explain">Snowflake EXPLAIN</a>,{' '}
+          <a href="https://docs.snowflake.com/en/sql-reference/transactions">Snowflake transactions</a>, and{' '}
+          <a href="https://cloud.google.com/bigquery/docs/reference/standard-sql/date_functions">BigQuery date functions</a>.
+          Use the documentation for your engine and version.
+        </Para>
+      </HighlightBox>
 
 
       {/* ── Next Module CTA ──────────────────────────────────────────────── */}
