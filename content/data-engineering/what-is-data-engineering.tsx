@@ -171,17 +171,21 @@ export default function WhatIsDataEngineeringModule() {
         </Para>
 
         <Para>
-          <strong>"Systems that move data"</strong> — data does not move by itself. A DoorDash order
-          placed on a phone needs to travel to a database, then to a data lake, then to a warehouse,
-          then to a dashboard — each step is a system that someone built. Without those systems,
-          the order exists in one database and nowhere else, making it impossible to analyse.
+          <strong>"Systems that move data"</strong> — data does not move by itself. Consider a
+          hypothetical DoorDash order in an illustrative delivery-app architecture: an order placed
+          on a phone might travel to a database, then to a data lake, a warehouse, and a dashboard.
+          Each step is a system that someone built; this example does not claim to describe
+          DoorDash's actual infrastructure. Other architectures can query operational data
+          directly or use a different sequence, depending on how the data is used.
         </Para>
 
         <Para>
           <strong>"From where it is created to where it needs to be used"</strong> — data is created
           in operational systems (apps, sensors, APIs). It needs to be used in analytical systems
-          (dashboards, ML models, reports). These two types of systems are architecturally different
-          and cannot share the same database. The data engineer bridges the gap.
+          (dashboards, ML models, reports). Operational and analytical workloads may share a
+          database when that suits their needs. Separate analytical systems or replicas can help
+          isolate demanding workloads. The data engineer helps bridge the gap between sources
+          and consumers, choosing an architecture for the workload.
         </Para>
 
         <Para>
@@ -230,7 +234,7 @@ Data engineers do not usually build these source systems — that is the job of 
             subtitle: 'Data is moved into the data platform',
             desc: `Ingestion is the process of pulling data from source systems and bringing it into the data platform — the centralised storage infrastructure the data team controls. This is often the first thing a data engineer builds when joining a company.
 
-Ingestion can be batch (pull data from the source every hour, or every day) or streaming (capture events as they happen, in near real-time). The choice depends on how fresh the data needs to be for its downstream use cases. Ingestion must be reliable — if the source is unavailable, the pipeline must retry and catch up. It must be incremental — at scale, pulling the entire source database every day is too slow and too expensive.`,
+Ingestion can be batch (pull data from the source every hour, or every day) or streaming (capture events as they happen, in near real-time). The choice depends on how fresh the data needs to be for its downstream use cases. Reliable ingestion plans for source unavailability, safe retries, alerting, and catching up. Incremental ingestion can reduce repeated reads at scale; a full refresh can still be appropriate for a small source or when requirements make it preferable. Compare source load, correctness, and cost.`,
             what: 'Build connectors that reliably extract data from sources into the platform.',
           },
           {
@@ -240,7 +244,7 @@ Ingestion can be batch (pull data from the source every hour, or every day) or s
             subtitle: 'Data is persisted in the right place',
             desc: `Raw ingested data must be stored somewhere before it can be processed. The choice of storage system depends on what the data will be used for, how large it is, how it will be queried, and what the cost constraints are.
 
-At most modern companies, raw data lands in a data lake — a large, cheap object store like Amazon S3, Azure Data Lake Storage, or Google Cloud Storage. The data lake accepts everything, in its original format, without enforcing any schema. It is the permanent archive. From the lake, processed and structured data is loaded into a data warehouse — a system optimised for fast analytical queries using SQL.`,
+One common design lands raw data in a data lake backed by object storage such as Amazon S3, Azure Data Lake Storage, or Google Cloud Storage. It can retain source data in its original format, with access controls and schema validation appropriate to the system. Retention and deletion policies determine how long the data remains; an archive is not automatically permanent. In this example, processed and structured data is then loaded into a data warehouse optimised for analytical SQL queries. Other architectures may use different storage and processing stages.`,
             what: 'Decide where data lives at each stage and maintain those storage systems.',
           },
           {
@@ -334,6 +338,11 @@ Operations also means monitoring: tracking pipeline run times, data freshness, r
           you revisit Transformation. A downstream ML team needs lower latency — you redesign
           Serving. A data engineer is always somewhere in this cycle on multiple projects simultaneously.
         </Callout>
+
+        <Para>
+          For an example of storage retention and expiration controls, see
+          {' '}<a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html">Amazon S3 Lifecycle documentation</a>.
+        </Para>
 
         <TryThis>
           Pick any dashboard, report, or app feature you use regularly. Trace it
@@ -462,8 +471,9 @@ Friday
           Data engineering has hundreds of tools. This is one of the most overwhelming parts
           for beginners — job postings list 15 technologies and it feels impossible to learn
           them all. Here is the key insight: <strong>tools change, categories do not.</strong>
-          Learn what each category of tool is for, and you can pick up any specific tool in
-          that category in a week.
+          Learning what each category of tool is for gives you a foundation for learning
+          specific tools. The time needed depends on the tool, your experience, and the depth
+          and production responsibilities required.
         </Para>
 
         <Callout type="info">
@@ -503,18 +513,18 @@ Friday
             note: 'Columnar storage, distributed query execution. Optimised for SELECT, not for high-volume INSERT.',
           },
           {
-            category: 'Processing Engines',
+            category: 'Processing and Transformation',
             color: '#4285f4',
-            problem: 'Transforming large datasets that do not fit on one machine',
+            problem: 'Transforming datasets, from local analysis to distributed processing',
             tools: ['Apache Spark', 'Apache Flink', 'dbt (SQL transformations)', 'Pandas (small data)'],
-            note: 'Spark is the industry standard for large-scale batch processing. dbt is dominant for SQL-based transformation.',
+            note: 'Spark is often described as an industry standard for large-scale batch processing, and dbt as dominant for SQL-based transformation; those rankings need dated evidence. Spark and Flink are processing engines; pandas commonly runs locally. dbt manages transformation workflows and submits models to a supported data platform rather than replacing that platform’s processing engine.',
           },
           {
             category: 'Orchestration',
             color: '#ff4757',
             problem: 'Scheduling, sequencing, and monitoring pipeline runs',
             tools: ['Apache Airflow', 'Prefect', 'Dagster', 'AWS Step Functions', 'Azure Data Factory (also orchestrates)'],
-            note: 'Airflow is the most widely deployed. All orchestrators express pipelines as DAGs — directed acyclic graphs.',
+            note: 'Airflow is often described as the most widely deployed; that ranking needs a dated source. Many orchestrators express dependencies as DAGs — directed acyclic graphs — while their execution and workflow models vary.',
           },
           {
             category: 'Streaming',
@@ -564,6 +574,11 @@ Friday
             </div>
           </div>
         ))}
+
+        <Para>
+          Reference: <a href="https://docs.getdbt.com/docs/introduction">dbt's introduction</a>
+          {' '}describes its transformation workflow and data-platform integration.
+        </Para>
 
         <TryThis>
           Find a real data engineering job posting and sort every tool it lists
@@ -656,21 +671,23 @@ Friday
         <SubTitle>The critical dependency chain</SubTitle>
 
         <Para>
-          These roles are not independent — they form a dependency chain. Data scientists and
-          analysts cannot do their work if the data engineer has not built reliable pipelines
-          to bring them clean data. ML engineers cannot deploy models if data scientists have
-          not trained them. And data scientists cannot train good models if the data engineer
-          has not built a feature store or ensured data quality.
+          These roles often collaborate along a dependency chain. Analysts and data scientists
+          need data that is accessible and fit for their work, and ML deployment needs a model
+          and an appropriate way to serve it. Reliable pipelines and data-quality practices help
+          meet those needs, but a dedicated data engineer or feature store is not always required.
+          The same person may take on several responsibilities, especially on a small team.
         </Para>
 
         <Para>
-          This means data engineering is the foundation. When data engineering is done poorly,
-          every role downstream suffers. When an analyst says "I don't trust this data," or a
-          data scientist says "I spent 80% of my time cleaning data," it is almost always a
-          data engineering problem.
+          Data engineering provides an important foundation. When pipelines or source data are
+          unreliable, downstream work can suffer. An analyst saying "I don't trust this data,"
+          or a data scientist saying "I spent 80% of my time cleaning data," is a reason to
+          investigate source quality, definitions, transformations, and ownership together
+          rather than assuming one team is always responsible. The 80% is an illustrative
+          individual report, not a verified industry-wide statistic.
         </Para>
 
-        <CodeBox label="The dependency chain — each role depends on the one above">{`Raw data in source systems
+        <CodeBox label="An illustrative dependency chain — responsibilities can overlap">{`Raw data in source systems
          │
          ▼
   ┌─────────────────────────────────────────┐
@@ -854,7 +871,7 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
         {[
           {
             wrong: '"Data engineering is basically writing SQL queries to pull reports, like a more technical analyst"',
-            right: 'Part 01\'s word-by-word definition is explicit that this is an engineering job — building and maintaining systems that run reliably, at scale, and automatically, not running one-off queries. Part 05\'s dependency chain draws the actual line: analysts query data, data engineers build and own the pipelines and platform that make querying possible at all.',
+            right: 'Part 01\'s word-by-word definition explains that this is an engineering job — building and maintaining systems that run reliably, at scale, and automatically, not only running one-off queries. Part 05 illustrates how analysts and data engineers can collaborate on queries, pipelines, and platforms; responsibilities can overlap.',
           },
           {
             wrong: '"Once a pipeline is built and deployed, the work is basically done"',
@@ -862,11 +879,11 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
           },
           {
             wrong: '"You need to master every tool in the ecosystem — Spark, Kafka, Airflow, dbt, and dozens more — before you\'re job-ready"',
-            right: 'Part 04 opens by naming this exact overwhelm and resolving it directly: tools change, categories do not. Learning what problem each of the eight categories solves lets you pick up any specific tool within it quickly — mastering every tool up front is neither necessary nor how working data engineers actually operate.',
+            right: 'Part 04 opens by naming this exact overwhelm and resolving it directly: tools change, categories are useful mental anchors. Learning what problem each of the eight categories solves helps you approach a specific tool; learning time varies, and mastering every tool up front is not necessary.',
           },
           {
             wrong: '"A data engineer and a software engineer do fundamentally the same job, just with different tools"',
-            right: 'Interview Prep Q2 draws a precise distinction: software engineers build products optimized for user-facing correctness and latency; data engineers build platforms optimized for data correctness, freshness, and queryability at scale — different systems, different failure modes, different things to optimize for, even though both write code.',
+            right: 'Interview Prep Q2 contrasts common emphases: software engineers may build user-facing products or infrastructure, while data engineers often focus on data correctness, freshness, and queryability. Their systems and failure modes can differ, but the roles and engineering skills overlap.',
           },
           {
             wrong: '"Without a CS degree or formal software background, data engineering isn\'t realistically accessible"',
@@ -923,7 +940,7 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
             Your first task, given to you in the second week by your manager: "The growth
             team wants a daily dashboard showing our repeat purchase rate, broken down by
             acquisition channel and first-purchase category. They need it by next Friday.
-            The data is in the production Shopify database and in Google Analytics."
+            The data is available through Shopify and Google Analytics."
           </Para>
 
           <SubSubTitle>What this task requires — mapped to the lifecycle</SubSubTitle>
@@ -931,8 +948,14 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
           <Para>
             <strong>Generation:</strong> You investigate the sources. Shopify has an API.
             Google Analytics has its own API. Both have rate limits and require authentication.
-            The Shopify order data goes back 3 years. Google Analytics data has a 90-day
-            lookback limit on the free API.
+            In this scenario, Shopify order data goes back 3 years, assuming the necessary
+            historical access has been granted. Shopify's Admin API normally provides access
+            to the most recent 60 days of orders by default; older orders require approved
+            access. Google Analytics availability depends on the property, data, report,
+            and retention settings — it is not subject to a universal 90-day API lookback.
+            Check <a href="https://shopify.dev/docs/api/admin-graphql/latest/queries/order">Shopify's order documentation</a>
+            {' '}and <a href="https://support.google.com/analytics/answer/7667196?hl=en">Google's retention guidance</a>
+            {' '}before planning the historical load.
           </Para>
 
           <Para>
@@ -947,10 +970,14 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
           </Para>
 
           <Para>
-            <strong>Transformation:</strong> You write SQL to: join Google Analytics sessions
-            to Shopify orders via UTM parameters, identify each customer's first-purchase
-            category, calculate repeat purchases within 30/60/90 days, and aggregate by
-            acquisition channel and category.
+            <strong>Transformation:</strong> You write SQL to identify each customer's
+            first-purchase category, calculate repeat purchases within 30/60/90 days, and
+            aggregate by acquisition channel and category. UTM parameters describe attribution
+            but are not guaranteed unique identifiers for joining sessions to orders. Establish
+            an appropriate, permitted order/session linkage and agree on the attribution rule
+            before joining; otherwise, use separately scoped aggregate reports and explain their
+            limits. The <a href="https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport">Google Analytics Data API</a>
+            {' '}returns reports with requested dimensions and metrics, not an automatic order-level join.
           </Para>
 
           <Para>
@@ -960,9 +987,11 @@ or a promise of promotion. Compare the actual responsibilities in postings.`}</C
 
           <Para>
             <strong>Orchestration:</strong> You write a simple Airflow DAG that runs the
-            Shopify and Google Analytics ingestion every morning at 5 AM, runs the dbt
-            transformations at 5:30 AM, and sends a Slack alert if anything fails. The
-            dashboard is always fresh when the growth team arrives at 9 AM.
+            Shopify and Google Analytics ingestion every morning at 5 AM, aims to run the dbt
+            transformations at 5:30 AM, and sends a Slack alert if anything fails. Explicit
+            dependencies ensure transformations wait for successful upstream ingestion; freshness
+            checks and alerts show whether the dashboard is ready by 9 AM. The schedule alone
+            cannot guarantee that outcome if a source is late or a task fails.
           </Para>
 
           <Para>
@@ -991,15 +1020,15 @@ Data engineering is infrastructure engineering — but the infrastructure moves 
           },
           {
             q: 'Q2. What is the difference between a data engineer and a software engineer?',
-            a: `Both roles write code and build systems, but they optimise for different outcomes. Software engineers build products — applications that end users interact with. They optimise for correctness, reliability, and user experience in operational systems. Data engineers build platforms — infrastructure that data consumers (analysts, scientists, business teams) use. They optimise for correctness, reliability, and queryability of data at scale.
+            a: `Both roles write code and build systems, and their work overlaps. Software engineers may build products — applications that end users interact with — or internal infrastructure. Data engineers often build platforms and pipelines that data consumers (analysts, scientists, business teams) use. Both care about correctness and reliability; a data engineering role may put particular emphasis on data freshness, quality, and queryability.
 
-The practical differences show up in several ways. Software engineers primarily work with row-based operational databases optimised for fast individual record access. Data engineers work with columnar analytical databases and distributed file systems optimised for scanning millions of rows. Software engineers think in terms of request latency and concurrent users. Data engineers think in terms of pipeline throughput, data freshness SLAs, and query performance at terabyte scale.
+The practical differences can show up in several ways. A software engineer working on an application may use a row-based operational database optimised for individual record access. A data engineer may use columnar analytical databases and distributed file systems for scanning many rows. Request latency and concurrent users can matter in operational systems; pipeline throughput, data freshness SLAs, and query performance can matter in data platforms. Either role can encounter both kinds of concern.
 
-The skills overlap significantly — a data engineer must write clean, testable, maintainable code like any software engineer. But the problems they solve and the systems they build for are fundamentally different. At large companies the roles are distinct. At small startups, one person often does both.`,
+The skills overlap significantly — a data engineer must write clean, testable, maintainable code like any software engineer. The emphasis and systems vary by role, and data engineering is often considered a software engineering specialization. Large companies may define distinct roles, while one person at a small startup may do both.`,
           },
           {
             q: 'Q3. Why is data engineering considered a bottleneck at many companies?',
-            a: `Data engineering is a bottleneck for a structural reason: almost every other data-related activity depends on it. Analysts cannot query data that has not been ingested. Data scientists cannot train models on data that has not been cleaned and structured. Product managers cannot measure feature performance without the metrics pipeline that tracks it. All of these downstream consumers are blocked when the data engineer is the only person who can build the infrastructure they need.
+            a: `Data engineering can become a bottleneck because many data-related activities depend on accessible, usable data. Analysts cannot query data in an analytical system before it is available there. Data scientists need suitable data to train models, and product managers need trustworthy measurements to evaluate features. These consumers can be blocked when only one person or team can build the infrastructure they need, although responsibilities and available alternatives vary.
 
 The bottleneck is worsened by two factors. First, data engineering work is invisible when it works and immediately visible when it fails — this creates pressure to constantly fix and maintain existing systems rather than build new ones, which means the backlog of new data requests grows faster than it can be served. Second, data requirements grow non-linearly with company growth: as a company adds products, markets, and data sources, the number of integrations required grows multiplicatively, not linearly.
 
@@ -1009,15 +1038,15 @@ The solution organisations use is a combination of: investing in self-service to
             q: 'Q4. What does "reliable" mean in the context of a data pipeline?',
             a: `Reliability in a data pipeline has four dimensions: it completes successfully, it produces correct output, it completes within the required time window, and it recovers gracefully when things go wrong.
 
-Completing successfully means the pipeline handles transient failures — a source database being briefly unavailable, a network timeout, a temporary API rate limit — without requiring human intervention. This requires retry logic with exponential backoff, dead letter queuing for data that cannot be processed after multiple retries, and alerting when pipelines exceed their retry budget.
+Completing successfully means the pipeline can handle transient failures — a source database being briefly unavailable, a network timeout, a temporary API rate limit — and surface failures that need attention. Where safe, retry retryable errors with capped exponential backoff and jitter; make replay idempotent and avoid retrying permanent errors. Depending on the system, dead-letter queues can hold records that cannot be processed, and alerts can escalate failures when the retry budget or delivery objective is at risk.
 
 Producing correct output means the data in the destination matches the data in the source, with all transformations applied correctly. This requires data quality checks: row count validation, null checks, range checks, and cross-system reconciliation against known totals.
 
 Completing within the required time window means the pipeline respects its SLA — if the business needs yesterday's data available by 8 AM, the pipeline must finish by then under normal conditions and have enough slack to still meet SLA when volume is 2× normal.
 
-Recovering gracefully means that when a failure does occur, the pipeline can be re-run from a checkpoint rather than from scratch, and the rerun produces identical output to what a successful first run would have produced — this property is called idempotency.
+Recovering gracefully can mean resuming from a checkpoint instead of starting from scratch, when the system supports it. Idempotency is a separate property: repeating the same operation has the same intended effect as applying it once. For example, replaying an order event should not add the same payment twice; safe handling still depends on stable identifiers, the sink, and the operation.
 
-A pipeline that occasionally fails and requires manual intervention is not reliable, regardless of how often it succeeds. Production-grade reliability means the system manages its own failures.`,
+Production-grade reliability is measured against agreed correctness, availability, freshness, and recovery objectives. Automation can resolve some failures, while others require a timely alert, a documented recovery process, and human intervention. See AWS Well-Architected retry guidance for bounded retries, jitter, and safe operations.`,
           },
           {
             q: 'Q5. A company is growing fast and data volume is doubling every 6 months. The current pipelines are struggling. As the data engineer, what is your approach?',
@@ -1025,7 +1054,7 @@ A pipeline that occasionally fails and requires manual intervention is not relia
 
 First, I would profile the existing pipelines to identify where time is being spent. The bottleneck is usually one of: reading from the source (I/O bound — solution: read incremental data only, not full table scans), processing (CPU bound — solution: increase parallelism or move to a distributed compute engine like Spark), writing to the destination (write contention — solution: bulk loading instead of row-by-row inserts), or waiting for dependencies (orchestration bound — solution: parallelize independent pipeline steps).
 
-Second, I would look at data storage patterns. Fast-growing data volumes are often accompanied by small file proliferation — thousands of tiny files that each require a separate I/O operation to read. Compacting small files into larger ones can improve read performance by 10× with no other changes.
+Second, I would look at data storage patterns. Fast-growing data volumes are often accompanied by small file proliferation — thousands of tiny files that each require a separate I/O operation to read. Compacting small files into larger ones can improve read performance; a 10× improvement is an illustrative possible result, not a guarantee. Measure the effect on requests, parallelism, and cost.
 
 Third, I would evaluate whether the transformation logic has grown inefficiently over time. Pipelines often start simple and accumulate complexity through incremental changes. A pipeline that now runs a full table scan to apply a transformation that could be applied to only the new records is doing unnecessary work.
 
@@ -1103,13 +1132,13 @@ Throughout this, I would communicate the timeline and trade-offs clearly to the 
         {[
           {
             error: `AirflowNotFoundException: The DAG 'daily_sales_pipeline' does not exist`,
-            cause: 'The DAG file was added to the dags/ folder but Airflow has not yet scanned and registered it. Airflow scans for new DAG files on an interval (default: 30 seconds to 5 minutes depending on configuration). Alternatively, there is a syntax error in the DAG file that is preventing it from being parsed — Airflow silently skips files it cannot import.',
-            fix: 'Wait for the scan interval to pass, then refresh the Airflow UI. If it still does not appear, check the Airflow scheduler logs for ImportError or SyntaxError messages referencing your file. Fix the error and the DAG will appear on the next scan cycle.',
+            cause: 'Airflow may not have discovered or parsed the DAG file yet, or a syntax or import error may prevent registration. Discovery and parsing intervals depend on the Airflow version and configuration; import errors can be inspected rather than assumed silent.',
+            fix: 'Confirm the configured DAG location and allow the relevant discovery interval, then refresh the UI. Check import errors with airflow dags list-import-errors where supported, and inspect the relevant DAG processor or scheduler logs for ImportError or SyntaxError. Fix the underlying issue and verify the DAG appears after the next successful parse.',
           },
           {
             error: `PipelineRunFailed: Source connection timed out after 30 seconds`,
             cause: 'The source database or API did not respond within the pipeline\'s configured timeout window. This is usually a transient failure — the source was briefly overloaded, a network blip occurred, or a database maintenance window overlapped with the pipeline run time.',
-            fix: 'Add retry logic to the ingestion step with exponential backoff — retry after 30 seconds, then 60, then 120. Configure the pipeline to alert only after all retries are exhausted. Also, review whether the pipeline run time overlaps with known source maintenance windows and shift the schedule if possible.',
+            fix: 'For retryable timeouts, use capped exponential backoff with jitter — for example, base delays of 30, 60, then 120 seconds, randomized within the chosen policy. Ensure replay is safe and account for retries already performed by the client or SDK. Alert when the retry budget is exhausted or the delivery objective is at risk. Review source maintenance windows and shift the schedule if appropriate.',
           },
           {
             error: `dbt.exceptions.DbtRuntimeError: Database Error — relation "raw.shopify_orders" does not exist`,
@@ -1119,11 +1148,11 @@ Throughout this, I would communicate the timeline and trade-offs clearly to the 
           {
             error: `pandas.errors.ParserError: Error tokenizing data. C error: Expected 8 fields, saw 11`,
             cause: 'The CSV file contains rows with a different number of columns than the header row. This usually means: some rows contain unescaped commas within a field value (a company name like "Tata, Sons, & Partners" parsed as multiple columns), or a new column was added to the source system without the data team being informed, or the file is corrupt.',
-            fix: 'Open the file and inspect the problematic rows (pandas error message often includes the row number). If the issue is unescaped commas in fields, read the file with proper quoting: pd.read_csv(f, quoting=csv.QUOTE_ALL). If new columns were added upstream, update the schema definition and inform the analytics team of the change. Add a schema validation step at ingestion to catch this automatically in future.',
+            fix: 'Inspect the problematic rows and confirm the source delimiter, quote character, and escape rules. A correctly quoted field such as "Tata, Sons, & Partners" can be read using the matching CSV dialect. Setting quoting=csv.QUOTE_ALL cannot reconstruct missing quotes around unescaped commas: ask the producer to correct the file, or quarantine malformed rows for a documented and validated repair. If columns changed upstream, update the agreed schema and inform the analytics team; validate the schema at ingestion.',
           },
           {
             error: `WARNING: Data quality check failed — row count dropped 43% vs previous run (expected: ~500k, actual: 284k)`,
-            cause: 'This is not a crash — it is a data quality alert, which makes it more dangerous than a crash. A 43% drop in row count means data is missing. Possible causes: the source system had an outage and only partial data was exported, the ingestion query has a filter that is now excluding valid records (maybe a status code changed in the source), or the source data itself has genuinely shrunk (a batch deletion, a data retention policy, or a business event like a market exit).',
+            cause: 'This is not a crash — it is a data quality alert, which can be more dangerous than a crash if unnoticed. A 43% drop in row count is an anomaly requiring investigation, not proof that data is missing. Possible causes: the source system had an outage and only partial data was exported, the ingestion query has a filter that is now excluding valid records (maybe a status code changed in the source), or the source data itself has genuinely shrunk (a batch deletion, a data retention policy, or a business event like a market exit).',
             fix: 'Never silence this alert and re-run. Investigate the cause first. Check the source system directly and verify whether the row count drop exists at the source or was introduced by the pipeline. Contact the source system owner to confirm whether any changes were made. Only re-run once you understand whether the reduced count is expected or represents missing data.',
           },
         ].map((item, i) => (
@@ -1186,14 +1215,21 @@ Correction policy: mark dates provisional until reconciliation completes`}</Work
         <p>Continue with <a href="/learn/data-engineering/how-data-moves">How Data Moves</a> to connect this specification to physical pipeline stages.</p>
       </DEWorkshop>
 
+      <Para>
+        References for recovery and debugging:
+        {' '}<a href="https://docs.aws.amazon.com/wellarchitected/latest/framework/rel05-bp03.html">AWS retry guidance</a>,
+        {' '}<a href="https://airflow.apache.org/docs/apache-airflow/3.0.3/howto/usage-cli.html">Airflow CLI documentation</a>,
+        {' '}and <a href="https://docs.python.org/3/library/csv.html">Python CSV documentation</a>.
+      </Para>
+
       <KeyTakeaways items={[
         'A data engineer builds and maintains systems that move data from where it is created to where it needs to be used — reliably, at scale, and automatically.',
         'The data engineering lifecycle has six phases: Generation → Ingestion → Storage → Transformation → Serving → Orchestration. Every project lives somewhere in this cycle.',
         'Building, operating, debugging, and collaborating are all part of data engineering work. Their relative share varies by team, product, and stage of the system.',
-        'Tools change constantly. Categories do not. Learn what problem each category of tool solves — ingestion, storage, processing, orchestration — and you can pick up any specific tool in that category quickly.',
-        'Data engineering is the foundation that every other data role depends on. When data engineering is poor, analysts distrust data, scientists waste time cleaning it, and business decisions are made on bad information.',
-        'The key difference between a data engineer and a software engineer is not the languages used but the systems built for: operational applications vs analytical data infrastructure.',
-        'Reliable means four things: completes successfully, produces correct output, completes within SLA, and recovers from failures without human intervention.',
+        'Tools change constantly. Learn what problem each category solves — ingestion, storage, processing, orchestration — to build a foundation for learning specific tools; the time required varies.',
+        'Data engineering is an important foundation for reliable data work. Analysts, scientists, and engineers share responsibility for understanding definitions, quality, and downstream needs.',
+        'Data engineers and other software engineers share engineering skills. Their emphasis can differ — analytical data infrastructure versus operational applications is one common distinction, not a strict boundary.',
+        'Reliability includes successful processing, correct output, timeliness, and recovery against agreed objectives. Automated retries and safe replay help, while some failures require alerts and human intervention.',
         'Prior experience in a domain can help you understand its workflows and data, but its relevance depends on the role and does not replace required engineering skills.',
         'Compensation varies by role, location, level, and employer. Use current, comparable employer disclosures rather than unsourced salary ranges or multipliers.',
         'There is no guaranteed path or timeline into a first data-engineering role. Build demonstrable skills, compare them with current postings, and verify cloud and certification terms before investing.',
