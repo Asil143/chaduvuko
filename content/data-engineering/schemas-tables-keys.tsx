@@ -196,10 +196,10 @@ export default function SchemasTablesKeysModule() {
         </Para>
 
         <Para>
-          These are not theoretical problems. They are the root cause of the majority
-          of data quality incidents at real companies. The investigation almost always
-          traces back to a schema design decision made early in the pipeline's life
-          that seemed fine at the time.
+          These are not theoretical problems. Schema design can contribute to data
+          quality incidents alongside ingestion, transformation, source-system and
+          operational failures. An investigation should trace the actual cause rather
+          than assuming every incident started with a schema decision.
         </Para>
 
         <Para>
@@ -255,8 +255,8 @@ export default function SchemasTablesKeysModule() {
           a named collection of database objects (tables, views, functions, sequences)
           that belong together. In the context of a table, schema means the definition
           of the table's structure — its columns, types, and constraints. In the context
-          of a data lake, schema refers to the structure of files as interpreted at
-          read time.
+          of a data lake, schema can describe the structure of stored records or
+          files, whether validated at ingestion or interpreted at read time.
         </Para>
 
         <Para>
@@ -275,10 +275,11 @@ export default function SchemasTablesKeysModule() {
           platforms use multiple schemas deliberately to organise their layers.
         </Para>
 
-        <CodeBox label="Schemas as namespaces — organising a data warehouse in layers">{`-- A Snowflake / PostgreSQL data warehouse organised with schemas:
+        <CodeBox label="Schemas as namespaces — organising PostgreSQL tables in layers">{`-- PostgreSQL example: schemas as layer namespaces.
+-- Other systems, including Snowflake, have their own SQL and storage semantics:
 
 CREATE SCHEMA landing;   -- raw files loaded from sources, not cleaned
-CREATE SCHEMA bronze;    -- partitioned raw data, Parquet format
+CREATE SCHEMA bronze;    -- raw or lightly processed tables
 CREATE SCHEMA silver;    -- cleaned, deduplicated, validated
 CREATE SCHEMA gold;      -- aggregated, business-ready metrics
 CREATE SCHEMA staging;   -- temporary tables for in-progress transformations
@@ -297,8 +298,8 @@ SET search_path = silver, gold, public;
 SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBox>
         <Output>{`Why schema separation matters for data engineering:
   dbt models write to specific schemas defined in dbt_project.yml
-  Access control is granted at schema level (GRANT USAGE ON SCHEMA gold TO analyst_role)
-  Different retention policies per schema (landing: 30 days, gold: permanent)
+  Schema USAGE permits name lookup; table privileges are also needed for access
+  Different datasets can have different documented retention policies
   Pipeline monitoring groups metrics by schema to track each layer's health`}</Output>
 
         <SubTitle>Table-level schema — the structure definition</SubTitle>
@@ -306,7 +307,9 @@ SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBo
         <Para>
           At the table level, a schema is the complete definition of what that table
           contains: every column's name, data type, nullability, default value, and
-          any constraints. This definition is enforced by the database on every write.
+          any constraints. Enforcement depends on the database and constraint type:
+          PostgreSQL enforces these examples, while some warehouses treat particular
+          key constraints as informational.
           Understanding exactly what goes into a table schema — and why each element
           matters — is what separates a data engineer who builds reliable pipelines
           from one who builds fragile ones.
@@ -336,7 +339,7 @@ SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBo
     promo_code      VARCHAR(50)     NULL,
     special_instructions TEXT       NULL,
 
-    -- AUDIT columns — always present in production tables
+    -- EXAMPLE audit columns — choose them to fit the dataset
     created_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     ingested_at     TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
@@ -344,16 +347,16 @@ SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBo
 );`}</CodeBox>
 
         <SubSubTitle>The constraints for the same table, and what each element answers</SubSubTitle>
-        <CodeBox label="The same table's constraints, and the question each element answers">{`ALTER TABLE silver.orders ADD
-    CONSTRAINT pk_orders            PRIMARY KEY (order_id),
-    CONSTRAINT fk_orders_customer   FOREIGN KEY (customer_id)
+        <CodeBox label="The same table's constraints, and the question each element answers">{`        ALTER TABLE silver.orders
+            ADD CONSTRAINT pk_orders            PRIMARY KEY (order_id),
+            ADD CONSTRAINT fk_orders_customer   FOREIGN KEY (customer_id)
                                     REFERENCES silver.customers(customer_id)
                                     ON DELETE RESTRICT,
-    CONSTRAINT fk_orders_restaurant FOREIGN KEY (restaurant_id)
+    ADD CONSTRAINT fk_orders_restaurant FOREIGN KEY (restaurant_id)
                                     REFERENCES silver.restaurants(restaurant_id)
                                     ON DELETE RESTRICT,
-    CONSTRAINT chk_order_amount     CHECK (order_amount > 0),
-    CONSTRAINT chk_delivery_fee     CHECK (delivery_fee >= 0);
+    ADD CONSTRAINT chk_order_amount     CHECK (order_amount > 0),
+    ADD CONSTRAINT chk_delivery_fee     CHECK (delivery_fee >= 0);
 
 -- Each element answers a question:
 --   BIGINT vs INTEGER    → how large can this ID grow?
@@ -364,14 +367,16 @@ SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBo
 --   ON DELETE RESTRICT   → what happens if the referenced row is deleted?`}</CodeBox>
 
         <Callout type="info">
-          <strong>The audit columns rule:</strong> every production table should have
-          at minimum <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created_at</code> and{' '}
-          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated_at</code> timestamps. Add{' '}
+          <strong>The audit columns pattern:</strong> consider{' '}
+          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created_at</code>,{' '}
+          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated_at</code>,{' '}
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>ingested_at</code> and{' '}
-          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>pipeline_run_id</code> to every
-          table in your data platform. These columns are what allow you to answer "when
-          was this record last modified?" and "which pipeline run produced this data?" —
-          questions you will need to answer during every debugging session.
+          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>pipeline_run_id</code> when
+          they answer useful lineage and debugging questions for a dataset.
+          Define whether each timestamp is source event time, source modification time
+          or pipeline time. A PostgreSQL DEFAULT NOW() supplies an insert-time default;
+          it does not automatically update the column on later updates or capture
+          the original event time. Applications or triggers must maintain the intended value.
         </Callout>
       </section>
 
@@ -399,19 +404,20 @@ SELECT * FROM orders;   -- PostgreSQL looks in silver first, then gold`}</CodeBo
 
 INTEGER     4 bytes   -2,147,483,648 to 2,147,483,647 (~2.1 billion)
                       Use: most IDs, counts, quantities
-                      Danger: DoorDash order IDs exceeded 2B — use BIGINT
+                      Danger: a growing sequence can exceed 2.1 billion
 
 BIGINT      8 bytes   -9.2 quintillion to 9.2 quintillion
-                      Use: all auto-increment primary keys, timestamps
+                      Use: high-range auto-increment keys, timestamps
                            as milliseconds, transaction IDs at scale
-                      Safe default for any ID column`}</CodeBox>
+                      Select based on expected range and interoperability`}</CodeBox>
 
         <SubSubTitle>Why FLOAT is wrong for money, and what to use instead</SubSubTitle>
-        <CodeBox label="Floating point vs exact numeric types, and auto-increment">{`FLOATING POINT TYPES (approximate — never use for money):
-  REAL        4 bytes   ~7 significant decimal digits
+        <CodeBox label="Floating point vs exact numeric types, and auto-increment">{`FLOATING POINT TYPES (approximate — avoid for exact monetary amounts):
+  REAL        4 bytes   about 6 decimal digits of precision
   DOUBLE      8 bytes   ~15 significant decimal digits
                         Use: scientific measurements, ML feature values
-                        NEVER use for: money, financial amounts, percentages
+                        Avoid for exact monetary amounts and exact rates;
+                        approximate scientific percentages can use float
                         Reason: 0.1 + 0.2 = 0.30000000000000004 in IEEE 754
 
 EXACT NUMERIC TYPES (use for money):
@@ -419,14 +425,14 @@ EXACT NUMERIC TYPES (use for money):
                         p = total digits, s = digits after decimal point
                         DECIMAL(10, 2) → up to 99,999,999.99
                         DECIMAL(15, 4) → up to 99,999,999,999.9999
-                        Use: ALL monetary values, financial calculations,
-                             tax amounts, exchange rates
-                        Exact arithmetic — 0.1 + 0.2 = 0.3 exactly
+                        Use: monetary values and rates needing decimal precision;
+                             choose precision and scale for the currency and rules
+                        0.1 + 0.2 = 0.3 exactly; division and scale can round
 
 SERIAL / AUTO-INCREMENT (PostgreSQL):
   SERIAL      = INTEGER with auto-increment sequence
   BIGSERIAL   = BIGINT with auto-increment sequence
-  Use BIGSERIAL for all primary keys by default
+  Choose BIGSERIAL, identity, UUID or a business key for the workload
   Note: SERIAL is PostgreSQL-specific; SQL standard uses
         GENERATED ALWAYS AS IDENTITY`}</CodeBox>
 
@@ -437,32 +443,31 @@ SERIAL / AUTO-INCREMENT (PostgreSQL):
               Storage: only uses space for actual content + overhead
               Use: names (VARCHAR(200)), emails (VARCHAR(320)),
                    phone numbers (VARCHAR(20)), status codes (VARCHAR(20))
-              Always specify n — unbounded VARCHAR is a maintenance trap
+              Specify n when a verified business rule requires a length limit
 
 CHAR(n)       Fixed length, always n characters (padded with spaces)
               Use: country codes (CHAR(2)), currency codes (CHAR(3))
               Avoid: most use cases — VARCHAR is almost always better
 
 TEXT          Variable length, no limit
-              Storage: same as VARCHAR in PostgreSQL internally
+              Storage: similar to VARCHAR in PostgreSQL, with implementation limits
               Use: free-form text (notes, descriptions, review text),
                    JSON stored as text, long URLs
-              Never use for: fields where length should be bounded
+              A CHECK constraint can also express a justified length bound
 
 Key rules:
-  Email:      VARCHAR(320)  — RFC 5321 max is 320 chars
+  Email:      VARCHAR(320)  — example application limit, not universal validation
   Phone:      VARCHAR(20)   — international format + formatting chars
   Country:    CHAR(2)       — ISO 3166-1 alpha-2 always exactly 2 chars
-  URL:        TEXT          — can be arbitrarily long
-  Status:     VARCHAR(20)   — short controlled vocabulary
-  Review:     TEXT          — unbounded free text
-  UUID:       UUID or CHAR(36) — always exactly 36 chars with dashes
+  URL:        TEXT          — long values, subject to database and app limits
+  Status:     VARCHAR(20)   — short vocabulary; enforce it separately
+  Review:     TEXT          — free text subject to database and app limits
+  UUID:       UUID or CHAR(36) — canonical dashed text uses 36 characters
 
 The VARCHAR vs TEXT debate in PostgreSQL:
-  In PostgreSQL, VARCHAR(n) and TEXT have identical performance.
-  The only difference is VARCHAR(n) enforces a length limit.
-  Always prefer VARCHAR(n) with a reasonable limit over TEXT
-  for fields where length should be controlled.`}</CodeBox>
+  PostgreSQL documents no general performance advantage for VARCHAR(n)
+  over TEXT; VARCHAR(n) adds a character-length check.
+  Choose a length limit when it expresses a real data contract.`}</CodeBox>
 
         <SubTitle>Date and time types — the most mishandled category</SubTitle>
 
@@ -475,21 +480,23 @@ The VARCHAR vs TEXT debate in PostgreSQL:
 TIME          Time of day only: 20:14:32
               Rarely used alone. Usually combined with date.
 
-TIMESTAMP     Date + time without timezone: 2026-03-17 20:14:32
+TIMESTAMP     Local date + time without timezone: 2026-03-17 20:14:32
               Storage: 8 bytes
-              Use: NEVER for production data that spans timezones
-              Problem: "20:14:32" means nothing without knowing the timezone
-                       A New York user at 8:14 PM is 14:44 UTC
-                       A London user at 8:14 PM is 20:14 UTC
-                       Stored without timezone, these are indistinguishable
+              Use: local wall-clock values whose zone is recorded separately,
+                   such as an appointment tied to a named location
+              Problem: a timestamp alone cannot identify an instant.
+              On 2026-03-17, 20:14 in New York is 00:14 UTC on March 18;
+              20:14 in London is 20:14 UTC on March 17.
+              Stored without a zone, the local values are indistinguishable.
 
 TIMESTAMPTZ   Date + time WITH timezone: 2026-03-17T20:14:32-04:00
 (TIMESTAMP    Storage: 8 bytes (PostgreSQL stores internally as UTC)
-WITH TIME     Use: ALWAYS use for event timestamps in production
-ZONE)         Why: unambiguous, converts to local time at query time,
-                   correct cross-timezone comparisons and sorting
+WITH TIME     Use: event instants with a known offset or timezone
+ZONE)         Why: represents an instant; output uses the session timezone.
+                   PostgreSQL does not retain the input zone name or offset.
 
-THE RULE: always use TIMESTAMPTZ for event timestamps.
+THE RULE: use TIMESTAMPTZ for instants; explicitly choose a reporting timezone.
+          Preserve the original zone separately when business meaning requires it.
           Use DATE when you genuinely only need a calendar date
           (e.g., birth_date, report_date, expiry_date).
 
@@ -498,8 +505,8 @@ INTERVAL      Duration: '3 days', '2 hours 30 minutes', '1 year'
         <Output>{`Common bugs from TIMESTAMP without timezone:
   - Orders from West Coast US users at 11:30 PM appear to be from "the next day"
     when analysed by a European team in UTC
-  - Partition pruning fails: WHERE created_at >= '2026-03-17'
-    evaluates differently in PST vs UTC context
+  - Comparing a timestamp to a date or time-zone-aware value can depend on
+    type conversions and session settings; verify the query plan and boundaries.
   - Daylight saving time transitions produce duplicate or missing hours`}</Output>
 
         <SubTitle>Special types worth knowing</SubTitle>
@@ -512,8 +519,9 @@ INTERVAL      Duration: '3 days', '2 hours 30 minutes', '1 year'
                    order IDs, payment IDs, user IDs at large scale
               Advantage: generated independently by any system,
                          no central sequence required
-              Disadvantage: random UUIDs create index fragmentation
-                            — use UUIDv7 (time-ordered) for better performance
+              Disadvantage: random UUIDs can reduce index locality.
+              Time-ordered UUIDv7 can improve locality for some workloads;
+              check generator and database-version support and benchmark.
 
 BOOLEAN       TRUE / FALSE / NULL
               Storage: 1 byte
@@ -529,7 +537,8 @@ BOOLEAN       TRUE / FALSE / NULL
               Supports: GIN indexes for fast key/value queries
               vs JSON: JSONB parses and stores in binary (faster queries),
                        JSON stores original text (preserves whitespace/key order)
-              Rule: always prefer JSONB over JSON in PostgreSQL
+              Choose JSONB for queryable structure; JSON can preserve original
+              whitespace and key ordering when that behavior is required.
 
 ARRAY         Column containing an array of a specific type
               Example: tags TEXT[], phone_numbers VARCHAR(20)[]
@@ -546,8 +555,9 @@ ENUM          User-defined type with a fixed set of values
         <TryThis>
           Open a table you work with regularly and check two things: are monetary
           columns DECIMAL or FLOAT, and are event-timestamp columns TIMESTAMPTZ or
-          plain TIMESTAMP? Both are silent bugs waiting to surface — one in an
-          aggregation, the other the first time someone in a different timezone queries it.
+          plain TIMESTAMP? Trace the precision and timezone contract end to end;
+          an approximate monetary representation or an undocumented local timestamp
+          can produce subtle reconciliation or reporting problems.
         </TryThis>
       </section>
 
@@ -570,11 +580,11 @@ ENUM          User-defined type with a fixed set of values
 
         <Para>
           A primary key is the column or combination of columns that uniquely identifies
-          each row in a table. Every table should have exactly one primary key. The
-          database enforces two guarantees on a primary key: uniqueness (no two rows
-          can have the same primary key value) and NOT NULL (a row cannot exist without
-          a primary key value). The database automatically creates a unique index on
-          the primary key.
+          each row in a table. A table can have at most one declared primary key;
+          a suitable key is strongly recommended where rows need stable identity.
+          PostgreSQL enforces uniqueness and NOT NULL for a primary key and creates
+          a unique index. Some analytical engines treat declared keys as metadata,
+          while staging or append-only data may instead need a different identity strategy.
         </Para>
 
         <SubSubTitle>Surrogate keys — synthetic, stable, and the usual default</SubSubTitle>
@@ -586,9 +596,9 @@ ENUM          User-defined type with a fixed set of values
   order_id UUID DEFAULT gen_random_uuid() PRIMARY KEY
 
   Advantages:
-    → Stable — never changes even if business data changes
+    → Usually stable when the application preserves it through migrations
     → Simple — single column, always a known type
-    → Efficient — integer PKs are smaller and faster to index than UUIDs
+    → Integer PKs are smaller than UUIDs; actual performance depends on workload
 
   Disadvantages:
     → Meaningless — tells you nothing about the row
@@ -615,18 +625,18 @@ COMPOSITE KEY (multiple columns together):
   Use when: no single column uniquely identifies a row, but a
             combination does. Common in junction/association tables.
 
-RECOMMENDATION: use BIGSERIAL or UUID as surrogate PKs for almost
-everything. Natural keys seem appealing but cause pain when data
-changes. Keep natural keys as UNIQUE constraints, not the PK.`}</CodeBox>
+RECOMMENDATION: consider a surrogate PK plus a UNIQUE business key when
+business identifiers can change. A stable natural or composite key may
+also be appropriate; select the key based on grain and update requirements.`}</CodeBox>
 
         <SubTitle>Foreign Key — the relationship between tables</SubTitle>
 
         <Para>
           A foreign key is a column (or set of columns) in one table that references
-          the primary key of another table. It enforces <strong>referential integrity</strong>:
-          a row in the child table cannot reference a primary key value that does not
-          exist in the parent table. You cannot have an order for a customer who does
-          not exist.
+          a primary or eligible unique key in the same or another table. When enforced,
+          it provides <strong>referential integrity</strong>: a non-null child key
+          must match an eligible parent key. A nullable foreign key can be NULL;
+          add NOT NULL if every order must name an existing customer.
         </Para>
 
         <SubSubTitle>Defining a foreign key, and the ON DELETE / ON UPDATE options</SubSubTitle>
@@ -652,7 +662,8 @@ ON DELETE options — what happens when the parent row is deleted:
   CASCADE     → DELETE all child rows when parent is deleted (dangerous — use carefully)
   SET NULL    → Set foreign key column to NULL when parent deleted (requires nullable FK)
   SET DEFAULT → Set to default value (rare)
-  NO ACTION   → Like RESTRICT but deferred until end of transaction
+  NO ACTION   → Checked immediately by default; a deferrable constraint
+                can postpone checking until later in the transaction
 
 ON UPDATE options — what happens when the parent primary key changes:
   CASCADE     → UPDATE the foreign key value in all child rows automatically
@@ -675,11 +686,13 @@ ON UPDATE options — what happens when the parent primary key changes:
     Constraint forces you to handle the orders first (archive or anonymise)
     before the customer record can be removed
 
-FK in data warehouses (Snowflake, BigQuery):
-  FKs are defined but NOT ENFORCED in most warehouses.
-  They are documentation and query optimizer hints, not runtime checks.
-  Data quality must be enforced by pipeline logic instead.
-  Always add dbt tests for FK relationships in warehouse models.`}</CodeBox>
+FK in data warehouses (check the product and table type):
+  Snowflake standard-table keys and BigQuery PK/FK declarations are not
+  enforced; Snowflake hybrid-table foreign keys are enforced.
+  Informational keys can influence optimization; invalid declarations may
+  produce incorrect results. Validate relationships continuously.
+  dbt relationship tests can detect violations after a test runs; they do
+  not by themselves prevent an invalid write between test runs.`}</CodeBox>
 
         <SubTitle>Unique Key — uniqueness without being the primary key</SubTitle>
 
@@ -693,7 +706,7 @@ FK in data warehouses (Snowflake, BigQuery):
 
         <CodeBox label="Unique keys — when and how to use them">{`-- Table with multiple unique constraints:
 CREATE TABLE silver.customers (
-    customer_id  BIGINT      PRIMARY KEY,           -- PK: auto-increment
+    customer_id  BIGINT      PRIMARY KEY,           -- PK: supplied by the writer
     email        VARCHAR(320) NOT NULL UNIQUE,      -- business key: email must be unique
     phone        VARCHAR(20)  NULL     UNIQUE,      -- optional but unique if present
     external_id  VARCHAR(50)  NOT NULL UNIQUE       -- ID from source system (Shopify etc.)
@@ -714,10 +727,12 @@ USE CASES for unique constraints:
   ✓ (user_id, product_id) in a wishlist table (one wishlist entry per product)
 
 UNIQUE vs PRIMARY KEY:
-  Primary key: exactly one per table, cannot be NULL
-  Unique:      multiple allowed per table, can be NULL (one NULL per column)`}</CodeBox>
+  Primary key: at most one per table; its columns cannot be NULL
+  Unique:      multiple allowed; NULL handling depends on the database.
+               PostgreSQL allows multiple NULLs by default.`}</CodeBox>
         <Output>{`UNIQUE in data engineering pipelines:
-  External IDs from source systems should always have a UNIQUE constraint.
+  Where source IDs are stable and unique at the chosen business grain,
+  enforce or test that grain, including source or tenant scope if needed.
   Without it, a pipeline bug that re-inserts the same record creates duplicates
   that are invisible until someone notices metrics are inflated.
   With the constraint, the duplicate insert fails visibly with an error.`}</Output>
@@ -738,21 +753,21 @@ UNIQUE vs PRIMARY KEY:
           ]}
           keys={['dim', 'natural', 'surrogate']}
           rows={[
-            { dim: 'Definition', natural: 'A column that exists in the real world and uniquely identifies the entity (email, ISBN, SSN last 4)', surrogate: 'A generated identifier with no meaning outside the database (auto-increment integer, UUID)' },
-            { dim: 'Stability', natural: 'Can change — users change email, companies rebrand', surrogate: 'Never changes — it was generated and has no real-world meaning to update' },
-            { dim: 'Join performance', natural: 'Slower — larger values (strings) create bigger, slower indexes', surrogate: 'Faster — integers are small and fast to index and compare' },
+            { dim: 'Definition', natural: 'A domain identifier whose uniqueness is established for the chosen entity and scope, such as a verified ISBN', surrogate: 'A generated identifier with no meaning outside the database (auto-increment integer, UUID)' },
+            { dim: 'Stability', natural: 'Can change — users change email, companies rebrand', surrogate: 'Designed to stay stable; migrations and key management still matter' },
+            { dim: 'Join performance', natural: 'String keys can make indexes larger; benchmark actual joins', surrogate: 'Integer keys are compact; workload and access paths also matter' },
             { dim: 'Readability', natural: 'Self-documenting — you can see what the row represents from the key', surrogate: 'Opaque — "47291" means nothing without looking up the row' },
-            { dim: 'Deduplication', natural: 'Use as deduplication key — same email = same customer', surrogate: 'Cannot deduplicate on its own — need a separate business key column' },
-            { dim: 'Recommended for', natural: 'UNIQUE constraint as business key — alongside a surrogate PK', surrogate: 'PRIMARY KEY on all tables — stable, small, fast' },
+            { dim: 'Deduplication', natural: 'Use only if the business confirms uniqueness, scope and change behavior', surrogate: 'Cannot deduplicate on its own — need a separate business key column' },
+            { dim: 'Recommended for', natural: 'A PK or UNIQUE business key when its contract is suitable', surrogate: 'A stable PK when a generated identity suits the workload' },
           ]}
         />
 
         <Para>
-          The practical recommendation used by most data engineering teams: use a
-          surrogate key (BIGSERIAL or UUID) as the primary key for all tables, and
-          add a UNIQUE constraint on the natural business key column. This gives you
-          the stability and performance of a surrogate PK while still enforcing the
-          uniqueness of the natural key.
+          A common design uses a surrogate key (BIGSERIAL or UUID) as the primary
+          key and a UNIQUE constraint on a verified natural business key. This can
+          provide stable row identity while enforcing business uniqueness. It is not
+          the only valid design: composite keys and scoped uniqueness are useful when
+          they represent the actual grain, such as tenant plus order number.
         </Para>
       </section>
 
@@ -764,17 +779,17 @@ UNIQUE vs PRIMARY KEY:
         <SectionTitle>Constraints — The Rules That Keep Data Honest</SectionTitle>
 
         <Para>
-          A constraint is a rule enforced by the database on every write operation.
-          When a constraint is violated, the database rejects the operation entirely —
-          the row is not written and the transaction is rolled back. Constraints are
-          the database's built-in data quality layer. They are what makes a relational
-          database more trustworthy than a CSV file, which accepts anything.
+          A constraint describes a data rule. Enforcement and timing depend on the
+          database, table type and constraint. PostgreSQL rejects a write that violates
+          an enforced constraint; an error ordinarily leaves the transaction aborted
+          until rollback, unless handled with a savepoint. Deferrable constraints may
+          be checked later. Constraints complement, but do not replace, validation.
         </Para>
 
         <Para>
-          There are five types of constraints. Every data engineer should know all
-          five, understand what each one protects against, and be able to identify
-          which constraint is appropriate for each data quality need.
+          The five common constraint types below are important to data engineering.
+          PostgreSQL also supports exclusion constraints; the exact set differs by
+          engine. Understand what each protects and when it is enforced.
         </Para>
 
         {[
@@ -797,7 +812,7 @@ UNIQUE vs PRIMARY KEY:
           {
             constraint: 'CHECK',
             color: '#f97316',
-            protects: 'Enforces that a column value satisfies a specific boolean condition. Custom validation logic at the database level.',
+            protects: 'An enforced CHECK rejects rows when its condition is FALSE. In PostgreSQL, TRUE or NULL passes, so combine it with NOT NULL when the value is required.',
             example: `CHECK (order_amount > 0)\nCHECK (status IN ('placed','confirmed','delivered','cancelled'))`,
             when: 'Numeric bounds (amount must be positive), categorical values (status must be a known value), date logic (end_date must be after start_date), cross-column relationships.',
             what_breaks: 'Without CHECK on status: a typo in the pipeline ("deliverd" instead of "delivered") is stored silently. Reports grouping by status show an unexpected "deliverd" category with some orders that appear to be in no known status.',
@@ -805,9 +820,9 @@ UNIQUE vs PRIMARY KEY:
           {
             constraint: 'FOREIGN KEY',
             color: '#4285f4',
-            protects: 'Ensures that every value in a foreign key column refers to an existing row in the referenced table. Prevents orphaned records.',
+            protects: 'An enforced foreign key requires non-NULL references to match an eligible parent key. Pair it with NOT NULL if the relationship is mandatory.',
             example: `FOREIGN KEY (customer_id) REFERENCES customers(customer_id) ON DELETE RESTRICT`,
-            when: 'Any column that references another table\'s primary key. Always define FK constraints between tables in an operational database (OLTP). In data warehouses, define them for documentation even if not enforced.',
+            when: 'Use for required relationships where the engine enforces them and the load workflow supports them. If informational, declare only valid relationships and add independent validation.',
             what_breaks: 'Without FK constraint: customer 4201938 is deleted. Their orders remain. Queries joining orders to customers silently drop those orders from results. Metrics show fewer orders than actually occurred.',
           },
           {
@@ -815,7 +830,7 @@ UNIQUE vs PRIMARY KEY:
             color: '#facc15',
             protects: 'Combines NOT NULL and UNIQUE on the designated identifier column. Ensures every row has a unique, non-null identity.',
             example: `order_id BIGINT PRIMARY KEY`,
-            when: 'Every table should have exactly one primary key. No exceptions. A table without a primary key cannot be reliably referenced from other tables or updated/deleted precisely.',
+            when: 'Define a suitable key when the dataset needs stable row identity. Some staging or append-only datasets have a different grain or identity strategy; PostgreSQL permits tables without a declared PK.',
             what_breaks: 'Without PK: two rows can have the same "ID." A CDC pipeline that delivers an UPDATE for order 9284751 cannot identify which row to update — there might be two of them. Both get updated, or neither.',
           },
         ].map((item, i) => (
@@ -861,14 +876,14 @@ UNIQUE vs PRIMARY KEY:
         ))}
 
         <Callout type="warning">
-          <strong>The data warehouse constraint trap:</strong> Snowflake, BigQuery,
-          and Redshift define foreign key, unique, and primary key constraints in
-          their DDL syntax — but do not enforce them at runtime. They are used as
-          hints for the query optimiser, not as data quality enforcement. This means
-          your pipeline can insert duplicate rows, orphaned foreign keys, and NULL
-          primary keys into a data warehouse without any error. In a warehouse, data
-          quality must be enforced by your pipeline code and dbt tests — not by the
-          database.
+          <strong>The data warehouse constraint trap:</strong> Snowflake standard
+          tables do not enforce primary, unique or foreign keys; Snowflake hybrid
+          tables do. BigQuery primary and foreign keys and Redshift primary, unique
+          and foreign keys are informational. NOT NULL behavior is separate:
+          Snowflake and Redshift enforce it. Verify the exact product and table type.
+          Optimizers may rely on declared keys, so incorrect declarations can produce
+          wrong results. Pipeline controls and scheduled dbt tests can validate data,
+          but a test detects violations only when it runs; it is not a write-time constraint.
         </Callout>
 
         <TryThis>
@@ -896,11 +911,10 @@ UNIQUE vs PRIMARY KEY:
 
         <Para>
           As a data engineer you need to understand normalisation because: the
-          operational databases you ingest from are normalised (which is why you
-          need JOINs to get complete data); your Silver layer should be normalised
-          for integrity; and your Gold layer deliberately denormalises for query
-          performance. Knowing when to normalise and when to denormalise is a core
-          skill.
+          operational databases you ingest from may be normalised (which is why you
+          may need JOINs to get complete data); Silver may use normalized or other
+          validated models; and Gold may denormalise for analytical access. Knowing
+          when to normalise and when to denormalise is a core skill.
         </Para>
 
         <SubTitle>The normal forms — intuitive explanation</SubTitle>
@@ -917,10 +931,12 @@ UNIQUE vs PRIMARY KEY:
   → "Emily Johnson" and "emily@example.com" stored 2 times
     If her email changes, must update 2 rows (or more if she orders again)
   → "Punjabi Dhaba" stored 2 times — same duplication problem
-  → "items" column contains multiple values — cannot query individual items
+  → "items" combines multiple values in text — individual items need parsing
 
 FIRST NORMAL FORM (1NF):
-  Rule: each column contains a single atomic value (no lists/arrays in a cell)
+  Teaching rule: each field represents one value in its chosen domain.
+  A comma-separated list is hard to query as individual items.
+  Whether an array is appropriate depends on the domain and access needs.
 
   Fix the "items" column by creating one row per item:
   order_id | customer_name | restaurant_name | item_name
@@ -967,27 +983,27 @@ SECOND NORMAL FORM (2NF):
         <SubTitle>Denormalisation — when to deliberately undo normalisation</SubTitle>
 
         <Para>
-          Normalisation is the right design for operational databases. For analytical
-          databases, it is often the wrong choice. Normalised schemas require JOINs
-          to reconstruct data, and JOINs on large tables in analytical queries are
-          expensive. The Gold layer in a data warehouse is deliberately denormalised —
-          data is pre-joined so analysts can query with simple SELECT statements
-          rather than multi-table JOINs.
+          Normalisation is often useful for operational databases. Analytical
+          databases may use normalized, star, denormalized or other models depending
+          on the workload. Normalised schemas require JOINs to reconstruct data,
+          and JOINs on large tables can be expensive. A Gold layer can be pre-joined
+          or pre-aggregated so analysts can query with simpler SELECT statements.
+          Measure benefits, freshness and maintenance rather than assuming every JOIN is slow.
         </Para>
 
         <SubSubTitle>The normalised query vs the denormalised Gold table it feeds</SubSubTitle>
-        <CodeBox label="Normalised Silver query vs a denormalised Gold table">{`NORMALISED (Silver layer — correct for integrity):
+        <CodeBox label="Normalised Silver query vs a denormalised Gold table">{`        NORMALISED (one possible Silver design):
   To answer "total revenue by restaurant category":
   SELECT r.category, SUM(o.order_amount)
   FROM silver.orders o
-  JOIN silver.restaurants r ON o.restaurant_id = r.id
+  JOIN silver.restaurants r ON o.restaurant_id = r.restaurant_id
   GROUP BY r.category;
   → Requires JOIN on every query execution
 
-DENORMALISED (Gold layer — correct for performance):
+DENORMALISED (one possible Gold design):
   CREATE TABLE gold.daily_order_metrics AS
   SELECT
-    DATE(o.created_at)          AS order_date,
+    DATE(o.created_at AT TIME ZONE 'UTC') AS order_date,
     r.name                      AS restaurant_name,
     r.category                  AS restaurant_category,
     r.city                      AS city,
@@ -995,18 +1011,19 @@ DENORMALISED (Gold layer — correct for performance):
     SUM(o.order_amount)         AS total_revenue,
     AVG(o.order_amount)         AS avg_order_value
   FROM silver.orders o
-  JOIN silver.restaurants r ON o.restaurant_id = r.id
+  JOIN silver.restaurants r ON o.restaurant_id = r.restaurant_id
   GROUP BY 1, 2, 3, 4;
 
   Analyst query: SELECT restaurant_category, SUM(total_revenue)
                  FROM gold.daily_order_metrics
                  WHERE order_date >= '2026-01-01'
                  GROUP BY restaurant_category;
-  → No JOIN. Just reads from one pre-aggregated table. Fast.`}</CodeBox>
-        <Output>{`Trade-off: restaurant_category is now stored once per order in the Gold
-table. If you need to update the category for all restaurants in a city,
-you must rebuild the Gold table. This is correct — Gold tables are rebuilt
-on a schedule. The cost is acceptable for the analytical performance gained.`}</Output>
+  → No JOIN. Reads from one pre-aggregated table; benchmark actual performance.
+  → This example groups by UTC date; use the required business timezone.`}</CodeBox>
+        <Output>{`Trade-off: restaurant_category is stored once per grouped day, restaurant,
+category and city in this Gold table, not once per order. A category change may
+require an incremental correction or rebuild, depending on the history policy.
+Measure refresh cost and query performance for the actual workload.`}</Output>
       </section>
 
       <Divider />
@@ -1016,16 +1033,16 @@ on a schedule. The cost is acceptable for the analytical performance gained.`}</
         <SectionTag text="// Part 07 — Schema Design Patterns" />
         <SectionTitle>Schema Design Patterns Every Data Engineer Must Know</SectionTitle>
 
-        <SubTitle>The audit columns pattern — never skip these</SubTitle>
+        <SubTitle>The audit columns pattern — choose useful lineage fields</SubTitle>
 
         <Para>
-          Every table in every layer of your data platform should have a standard
-          set of audit columns. These columns are not part of the business data —
-          they are metadata about when and how each row was created or modified.
-          They are what make debugging possible.
+          Many tables benefit from a standard set of audit columns. These columns
+          capture metadata about when and how a row was created, modified or
+          processed. Choose the fields and their meanings for the dataset; immutable
+          events, aggregate tables and source snapshots may need different lineage.
         </Para>
 
-        <CodeBox label="Standard audit columns — add to every table">{`-- Minimum audit columns for OLTP source tables:
+        <CodeBox label="Example audit columns — adapt to the dataset">{`-- Possible audit columns for OLTP source tables:
 created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 
@@ -1033,15 +1050,19 @@ updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 ingested_at     TIMESTAMPTZ  NOT NULL DEFAULT NOW()  -- when pipeline ran
 pipeline_run_id UUID         NOT NULL                -- which specific run
 source_system   VARCHAR(50)  NOT NULL                -- which source this came from
-record_hash     CHAR(64)     NULL                    -- SHA-256 of key fields for dedup`}</CodeBox>
+record_hash     CHAR(64)     NULL                    -- SHA-256 of canonical fields
+
+-- DEFAULT NOW() does not maintain updated_at on subsequent updates.
+-- Define the writer or trigger that updates it, and test that behavior.`}</CodeBox>
         <Output>{`Why each one matters:
-created_at:      "When did this event happen in the real world?"
+created_at:      "When was this source record created?" — not necessarily event time
 updated_at:      "When was this record last modified in the source?"
 ingested_at:     "When did our pipeline process this row?"
 pipeline_run_id: "Which pipeline run produced this row?" — when a bug is
                   found: re-run that specific run with a fix
 source_system:   "Which of our 15 data sources did this come from?"
-record_hash:     "Is this an exact duplicate of a row we already have?"
+record_hash:     "Do these canonicalized fields match a previous fingerprint?"
+                  Confirm equality and business grain; hashes alone are not proof.
 
 The difference between created_at and ingested_at:
   An order was placed at 2026-03-17 20:14:32 (created_at)
@@ -1083,10 +1104,11 @@ SELECT * FROM silver.orders WHERE is_deleted = FALSE;
           changing types, renaming fields — maintain a versioned schema approach.
           Instead of breaking your pipeline every time the source changes, store
           the schema version alongside each batch of data and handle multiple
-          schema versions explicitly in your transformation code.
+          schema versions explicitly in your transformation code. Handle unknown
+          versions explicitly instead of silently turning their values into NULL.
         </Para>
 
-        <CodeBox label="Versioned schema tracking — surviving upstream schema changes">{`-- Landing zone table with schema version tracking:
+        <CodeBox label="Versioned schema tracking — schematic PostgreSQL/dbt example">{`-- Landing zone table with schema version tracking:
 CREATE TABLE landing.orders_raw (
     batch_id        UUID        NOT NULL,
     schema_version  VARCHAR(10) NOT NULL,  -- "v1", "v2", "v3"
@@ -1108,8 +1130,8 @@ SELECT
         WHEN 'v1' THEN NULL                                -- didn't exist in v1
         WHEN 'v2' THEN (raw_payload->>'delivery_fee')::DECIMAL(6,2)
         WHEN 'v3' THEN (raw_payload->>'delivery_fee')::DECIMAL(6,2)
-    END AS delivery_fee,
-    ...
+    END AS delivery_fee
+    -- Additional fields omitted; reject unknown schema versions separately.
 FROM landing.orders_raw;`}</CodeBox>
         <Output>{`Benefits:
   → New source schema version? Add a new CASE branch.
@@ -1134,23 +1156,23 @@ FROM landing.orders_raw;`}</CodeBox>
         {[
           {
             wrong: '"FLOAT is fine for money as long as you\'re careful to round the results"',
-            right: 'Part 03 is explicit that this is a correctness problem, not a style preference — IEEE 754 floating point cannot represent most decimal fractions exactly, and the error compounds across aggregation before any rounding happens. DECIMAL performs exact decimal arithmetic; rounding a FLOAT after the fact does not recover precision already lost.',
+            right: 'IEEE 754 floating point cannot represent many decimal fractions exactly, and aggregation can accumulate approximation error. Decimal or integer minor units are suitable for exact monetary amounts, with explicit scale and rounding rules. Rounding a FLOAT after the fact cannot reliably recover precision already lost.',
           },
           {
             wrong: '"A foreign key constraint in a Snowflake or BigQuery table means the database enforces it, same as PostgreSQL"',
-            right: 'Part 04\'s foreign key section and Part 05\'s warehouse Callout are both explicit that Snowflake, BigQuery, and Redshift define FK/UNIQUE/PK constraints purely as documentation and query-optimiser hints — they are never enforced at runtime. dbt relationship tests are the actual enforcement layer in a warehouse.',
+            right: 'Check the exact product and table type: BigQuery PK/FK and Snowflake standard-table keys are informational, while Snowflake hybrid-table keys are enforced. dbt relationship tests detect violations when run; they are not write-time enforcement.',
           },
           {
             wrong: '"A table doesn\'t strictly need a primary key if the pipeline never updates existing rows"',
-            right: 'Part 04\'s primary key section and this lesson\'s Error Library both show the problem isn\'t update targeting alone — without a PK, duplicate inserts from pipeline reruns are invisible, and any JOIN from another table produces silent fan-out the moment the same ID appears twice.',
+            right: 'A declared primary key is not mandatory for every table, but identify the business grain and protect it where needed. Duplicate inserts can inflate joins and metrics; an enforced key or suitable validation and reconciliation can detect or prevent the relevant problem.',
           },
           {
             wrong: '"3NF is the correct design everywhere — denormalising is just cutting corners"',
-            right: 'Part 06 is explicit that normalisation and denormalisation are both correct, in different layers: 3NF is right for OLTP and Silver, but Gold is deliberately denormalised because analysts running ad-hoc queries against multi-table JOINs is a real performance cost, not a style issue.',
+            right: 'Normalisation and denormalisation both have legitimate uses. Silver and Gold can use different models depending on their grain, history, workload, freshness and maintenance requirements; benchmark joins instead of treating layer names as rules.',
           },
           {
             wrong: '"TIMESTAMP and TIMESTAMPTZ are interchangeable as long as the whole company is in one timezone"',
-            right: 'Part 03\'s date/time section and Part 08\'s Real World review both show this breaks the moment a report crosses a DST boundary or a single BI client\'s session timezone differs from the server\'s — the ambiguity is baked into the stored value itself, not something "being careful" about timezones can fix after the fact.',
+            right: 'A timestamp without timezone does not identify an instant on its own; its documented source zone and DST rules matter. TIMESTAMPTZ represents an instant but reporting dates still depend on the timezone selected for the query.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1213,22 +1235,25 @@ FROM landing.orders_raw;`}</CodeBox>
           </Para>
 
           <Para>
-            <strong>Problem 2 — FLOAT for money:</strong> <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>amount FLOAT</code> will
-            silently accumulate floating point precision errors in financial calculations.
+            <strong>Problem 2 — FLOAT for money:</strong> <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>amount FLOAT</code> can
+            introduce floating point approximation errors in financial calculations.
             $349.99 stored as FLOAT may be retrieved as 349.99000000000001.
-            Aggregation of thousands of such values will produce reconciliation failures
-            against the payment processor's exact totals. Must be DECIMAL(10,2).
+            Aggregation can differ from the payment processor's exact totals.
+            Use an appropriately sized decimal or integer minor units, with the
+            currency's scale and rounding policy explicitly defined.
           </Para>
 
           <Para>
             <strong>Problem 3 — TIMESTAMP without timezone:</strong> Both <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created</code> and{' '}
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated</code> are TIMESTAMP (no timezone).
             This company serves customers across every US timezone, and the headquarters
-            is on the West Coast in PST (UTC-8). When a report counts "orders placed today" using{' '}
+            is on the West Coast, which uses Pacific time with seasonal DST. When a report counts "orders placed today" using{' '}
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>WHERE DATE(created) = CURRENT_DATE</code>,
-            the result changes depending on whether the query runs in PST or UTC context.
-            Late-night orders (10 PM–12 AM PST) appear on the wrong date in UTC analysis.
-            Must be TIMESTAMPTZ.
+            the session's CURRENT_DATE can differ between Pacific time and UTC.
+            The cast of the stored timestamp itself does not convert it to another
+            timezone. Late-night local orders can belong to the next UTC date; decide
+            which business date the report needs. For instants, migrate to TIMESTAMPTZ
+            only after identifying each source timezone and addressing DST ambiguity.
           </Para>
 
           <Para>
@@ -1244,7 +1269,7 @@ FROM landing.orders_raw;`}</CodeBox>
             <strong>Your rewritten schema:</strong>
           </Para>
 
-          <CodeBox label="Corrected schema — every problem fixed">{`CREATE TABLE silver.orders (
+          <CodeBox label="Proposed schema — constraints and explicit types">{`CREATE TABLE silver.orders (
     order_id        BIGINT          NOT NULL,
     customer_id     BIGINT          NOT NULL,
     restaurant_id   INTEGER         NOT NULL,
@@ -1267,11 +1292,11 @@ FROM landing.orders_raw;`}</CodeBox>
 );`}</CodeBox>
 
           <Para>
-            Changes made: added PRIMARY KEY, changed FLOAT to DECIMAL, changed
-            TIMESTAMP to TIMESTAMPTZ, added NOT NULL to all required columns, added
-            CHECK constraint on status, added CHECK on order_amount, renamed columns
-            to be descriptive and consistent, added audit columns. Six changes.
-            Every one of them prevents a real data quality bug.
+            This proposed new schema adds a PRIMARY KEY, uses DECIMAL and TIMESTAMPTZ,
+            adds NOT NULL and CHECK constraints, renames columns and adds lineage fields.
+            Before migrating existing data, validate duplicates, NULLs, decimal precision,
+            source timezone and downstream compatibility. These controls reduce specific
+            risks but do not by themselves guarantee correct business data.
           </Para>
         </div>
       </section>
@@ -1286,55 +1311,55 @@ FROM landing.orders_raw;`}</CodeBox>
         {[
           {
             q: 'Q1. What is referential integrity and why is it important for data pipelines?',
-            a: `Referential integrity is the guarantee that every foreign key value in a child table corresponds to an existing row in the parent table. It is enforced by foreign key constraints and means that relationships between tables are always valid — an order cannot reference a customer who does not exist.
+            a: `Referential integrity means that an enforced non-NULL foreign key in a child table corresponds to an eligible key in the parent table. A nullable FK can be NULL; add NOT NULL if every order must reference a customer. Enforcement depends on the database and table type.
 
 For data pipelines, referential integrity is important in two directions. First, it protects data quality in OLTP source systems: without foreign key constraints, application bugs can create orphaned records — orders with no corresponding customer, payments with no corresponding order. These orphaned records cause problems when you ingest the data because JOINs that expect every foreign key to have a match silently drop the orphaned rows from the result.
 
-Second, it affects how you design your ingestion pipelines. When loading data into your data warehouse or data lake, you must consider load order. If you load orders before loading the referenced customers, any FK constraint on customer_id will reject the orders. The correct approach is to load parent tables before child tables — customers before orders, restaurants before order_items — and to implement retry logic for the rare cases where the ordering creates temporary gaps.
+Second, it affects how you design ingestion pipelines. Where FKs are enforced immediately, loading an order before its customer may fail. One approach is to load parents first — customers before orders, restaurants before dependent records — and handle late arrivals with retries or quarantine. A deferrable constraint can support different ordering within a transaction. Where a warehouse key is informational, a separate publication check is needed.
 
-In data warehouses like Snowflake and BigQuery, FK constraints are defined but not enforced at runtime. This means orphaned records in your warehouse will not cause errors — they will silently produce wrong JOIN results. This is why dbt relationship tests are essential: they perform the referential integrity check that the warehouse engine does not.`,
+In Snowflake standard tables and BigQuery, declared foreign keys are not enforced. Snowflake hybrid tables enforce them. Orphans can cause inner joins to exclude records, and optimizers may trust informational constraints. dbt relationship tests can detect violations when they run; prevention also requires appropriate ingestion and publication controls.`,
           },
           {
             q: 'Q2. Why should you never use FLOAT for monetary values in a database?',
             a: `Floating point numbers (FLOAT, REAL, DOUBLE PRECISION) use binary fractions to approximate decimal values. The IEEE 754 floating point standard stores numbers as a binary mantissa and exponent — and most decimal fractions cannot be represented exactly in binary. The decimal value 0.1 is stored as an infinite repeating binary fraction, approximated to the nearest representable value.
 
-When you store monetary amounts as FLOAT and then perform arithmetic, these small approximation errors accumulate. A single $349.99 stored as FLOAT might be retrieved as 349.99000000000000426... Aggregating thousands of such values produces a total that differs from the true total by fractions of a cent. This difference grows as transaction volume grows.
+When you store monetary amounts as FLOAT and then perform arithmetic, small approximation errors can accumulate or offset each other. A single $349.99 stored as FLOAT might have an underlying approximation even when displayed as 349.99. Aggregation may differ from an exact total; its direction and magnitude depend on values, operations and rounding.
 
 In regulated financial contexts — payment reconciliation, tax calculations, settlement reports — even a one-cent discrepancy can trigger a compliance investigation. The reconciliation system compares the database total against the payment gateway's exact total, they do not match, and hours are spent investigating a problem that was caused by a type choice made on day one.
 
-The correct type for all monetary values is DECIMAL(p, s) — also called NUMERIC — where p is the total number of digits and s is the number of digits after the decimal point. DECIMAL stores values as exact decimal numbers. 0.1 + 0.2 = exactly 0.3 in DECIMAL arithmetic. For US dollars, DECIMAL(12, 2) handles amounts up to $9,999,999,999.99. For values stored in cents (the most robust approach), use BIGINT.`,
+An appropriate DECIMAL(p, s), also called NUMERIC, or integer minor units can represent exact monetary values. Here p is precision and s is scale; define rounding, overflow and currency rules. DECIMAL 0.1 + 0.2 is exactly 0.3, though division or assignment to a fixed scale can round. DECIMAL(12, 2) handles values up to $9,999,999,999.99. BIGINT cents are one option when the currency and application use cents.`,
           },
           {
             q: 'Q3. What is the difference between a primary key and a unique key?',
             a: `Both a primary key and a unique key enforce that no two rows have the same value in the constrained column or columns. They differ in three important ways.
 
-A table can have exactly one primary key, but multiple unique keys. The primary key is the table's canonical identifier — the key used by other tables' foreign keys to reference this table. Unique keys are additional uniqueness constraints on other columns.
+A table can have at most one primary key, but multiple unique keys. The primary key is a designated identifier. PostgreSQL foreign keys can reference an eligible unique key as well; exact rules differ by engine.
 
 A primary key cannot contain NULL. A nullable UNIQUE column follows its database's NULL uniqueness rules. PostgreSQL ordinarily permits multiple NULLs; NULLS NOT DISTINCT treats them as equal. Test the target engine rather than assuming a universal rule.
 
-Both create an index automatically, so lookup performance is similar.
+In PostgreSQL, both create a unique B-tree index automatically. Index creation and lookup performance are engine- and workload-dependent.
 
-In practice, a well-designed table uses a surrogate primary key (an auto-generated BIGSERIAL or UUID) as the PK for stability and simplicity, and a unique constraint on the natural business key (email, external_id, phone) for business logic enforcement. This combination gives you both the stable, foreign-key-friendly surrogate PK and the deduplication guarantee of the natural key.`,
+One common design uses a surrogate primary key (BIGSERIAL or UUID) and a unique constraint on a verified natural business key. Include tenant or source scope where required, and verify whether email, external ID or phone is actually unique and stable. A suitable natural or composite PK is another option.`,
           },
           {
             q: 'Q4. What is normalisation and when would you deliberately denormalise in a data platform?',
             a: `Normalisation is the process of organising data into tables that each represent a single entity, with each non-key column depending directly on the primary key of its table. The goal is to store each fact in exactly one place, eliminating redundancy and the update anomalies it causes. In a normalised schema, updating a customer's name requires updating exactly one row in the customers table — not hundreds of rows wherever that customer's name was stored.
 
-The three most commonly referenced normal forms are: 1NF (atomic values — no lists in a cell), 2NF (every column depends on the entire composite key), and 3NF (every column depends directly on the primary key, not transitively through another column). For operational databases and the Silver layer of a data platform, 3NF is the target.
+The three commonly referenced normal forms are introduced here as: 1NF (values treated as atomic for the chosen domain), 2NF (no partial dependency of a non-key attribute on a candidate key), and 3NF (no inappropriate transitive dependency on a key). These are teaching summaries; formal definitions consider all candidate keys. Choose the model for the workload rather than requiring 3NF in every Silver layer.
 
 I would deliberately denormalise in the Gold layer of a data warehouse or data lake. Analysts writing ad-hoc queries should not need to JOIN eight tables to answer a simple business question. Pre-joining the most commonly needed dimensions into a wide, flat table — what data modelling calls a "one big table" or a denormalised fact — makes analyst queries simpler, faster, and less error-prone.
 
-The specific trade-offs of denormalisation are: data is duplicated (restaurant_category appears once per order in the Gold table, not once per restaurant in a dimension table), updates require rebuilding the Gold table rather than a single row update, and the table can be significantly wider. These are all acceptable trade-offs in a read-heavy analytical layer that is rebuilt on a schedule rather than updated row-by-row.`,
+The specific trade-offs of denormalisation include duplicated attributes, refresh or incremental-update work, potentially wider tables, freshness and historical interpretation. In the example above, restaurant_category appears once per grouped day, restaurant, category and city, not once per order. Evaluate those costs against query and usability benefits.`,
           },
           {
             q: 'Q5. You inherit a table with no constraints — no primary key, no NOT NULL, no foreign keys. What are the three most important things you would add first and why?',
             a: `If I inherited a table with no constraints, I would add them in this priority order based on the severity of the data quality problems each one prevents.
 
-First, a primary key. Without a primary key, there is no reliable way to identify a specific row, UPDATE operations can affect the wrong rows if duplicates exist, JOINs from other tables produce fan-out if the same ID appears multiple times, and CDC updates have no row to target. Adding a primary key first ensures row identity. If an auto-increment ID already exists but is not declared as PK, declare it: ALTER TABLE orders ADD PRIMARY KEY (order_id). If duplicates already exist, they must be resolved before the constraint can be added.
+First, identify the actual row and business grain and consider a primary key. Without a reliable unique identifier, UPDATEs, JOINs and CDC can target the wrong rows or fan out. For a PostgreSQL table where order_id is the correct key and contains no duplicates or NULLs, ALTER TABLE orders ADD PRIMARY KEY (order_id) enforces that identity. Resolve existing violations and assess locking before applying it; a different key or enforcement strategy may fit another system.
 
 Second, NOT NULL on all columns that should never be empty. These are the foreign key columns (customer_id, restaurant_id) and the core business fields (order_amount, created_at). NULL values in foreign key columns cause JOINs to silently drop rows. NULL values in amount cause SUM to return wrong totals. NULL values in timestamps make time-based analysis unreliable. The impact of missing NOT NULL constraints is usually not visible until metrics are questioned, making it particularly dangerous.
 
-Third, DECIMAL type correction if financial amounts are stored as FLOAT. The float-to-decimal migration is the most technically complex of the three changes — it requires: adding a new DECIMAL column, backfilling with ROUND(old_float_column::DECIMAL, 2), swapping the columns, and dropping the old float column. Doing this before large amounts of float data accumulates is far easier than after. A table with 10 million rows of FLOAT monetary data that has been used in financial reports is very difficult to migrate cleanly.`,
+Third, evaluate a DECIMAL type correction if financial amounts are stored as FLOAT. A migration can add a new decimal column, backfill using an approved currency-specific rounding rule, reconcile against authoritative transaction records, compare reports, then switch consumers with a rollback plan. ROUND(old_float_column::DECIMAL, 2) is only an illustration for a two-decimal policy: it cannot recover precision already lost and is not suitable for every currency. Keep the original until reconciliation and retention requirements are satisfied.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1361,23 +1386,23 @@ Third, DECIMAL type correction if financial amounts are stored as FLOAT. The flo
         {[
           {
             q: 'Storing money as FLOAT "because it\'s just easier" than dealing with DECIMAL precision arguments',
-            a: 'Part 03 and this lesson\'s Error Library both show where this ends: reconciliation reports disagree with the payment processor by fractions of a cent that grow with transaction volume, and the root cause traces back to a type choice from day one. Default to DECIMAL(p,s) for every monetary column — there is no scenario in this lesson where FLOAT is the right call for money.',
+            a: 'Approximation can make reconciliation differ from an authoritative payment total; the size and direction of the error depend on the operations. Choose DECIMAL(p,s) or integer minor units with an appropriate range, currency scale and explicit rounding policy for exact monetary amounts.',
           },
           {
             q: 'Skipping NOT NULL because "the application already validates required fields"',
             a: 'Part 05\'s constraint table and this lesson\'s Error Library both show the gap: a pipeline bug, not the application, is what actually inserts the NULL — and SUM/AVG silently exclude those NULL rows rather than erroring, so the metric looks plausible while quietly being wrong. Database-level NOT NULL catches what pipeline code alone cannot.',
           },
           {
-            q: 'Choosing a natural key like email as the primary key instead of a surrogate key',
-            a: 'Part 04\'s natural-vs-surrogate comparison is explicit about the failure mode: a natural key can change (a user changes their email), which cascades an update through every foreign key referencing it. Part 04\'s recommendation — surrogate PK plus a UNIQUE constraint on the natural key — gets the stability and the deduplication guarantee without the cascade risk.',
+            q: 'Choosing a natural key like email without checking its stability and uniqueness',
+            a: 'A natural key can change, such as when a user changes email; the effect on references depends on the FK action and application. A surrogate PK plus a validated UNIQUE business key is one option. Stable natural and composite keys can also be appropriate.',
           },
           {
             q: 'Assuming a foreign key constraint declared in a Snowflake or BigQuery table is actually enforced',
-            a: 'Part 05\'s warehouse Callout and this lesson\'s Error Library are both direct: cloud warehouse FK/UNIQUE/PK constraints are documentation and optimiser hints only. A pipeline can insert orphaned foreign keys or duplicate "primary keys" with zero errors. dbt relationship and unique tests are the actual enforcement layer — the DDL constraint alone gives false confidence.',
+            a: 'Snowflake standard tables and BigQuery do not enforce the specified keys, while Snowflake hybrid tables do. Verify each product and table type; declared keys may affect optimization. dbt tests detect problems when run, so add controls that prevent or quarantine invalid publication where needed.',
           },
           {
             q: 'Treating audit columns (ingested_at, pipeline_run_id) as unnecessary overhead since they aren\'t business data',
-            a: 'Part 07 is explicit that these columns exist to answer exactly the two questions asked in every debugging session: "when did our pipeline touch this row?" and "which run produced it?" Skipping them doesn\'t save meaningful storage — it removes the only reliable way to trace a bad row back to the run that created it.',
+            a: 'Fields such as ingested_at and pipeline_run_id can help answer when a pipeline processed a record and which run produced it. Other lineage mechanisms may also provide this information; select and maintain fields that fit the dataset.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1401,27 +1426,27 @@ Third, DECIMAL type correction if financial amounts are stored as FLOAT. The flo
           {
             error: `ERROR: insert or update on table "orders" violates foreign key constraint "fk_orders_customer" — Key (customer_id)=(4201938) is not present in table "customers"`,
             cause: 'The pipeline is loading orders before loading the customers they reference, or a customer record was deleted before its associated orders were handled. The foreign key constraint is doing exactly what it is designed to do — preventing orphaned records from entering the database.',
-            fix: 'Ensure load order in the pipeline: customers must be fully loaded before orders. Add this as an explicit dependency in your Airflow DAG or dbt model dependency graph. If the customer genuinely no longer exists (GDPR deletion), handle the order before deleting the customer: either anonymise (set customer_id to a special "deleted customer" placeholder) or archive the order record. Never set ON DELETE CASCADE on financial data — it will silently delete records you did not intend to lose.',
+            fix: 'Ensure required parent keys exist before committing dependent orders, or use a supported deferred-constraint design. Record dependencies in the orchestration graph and handle late arrivals. For deletion requests, follow an approved retention and privacy process; a placeholder or archive is not automatically anonymization or compliance. Review ON DELETE actions carefully, especially for financial records.',
           },
           {
             error: `psycopg2.errors.UniqueViolation: duplicate key value violates unique constraint "pk_orders" — Key (order_id)=(9284751) already exists`,
             cause: 'The pipeline is attempting to INSERT a record that already exists in the table. This happens when a pipeline is rerun after a partial failure — some records were already inserted in the first run, and the rerun tries to insert them again.',
-            fix: 'Make the pipeline idempotent using upsert (INSERT ... ON CONFLICT DO UPDATE) instead of plain INSERT: INSERT INTO silver.orders (order_id, ...) VALUES (...) ON CONFLICT (order_id) DO UPDATE SET updated_at = EXCLUDED.updated_at, status = EXCLUDED.status. This safely updates existing records instead of failing. Alternatively use INSERT ... ON CONFLICT DO NOTHING to skip duplicates without updating. The choice depends on whether you want the latest version or the first version to win.',
+            fix: 'Design an idempotent write using the correct business key, source version and ordering rules. PostgreSQL INSERT ... ON CONFLICT DO UPDATE or DO NOTHING can help, but an unconditional update may overwrite newer data with an older retry. Decide how late events and duplicates are handled; test retries and stale updates explicitly.',
           },
           {
             error: `DataError: numeric field overflow — A field with precision 10, scale 2 must round to an absolute value less than 10^8`,
             cause: 'A value being inserted into a DECIMAL(10,2) column exceeds the column\'s defined range. DECIMAL(10,2) stores up to 99,999,999.99 — any value with more than 8 digits before the decimal point causes this error. This typically happens when a large order amount or a currency conversion produces a value outside the expected range.',
-            fix: 'Increase the precision: ALTER TABLE orders ALTER COLUMN order_amount TYPE DECIMAL(14,2). DECIMAL(14,2) allows up to 999,999,999,999.99. Review whether the original precision was set too conservatively for the actual data range. Before the migration, check the maximum value in the existing data: SELECT MAX(order_amount) FROM orders. Set the new precision to at least 2× the maximum observed value to accommodate future growth.',
+            fix: 'Investigate the input, including whether the rounded value exceeds the limit, before increasing precision. For example, ALTER TABLE orders ALTER COLUMN order_amount TYPE DECIMAL(14,2) allows up to 999,999,999,999.99. Check both minimum and maximum, currency scale and expected growth; choose a range from documented requirements and assess lock, rewrite and downstream compatibility before migration.',
           },
           {
             error: `Unexpected NULL values in order_amount — SUM(order_amount) returns less revenue than expected, COUNT(*) vs COUNT(order_amount) differ`,
-            cause: 'The order_amount column does not have a NOT NULL constraint, and a pipeline bug has inserted rows with NULL in order_amount. SUM() and AVG() ignore NULL values — so aggregations produce lower results than the true total. COUNT(*) counts all rows including those with NULL amounts; COUNT(order_amount) counts only rows with non-NULL amounts. The discrepancy between the two reveals the extent of the NULL contamination.',
+            cause: 'The order_amount column does not have a NOT NULL constraint, and a pipeline bug has inserted rows with NULL in order_amount. SUM() and AVG() ignore NULL values, so the results omit unknown amounts and may differ from the true totals. COUNT(*) counts all rows; COUNT(order_amount) counts only non-NULL amounts. Their difference reveals the number of missing amounts.',
             fix: 'Immediate: quantify the damage: SELECT COUNT(*) - COUNT(order_amount) AS null_count FROM orders. Investigate which pipeline run introduced the NULLs using ingested_at and pipeline_run_id. Correct the NULL rows if the original amount can be recovered from the source system, or mark them as invalid records. Long-term: add NOT NULL to the column: ALTER TABLE orders ALTER COLUMN order_amount SET NOT NULL. This prevents future NULLs but will fail if NULL rows already exist — fix the existing NULLs first.',
           },
           {
             error: `Wrong date grouping — "orders placed today" report shows different totals depending on which analyst runs it`,
-            cause: 'The created_at column is TIMESTAMP (without timezone), and different analysts\' SQL clients or BI tools are configured with different timezone settings. A query like WHERE DATE(created_at) = CURRENT_DATE evaluates CURRENT_DATE in the session\'s local timezone. An analyst in PST sees different results from one in UTC because PST is 8 hours behind UTC — orders placed after 4 PM PST already fall on the next calendar day in UTC, so the two teams can disagree about which day an order belongs to.',
-            fix: 'Migrate the column to TIMESTAMPTZ: ALTER TABLE orders ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE \'America/New_York\'. This stores all timestamps as UTC internally and converts to local time at query time based on the session timezone. Set a standard session timezone for all BI tool connections. For all new tables, always define event timestamps as TIMESTAMPTZ from the start — retrofitting timezone information into an existing TIMESTAMP column is possible but requires knowing the original timezone of each record.',
+            cause: 'The created_at column is TIMESTAMP without timezone, while CURRENT_DATE depends on the session timezone. DATE(created_at) extracts its stored calendar date without converting it; CURRENT_DATE can differ across sessions. A Pacific local event after 4 PM in standard time or 5 PM in daylight time falls on the next UTC date, so reporting must explicitly define the intended business timezone.',
+            fix: 'First identify the original timezone of each record and the intended reporting timezone. If every value is known to be New York local time, an illustrative conversion is ALTER TABLE orders ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE \'America/New_York\'. Resolve ambiguous or nonexistent DST local times using source evidence; mixed or unknown zones cannot safely use one assumption. Test a backfill and report boundaries before cutover. PostgreSQL stores the instant in UTC and displays it in the session timezone; preserve the original zone separately if needed.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1486,20 +1511,52 @@ except sqlite3.IntegrityError:
           <p>The surrogate ID uniquely identifies a stored row, not necessarily a business fact. Two generated IDs can represent the same order and double revenue. Retain a uniqueness check or constraint at the business grain. Decide whether updates overwrite current state or create versioned history; each requires a different key.</p>
           <p>Soft deletion records an application state but does not itself remove personal data. Physical deletion, archival and restoration behavior must follow the dataset's actual retention policy.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://www.postgresql.org/docs/current/ddl-constraints.html">PostgreSQL constraints</a>.</p>
+        <h3>PostgreSQL lab: NULL checks and out-of-order retries</h3>
+        <p>Run this self-contained example in a disposable PostgreSQL session. It uses temporary tables and rolls back its changes. The first table shows that CHECK accepts an unknown result and that ordinary UNIQUE allows multiple NULLs. The second protects the current order from an older retry using a source version.</p>
+        <WorkshopCode language="sql">{`BEGIN;
+
+CREATE TEMP TABLE lab_checks (
+  amount NUMERIC CHECK (amount > 0),
+  external_id TEXT UNIQUE
+) ON COMMIT DROP;
+INSERT INTO lab_checks VALUES (NULL, NULL), (NULL, NULL), (10, 'A');
+SELECT COUNT(*) AS accepted_rows FROM lab_checks;
+
+CREATE TEMP TABLE lab_orders (
+  order_id BIGINT PRIMARY KEY,
+  status TEXT NOT NULL,
+  source_version INTEGER NOT NULL
+) ON COMMIT DROP;
+INSERT INTO lab_orders VALUES (1, 'preparing', 3);
+
+-- A late replay must not overwrite version 3 with version 2.
+INSERT INTO lab_orders VALUES (1, 'confirmed', 2)
+ON CONFLICT (order_id) DO UPDATE
+SET status = EXCLUDED.status, source_version = EXCLUDED.source_version
+WHERE EXCLUDED.source_version > lab_orders.source_version;
+
+-- A newer version is eligible for the update.
+INSERT INTO lab_orders VALUES (1, 'delivered', 4)
+ON CONFLICT (order_id) DO UPDATE
+SET status = EXCLUDED.status, source_version = EXCLUDED.source_version
+WHERE EXCLUDED.source_version > lab_orders.source_version;
+SELECT order_id, status, source_version FROM lab_orders;
+ROLLBACK;`}</WorkshopCode>
+        <p>Expected: the first query returns 3 accepted rows; the second returns order 1, delivered, version 4. To require an amount, add NOT NULL as well as CHECK. This version comparison assumes the source provides a trustworthy ordering per order; handle equal-version conflicts, deletes and concurrent writers according to the source contract. A deduplication key and a conflict clause alone do not guarantee an entire pipeline is idempotent.</p>
+        <p>References: <a href="https://www.postgresql.org/docs/16/ddl-constraints.html">PostgreSQL constraints</a>, <a href="https://www.postgresql.org/docs/16/datatype-datetime.html">PostgreSQL date/time types</a>, <a href="https://docs.snowflake.com/en/sql-reference/constraints-overview">Snowflake constraints</a>, and <a href="https://cloud.google.com/bigquery/docs/primary-foreign-keys">BigQuery primary and foreign keys</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'A schema at the database level is a namespace that groups related tables. Data platforms use schemas to organise layers: landing, bronze, silver, gold. Schema-level access control (GRANT ON SCHEMA) is how you control who can access each layer.',
-        'Every column\'s data type is a real decision. BIGINT for all IDs (INTEGER overflows at 2.1 billion). DECIMAL(10,2) for all money (FLOAT accumulates precision errors in financial calculations). TIMESTAMPTZ for all event timestamps (TIMESTAMP without timezone produces wrong results across timezones). VARCHAR(n) with a limit for bounded text.',
-        'NEVER use FLOAT for monetary values. Floating point arithmetic cannot represent most decimal fractions exactly. 0.1 + 0.2 = 0.30000000000000004 in IEEE 754. Use DECIMAL(p,s) — it performs exact decimal arithmetic. This is not a style preference, it is a correctness requirement for financial data.',
-        'ALWAYS use TIMESTAMPTZ (TIMESTAMP WITH TIME ZONE) for event timestamps. TIMESTAMP without timezone is ambiguous — "20:14:32" means different things in PST and UTC. TIMESTAMPTZ stores as UTC internally and converts to local time at query time, producing correct results regardless of session timezone.',
-        'Every table must have a primary key. No exceptions. Without a primary key, rows cannot be uniquely identified, updates may affect the wrong rows, JOINs produce fan-out on duplicates, and CDC updates have no reliable target.',
-        'Foreign key constraints enforce referential integrity — preventing orphaned records. In OLTP databases they are enforced at runtime. In data warehouses (Snowflake, BigQuery) they are defined but NOT enforced — use dbt relationship tests instead.',
-        'The five constraint types and what each protects: NOT NULL (prevents missing required values), UNIQUE (prevents duplicates), CHECK (enforces valid values and ranges), FOREIGN KEY (prevents orphaned references), PRIMARY KEY (combines NOT NULL and UNIQUE for the row identifier).',
-        'Every production table should have audit columns: created_at, updated_at, ingested_at, and pipeline_run_id. These columns answer the two questions you will ask in every debugging session: "when did this happen?" and "which pipeline run produced this data?"',
-        'Normalisation (3NF) is correct for OLTP source tables and the Silver layer — each fact stored once, relationships via foreign keys. Denormalisation is correct for the Gold layer — pre-joined, wide, flat tables that analysts can query without complex JOINs.',
-        'Data warehouses define constraints as documentation but do not enforce them. Your pipeline code and dbt tests are the enforcement layer in a warehouse. Always add at minimum: unique tests on primary key columns, not-null tests on required columns, and relationship tests on foreign key columns.',
+        'In PostgreSQL, a schema is a namespace that groups database objects. Data platforms may use schemas for landing, bronze, silver and gold; schema USAGE and object-level privileges are both relevant to access.',
+        'Choose types for actual range and meaning: integer widths for identifiers, suitable DECIMAL precision and scale for exact money, TIMESTAMPTZ for instants, and a text length limit when it expresses a verified contract.',
+        'Floating point cannot represent many decimal fractions exactly. For monetary amounts needing exactness, use suitable DECIMAL or integer minor units with explicit rounding and overflow rules; fixed-scale decimal assignments can round.',
+        'PostgreSQL TIMESTAMPTZ represents an instant and displays it in the session timezone, but does not preserve the original timezone name. Reporting dates require an explicit business timezone; local schedules may need a separate named zone.',
+        'A table can have at most one declared primary key. Choose an enforced or otherwise validated identity appropriate to its grain; duplicate business keys can cause update ambiguity and join fan-out.',
+        'An enforced foreign key checks non-NULL references against an eligible parent key; NOT NULL is needed for a required relationship. Warehouse enforcement varies by product and table type.',
+        'Five common constraint types are NOT NULL, UNIQUE, CHECK, FOREIGN KEY and PRIMARY KEY. In PostgreSQL, CHECK accepts NULL unless another constraint excludes it; nullable UNIQUE behavior is engine-specific.',
+        'Fields such as created_at, updated_at, ingested_at and pipeline_run_id can support debugging and lineage. Define their meanings and maintenance: DEFAULT NOW() alone does not update updated_at or recover original event time.',
+        'Normalisation and denormalisation both have useful roles. Choose Silver and Gold models according to grain, history, correctness, workload and measured maintenance cost rather than a universal layer rule.',
+        'Snowflake standard tables and BigQuery have informational key constraints, while Snowflake hybrid tables enforce keys. Validate declared relationships, including uniqueness, required values and references; tests detect problems when run rather than automatically preventing writes.',
       ]} />
 
 
