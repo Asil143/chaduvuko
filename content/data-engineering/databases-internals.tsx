@@ -196,12 +196,11 @@ export default function DatabasesInternalsModule() {
         </Para>
 
         <Para>
-          Every database you will ever work with — PostgreSQL, MySQL, Snowflake,
-          MongoDB, Redis, Cassandra — has internals built on the same small set of
-          fundamental concepts. A B-tree is a B-tree whether you are in PostgreSQL
-          or MongoDB. Write-Ahead Logging exists in PostgreSQL, MySQL, SQLite, and
-          modern cloud warehouses. Buffer pool management appears in every database
-          that reads from disk.
+          PostgreSQL, MySQL, Snowflake, MongoDB, Redis, and Cassandra illustrate
+          several recurring ideas: storage layouts, indexing, caching, recovery,
+          concurrency, and query execution. Their implementations differ considerably:
+          a concept that explains a PostgreSQL heap table does not automatically
+          describe a Cassandra table or a cloud warehouse.
         </Para>
 
         <Para>
@@ -214,14 +213,14 @@ export default function DatabasesInternalsModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 14,
           }}>
-            The six internal concepts that explain 90% of database behaviour
+            Six useful concepts for understanding database behaviour
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
             {[
               { num: '01', name: 'Storage Engine', desc: 'How data is physically organised on disk — the foundation everything else builds on.' },
-              { num: '02', name: 'B-tree Index', desc: 'The data structure that makes lookups fast — without it, every query is a full scan.' },
-              { num: '03', name: 'Buffer Pool', desc: 'The in-memory cache between disk and queries — the source of most performance gains and surprises.' },
-              { num: '04', name: 'Write-Ahead Log', desc: 'The mechanism that makes databases crash-safe — also the source of replication and CDC.' },
+              { num: '02', name: 'B-tree Index', desc: 'An ordered structure that can speed up selective lookups and ranges; other index types exist.' },
+              { num: '03', name: 'Buffer Pool', desc: 'An in-memory page cache in many database engines; operating-system caches also matter.' },
+              { num: '04', name: 'Write-Ahead Log', desc: 'A recovery mechanism that can also support replication and CDC in systems such as PostgreSQL.' },
               { num: '05', name: 'Transactions & MVCC', desc: 'How multiple queries run simultaneously without corrupting each other\'s view of data.' },
               { num: '06', name: 'Query Execution', desc: 'How a SQL string becomes a physical plan and how the engine decides what to do first.' },
             ].map((item) => (
@@ -259,20 +258,23 @@ export default function DatabasesInternalsModule() {
         </Para>
 
         <Para>
-          There are two dominant storage engine designs: <strong>B-tree based</strong>
-          (used by PostgreSQL, MySQL InnoDB, SQLite) and <strong>LSM-tree based</strong>
-          (used by RocksDB, Cassandra, LevelDB, Apache HBase). Understanding the
-          trade-off between them explains the performance profile of almost every
-          database you will encounter.
+          Two important designs are <strong>B-tree based</strong> storage and
+          <strong> LSM-tree based</strong> storage (used by RocksDB, Cassandra,
+          LevelDB, and Apache HBase). PostgreSQL stores ordinary tables in heaps
+          and commonly uses separate B-tree indexes; InnoDB uses a clustered
+          primary-key B-tree. Engines also use other layouts, including columnar
+          storage, so this comparison is a starting point rather than a complete taxonomy.
         </Para>
 
         <SubTitle>B-tree based storage engines</SubTitle>
 
         <Para>
-          B-tree engines organise data in a tree structure of fixed-size pages
-          (typically 8–16 KB each). Every read and write operation navigates this
-          tree to find the right page. Updates are done in-place — the old value
-          on the page is directly overwritten with the new value.
+          B-tree structures organise keys in fixed-size pages; PostgreSQL's usual
+          page size is 8 KB, and sizes depend on the engine and configuration.
+          Some engines store rows in a clustered tree; PostgreSQL's ordinary table
+          rows instead live in heap pages referenced by its B-tree index entries.
+          Updates and version storage depend on the engine: PostgreSQL normally
+          creates a new row version rather than simply overwriting the old one.
         </Para>
 
         <SubSubTitle>How the pages are organised into a tree</SubSubTitle>
@@ -293,16 +295,16 @@ Internal pages contain only keys and child page pointers.`}</CodeBox>
         <SubSubTitle>What this layout means for reads, scans, updates, and inserts</SubSubTitle>
         <CodeBox label="B-tree operations — what's fast and what's slow">{`READ by primary key (order_id = 9284751):
   Root → Internal page → Leaf page → row found
-  = 3–4 page reads regardless of table size (O log n)
-  At 100M rows, still only 4 page reads. Fast.
+  = one page visit per tree level, plus any required table-page access
+  Tree height, caching, and additional matching entries affect actual I/O.
 
 FULL TABLE SCAN (no WHERE clause or non-indexed column):
-  Must read ALL leaf pages sequentially
-  100M rows × 100 rows/page = 1M page reads. Slow.
+  A table scan reads table pages; its cost depends on layout and caching.
+  Illustration: 100M rows ÷ 100 rows/page = 1M table pages.
 
 UPDATE existing row:
-  Find the page (3–4 reads), modify the value in-place,
-  write the page back. Fast for individual updates.
+  Locate the row and update it according to the engine's versioning rules.
+  PostgreSQL normally creates a new tuple version; pages are flushed later.
 
 INSERT new row:
   Find the correct leaf page, insert in sorted order.
@@ -312,8 +314,8 @@ INSERT new row:
 
         <Para>
           LSM-tree (Log-Structured Merge-tree) engines work completely differently.
-          They never modify data in-place. Instead, every write is appended to an
-          in-memory buffer. When the buffer fills, it is flushed to a new immutable
+          A common design records writes in a log and a sorted in-memory buffer.
+          When the buffer fills, it is flushed to a new immutable
           file on disk. Periodically, the engine merges these files together in a
           background compaction process.
         </Para>
@@ -321,13 +323,13 @@ INSERT new row:
         <CodeBox label="LSM-tree storage — the append-only write path">{`LSM-tree write path (Cassandra, RocksDB, HBase):
 
   WRITE (INSERT or UPDATE order 9284751):
-    1. Write to in-memory buffer (MemTable)          ← very fast
-    2. Append to Write-Ahead Log (for crash safety)   ← sequential write
-    3. Return success to client                       ← done, no disk random write
+    1. Record the write in the WAL and MemTable; ordering depends on engine
+    2. Acknowledge according to configured durability/replication settings
+       (a durable acknowledgment can require a WAL flush)
 
   BACKGROUND (when MemTable fills up):
-    4. Flush MemTable to disk as new SSTable file     ← immutable sorted file
-    5. Periodically COMPACT multiple SSTables         ← merge + remove old versions
+    3. Flush MemTable to disk as new SSTable file     ← immutable sorted file
+    4. Periodically COMPACT multiple SSTables         ← merge + remove old versions
        into fewer, larger sorted files
 
 RESULT of multiple updates to same key:
@@ -335,17 +337,15 @@ RESULT of multiple updates to same key:
   SSTable 2:          {order_id: 9284751, status: "confirmed"}
   SSTable 3 (newest): {order_id: 9284751, status: "delivered"}
 
-  READ order 9284751: check MemTable first,
-  then SSTables newest-to-oldest, return first match found.
-  Bloom filters on each SSTable tell you if key exists
-  without reading the whole file.
+  READ order 9284751: consult relevant MemTables and SSTables.
+  Ordering, timestamps, tombstones, and reconciliation are engine-specific.
+  Bloom filters can rule out a key; a positive result may be a false positive.
 
 TRADE-OFFS vs B-tree:
-  ✓ Writes are much faster (sequential append, no page splits)
-  ✓ Better write throughput at high velocity
-  ✗ Reads are slower (check multiple SSTables)
+  ✓ Can achieve high write throughput with sequential flushes
+  ✗ Some reads may consult multiple SSTables
   ✗ Compaction consumes background CPU and I/O
-  ✗ Space amplification (same data in multiple SSTables until compaction)
+  ✗ Space and write amplification can increase with compaction
 
 Best for: write-heavy workloads, time-series data, IoT streams, Kafka consumer state`}</CodeBox>
 
@@ -357,13 +357,13 @@ Best for: write-heavy workloads, time-series data, IoT streams, Kafka consumer s
           ]}
           keys={['prop', 'btree', 'lsm']}
           rows={[
-            { prop: 'Write speed', btree: 'Moderate (random writes, possible page splits)', lsm: 'Very fast (sequential append to memory + log)' },
-            { prop: 'Read speed', btree: 'Fast (O log n via tree navigation)', lsm: 'Moderate (check MemTable + multiple SSTables)' },
-            { prop: 'Update', btree: 'In-place overwrite', lsm: 'Append new version, old version removed at compaction' },
-            { prop: 'Delete', btree: 'Mark as deleted (vacuum reclaims space)', lsm: 'Write tombstone marker, removed at compaction' },
-            { prop: 'Space usage', btree: 'Efficient (updates overwrite)', lsm: 'Higher temporarily (multiple versions until compaction)' },
+            { prop: 'Write speed', btree: 'Page modifications and possible splits; measure the workload', lsm: 'Buffered writes plus WAL and compaction; measure the workload' },
+            { prop: 'Read speed', btree: 'Tree navigation plus possible table access', lsm: 'May consult memory and multiple sorted files' },
+            { prop: 'Update', btree: 'Engine-specific; PostgreSQL creates row versions', lsm: 'New version; compaction can later discard obsolete versions' },
+            { prop: 'Delete', btree: 'Engine-specific; PostgreSQL VACUUM reclaims reusable space', lsm: 'Typically a tombstone; removal depends on safe compaction' },
+            { prop: 'Space usage', btree: 'Depends on fill, versions, indexes, and maintenance', lsm: 'Can hold multiple versions until safe compaction' },
             { prop: 'Best for', btree: 'Mixed read/write, OLTP workloads', lsm: 'Write-heavy, high-velocity, time-series data' },
-            { prop: 'Examples', btree: 'PostgreSQL, MySQL (InnoDB), SQLite, SQL Server', lsm: 'Cassandra, RocksDB, HBase, LevelDB, InfluxDB' },
+            { prop: 'Examples', btree: 'PostgreSQL B-tree indexes; InnoDB clustered tables; SQLite', lsm: 'Cassandra, RocksDB, HBase, LevelDB' },
           ]}
         />
       </section>
@@ -377,10 +377,10 @@ Best for: write-heavy workloads, time-series data, IoT streams, Kafka consumer s
 
         <Para>
           An index is a separate data structure that the database maintains alongside
-          the actual table data. It stores a subset of column values in a sorted,
-          searchable format along with pointers back to the full rows. Without indexes,
-          every query that cannot use the primary key requires reading every row in
-          the table. With the right index, that same query reads only a handful of pages.
+          the actual table data. A B-tree index stores keys in sorted, searchable
+          order, often with pointers to rows. Other index types work differently,
+          and some engines cluster table data by key. A suitable index can reduce
+          work for a selective query, but a scan or another access path may be cheaper.
         </Para>
 
         <Para>
@@ -396,9 +396,9 @@ Best for: write-heavy workloads, time-series data, IoT streams, Kafka consumer s
           A B-tree index for a column stores the column values in sorted order in a
           tree of pages. The leaf pages of the index store the indexed values alongside
           pointers (row IDs or primary key values) to the actual table rows. Navigation
-          from root to leaf takes O(log n) time — for a table of 100 million rows with
-          a balanced B-tree of height 4, finding a value requires reading exactly
-          4 pages.
+          from root to leaf takes O(log n) tree steps. A height-four tree visits four
+          tree levels for a lookup, but cache hits, extra leaf pages, and heap fetches
+          mean this is not a guarantee of four physical disk reads.
         </Para>
 
         <SubSubTitle>The index structure, and how a lookup navigates it</SubSubTitle>
@@ -406,7 +406,7 @@ Best for: write-heavy workloads, time-series data, IoT streams, Kafka consumer s
 Index: idx_orders_city ON orders(city)
 
 INDEX STRUCTURE (simplified):
-  Root page:  [Chicago | Austin | New York]
+  Root page:  [Austin | Chicago | New York]
                   ↓           ↓          ↓
   Level 1: [Aus..Chi] [Chi..Den] [Den..NY] [NY..Sea]
                                      ↓
@@ -423,13 +423,16 @@ EXECUTION WITH INDEX:
   5. Continue through leaf pages until city > 'New York'`}</CodeBox>
 
         <SubSubTitle>The speedup versus a full scan, and why composite indexes help range queries</SubSubTitle>
-        <CodeBox label="Index scan vs full scan, and the composite-index benefit">{`Total: ~4 index pages + N data pages (one per matching row)
-For 50,000 New York orders in 100M rows: ~50,004 page reads
+        <CodeBox label="Index scan vs full scan, and the composite-index benefit">{`ILLUSTRATION, not a measured benchmark:
+Suppose 50,000 matches require 4 index-page visits and 50,000
+different uncached data pages: roughly 50,004 page visits.
+In practice rows may share pages, leaf pages can span multiple pages,
+and cache hits or bitmap access change the actual I/O.
 
 QUERY WITHOUT INDEX:
-  Full table scan: 100,000,000 rows / 100 rows per page = 1,000,000 page reads
-  With index: ~50,004 page reads
-  Speedup: ~20× for this query
+  Full table scan: 100,000,000 rows / 100 rows per page = 1,000,000 pages
+  The page-count ratio is roughly 20:1 under these assumptions;
+  it is not a 20× runtime guarantee.
 
 RANGE QUERY benefit:
   SELECT * FROM orders WHERE city = 'New York' AND amount > 500
@@ -442,41 +445,41 @@ RANGE QUERY benefit:
           {
             type: 'B-tree Index (default)',
             color: '#00e676',
-            use: 'The universal index type. Works for equality (=), range (BETWEEN, >, <), and ORDER BY. Maintains sort order, making range queries highly efficient.',
+            use: 'A common index type for equality (=), ranges (BETWEEN, >, <), and ORDER BY when the operators and sort order are compatible.',
             example: 'CREATE INDEX idx_orders_city ON orders(city)',
-            when: 'Any column frequently used in WHERE, JOIN ON, or ORDER BY clauses. Always create on foreign key columns.',
-            cost: 'Adds ~10–30% overhead to INSERT/UPDATE/DELETE operations on the indexed column. Each index must be updated on every write.',
+            when: 'Consider for frequently used WHERE, JOIN, or ORDER BY patterns. Evaluate foreign-key indexes against the workload rather than adding them automatically.',
+            cost: 'Consumes storage and adds write and maintenance work; measure the cost for the workload.',
           },
           {
             type: 'Composite Index',
             color: '#7b61ff',
-            use: 'An index on multiple columns in a specific order. Extremely efficient when queries filter on the leading columns. Column order matters: (city, status) helps WHERE city = X but not WHERE status = X alone.',
+            use: 'An index on multiple columns in a specific order. Leading columns are often most useful; later-column-only searches can sometimes use the index, depending on engine and version.',
             example: 'CREATE INDEX idx_orders_city_status ON orders(city, status)',
-            when: 'Queries that filter on multiple columns together. The leftmost columns must be the most selective filters.',
+            when: 'Queries that filter or sort on multiple columns together. Choose order for actual predicates, ranges, ordering, and the complete workload.',
             cost: 'Higher write overhead than single-column index. Larger storage footprint. Worth it when the query pattern is well-defined.',
           },
           {
             type: 'Unique Index',
             color: '#f97316',
-            use: 'A B-tree index that also enforces uniqueness — no two rows can have the same value in the indexed column(s). PRIMARY KEY constraints automatically create a unique index.',
+            use: 'A unique index enforces uniqueness according to the database’s rules, including its treatment of NULLs. PostgreSQL creates a unique B-tree index for a PRIMARY KEY.',
             example: 'CREATE UNIQUE INDEX idx_orders_order_id ON orders(order_id)',
             when: 'Any column that must be unique — email addresses, external IDs, usernames. Use UNIQUE CONSTRAINT rather than index directly for clarity.',
-            cost: 'Same as B-tree plus uniqueness check on every write.',
+            cost: 'Adds storage and maintenance, including uniqueness checks for applicable writes.',
           },
           {
             type: 'Partial Index',
             color: '#facc15',
-            use: 'An index that only covers rows matching a condition. A partial index on status = "pending" only indexes pending orders, not the full table. Much smaller and faster for queries that always filter on that condition.',
+            use: 'An index that only covers rows matching a condition. A partial index on status = "pending" indexes pending orders, not the full table; its size and query benefit depend on the data and workload.',
             example: "CREATE INDEX idx_pending_orders ON orders(created_at) WHERE status = 'pending'",
-            when: "Queries that always include a specific filter value — 'WHERE status = pending AND created_at > X'. Only useful if the filtered subset is a small fraction of the table.",
-            cost: 'Smaller and faster than full index. Only useful for the specific filter it was designed for.',
+            when: "Queries whose predicates imply the index condition — for example, WHERE status = 'pending' AND created_at > X. A smaller subset can make it attractive.",
+            cost: 'Can be smaller than a full index; usefulness depends on the predicate, planner, and workload.',
           },
           {
             type: 'Expression Index',
             color: '#4285f4',
-            use: 'An index on a computed expression rather than a raw column value. Allows indexing LOWER(email), DATE(created_at), or any function of a column.',
-            example: 'CREATE INDEX idx_orders_date ON orders(DATE(created_at))',
-            when: 'Queries that filter on a function of a column: WHERE LOWER(email) = X or WHERE DATE(created_at) = X. The query must use the exact same expression as the index.',
+            use: 'An index on a computed expression rather than a raw column value. PostgreSQL requires index expressions to use immutable functions.',
+            example: 'CREATE INDEX idx_customers_lower_email ON customers(LOWER(email))',
+            when: 'Queries such as WHERE LOWER(email) = X, when the planner can match the expression. Date conversions can depend on column type and time zone.',
             cost: 'The expression is evaluated and stored for every row — higher write overhead than a simple column index.',
           },
         ].map((item, i) => (
@@ -521,9 +524,10 @@ RANGE QUERY benefit:
         ))}
 
         <Callout type="warning">
-          <strong>The index trade-off data engineers must understand:</strong> Every index
-          speeds up reads and slows down writes. An orders table with 15 indexes takes
-          15 separate tree updates for every single INSERT. A data engineer who adds
+          <strong>The index trade-off data engineers must understand:</strong> An index
+          may speed up some reads but adds storage and write maintenance. An insert into
+          a table with 15 ordinary, applicable indexes may require 15 index entries;
+          partial indexes and update optimisations change the exact work. An engineer who adds
           indexes to a production OLTP table for analytical query performance may
           inadvertently slow down the application that writes to that table.
           Always check write volume before adding indexes to production tables.
@@ -533,8 +537,9 @@ RANGE QUERY benefit:
 
         <TryThis>
           On a PostgreSQL table you have access to, run <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>SELECT indexrelname, idx_scan FROM pg_stat_user_indexes WHERE relname = 'your_table'</code>.
-          Any index with idx_scan near zero is pure write overhead — it's being
-          maintained on every insert but never used by a query.
+          A low idx_scan is a prompt for investigation, not proof that an index is
+          safe to drop. Check statistics reset time, rare workloads, uniqueness and
+          constraints, then coordinate any change with the database owner.
         </TryThis>
       </section>
 
@@ -547,11 +552,12 @@ RANGE QUERY benefit:
 
         <Para>
           A database's buffer pool (also called page cache or shared buffers) is the
-          in-memory cache between the disk and the query engine. When the database
-          needs a page — a 8 KB block of data from a table or index — it first checks
+          in-memory cache between storage and the query engine. When PostgreSQL
+          needs a page — commonly an 8 KB block from a table or index — it first checks
           whether that page is already in the buffer pool. A cache hit means reading
-          from RAM in nanoseconds. A cache miss means reading from disk in milliseconds.
-          The ratio between hits and misses determines 80% of database performance.
+          a shared buffer; a miss may still be served by the operating-system cache
+          rather than physical storage. Cache behavior matters, but CPU, locks, plans,
+          network, and storage throughput also affect performance.
         </Para>
 
         <SubTitle>How the buffer pool works</SubTitle>
@@ -566,12 +572,12 @@ QUERY: SELECT * FROM orders WHERE order_id = 9284751
 
 Step 1: Query executor needs leaf page of orders index (page_8823)
   → Check buffer pool: page_8823 is in cache? YES → cache hit
-  → Read from RAM: ~100 nanoseconds
+  → Read from a shared buffer (actual latency varies)
 
 Step 2: Follow row pointer to data page (page_44219)
   → Check buffer pool: page_44219 in cache? NO → cache miss
-  → Read from disk: ~1 millisecond (10,000× slower than RAM)
-  → Load page_44219 into buffer pool (evict least-recently-used page)
+  → Read through the operating system; its cache may satisfy the request
+  → Load page_44219 into a shared buffer, evicting a suitable page if needed
 
 Step 3: Return row data to client`}</CodeBox>
 
@@ -586,24 +592,21 @@ Step 3: Return row data to client`}</CodeBox>
 
 WHY THIS MATTERS FOR DATA ENGINEERS:
   When you run a large analytical query on a production OLTP database,
-  it reads millions of pages from disk into the buffer pool.
-  This EVICTS the hot pages that application queries use frequently.
-  After your analytical query, every application query hits cache misses
-  until the buffer pool refills with hot pages.`}</CodeBox>
-        <Output>{`Result: you ran a "read-only" analytical query and slowed down
-the production application for the next 10–30 minutes.
-This is why analytical queries must NOT run on production databases.`}</Output>
+  it may compete for I/O and memory and can evict useful cached pages.
+  PostgreSQL also uses a limited buffer access strategy for some bulk scans,
+  so the impact depends on the scan, version, workload, and configuration.`}</CodeBox>
+        <Output>{`Illustrative incident: a read-only scan competes with application
+traffic and increases latency after the scan. Duration and severity must be measured.
+Use workload controls, replicas, or an analytical system when appropriate.`}</Output>
 
         <SubTitle>Buffer pool sizing — why it matters so much</SubTitle>
 
         <Para>
           PostgreSQL's default <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>shared_buffers</code> setting
-          is 128 MB — far too small for any production workload.
-          The recommended setting is 25% of total RAM. On a 64 GB server, that is 16 GB
-          of buffer pool. A properly sized buffer pool means frequently-accessed data
-          lives in RAM permanently and query performance is consistently fast. An
-          undersized buffer pool means constant cache misses and slow, variable query
-          performance.
+          is often configured initially around 25% of RAM on a dedicated server;
+          on a 64 GB server, that starting point is 16 GB. It is not a universal
+          recommendation: account for the operating-system cache, other memory
+          consumers, managed-service settings, workload, and observed performance.
         </Para>
 
         <CodeBox label="Buffer pool hit ratio — the key performance metric">{`Buffer pool hit ratio = (cache hits) / (cache hits + cache misses) × 100%
@@ -611,24 +614,23 @@ This is why analytical queries must NOT run on production databases.`}</Output>
 -- PostgreSQL: check buffer pool hit ratio
 SELECT
     sum(heap_blks_hit) AS cache_hits,
-    sum(heap_blks_read) AS disk_reads,
+    sum(heap_blks_read) AS shared_buffer_reads,
     ROUND(
         sum(heap_blks_hit)::numeric /
         NULLIF(sum(heap_blks_hit) + sum(heap_blks_read), 0) * 100, 2
     ) AS hit_ratio_pct
 FROM pg_statio_user_tables;`}</CodeBox>
         <Output>{`Interpreting the result:
-  > 99%  → Excellent. Frequently-accessed data is in memory.
-  95–99% → Good. Some disk reads, acceptable for mixed workloads.
-  90–95% → Warning. Significant disk I/O. Consider increasing shared_buffers.
-  < 90%  → Problem. Most queries hit disk. Database is I/O bound.
-            Either increase RAM, reduce working set size, or both.
+  This is a cumulative table-heap shared-buffer ratio, not a query hit rate.
+  It excludes index blocks and a shared-buffer read can hit the OS cache.
+  Compare interval deltas and workload latency, I/O and buffer metrics;
+  no single 99%, 95%, or 90% threshold diagnoses every workload.
 
-Real impact of hit ratio on query latency:
-  99% hit ratio:  average page read = 100ns×0.99 + 1ms×0.01 = ~10 μs
-  95% hit ratio:  average page read = 100ns×0.95 + 1ms×0.05 = ~50 μs
-  80% hit ratio:  average page read = 100ns×0.80 + 1ms×0.20 = ~200 μs
-  50% hit ratio:  average page read = 100ns×0.50 + 1ms×0.50 = ~500 μs`}</Output>
+Arithmetic illustration only: suppose a hit costs 100 ns and every miss
+costs 1 ms. The weighted average per page access would be:
+  99% hits: ~10 μs    95% hits: ~50 μs
+  80% hits: ~200 μs   50% hits: ~500 μs
+These hypothetical numbers are not measured database or query latencies.`}</Output>
       </section>
 
       <Divider />
@@ -639,31 +641,31 @@ Real impact of hit ratio on query latency:
         <SectionTitle>Write-Ahead Log — Crash Safety, Replication, and CDC</SectionTitle>
 
         <Para>
-          The Write-Ahead Log (WAL) — called the redo log in MySQL and the transaction
+          The Write-Ahead Log (WAL) — related to the redo log in MySQL and the transaction
           log in SQL Server — is one of the most important concepts in database
-          engineering. It is the mechanism that makes databases crash-safe, it is the
-          source of replication between primary and replica databases, and it is the
-          source of Change Data Capture (CDC) that data engineers use to ingest
-          database changes in real-time.
+          engineering. In PostgreSQL it supports crash recovery, physical replication,
+          and logical decoding for Change Data Capture (CDC). Other databases and
+          CDC approaches have their own logs and mechanisms.
         </Para>
 
         <SubTitle>What the WAL is and why it exists</SubTitle>
 
         <Para>
-          Every change a database makes to data goes through two steps: write to
-          the WAL first, then modify the actual data page in the buffer pool.
-          The WAL is a sequential, append-only log of every database operation —
-          every INSERT, UPDATE, and DELETE, with enough information to reproduce
-          or reverse the operation.
+          The key ordering is about durable storage: WAL describing a change must
+          be flushed before the corresponding changed data page is written to disk.
+          PostgreSQL may modify a shared-buffer page before that flush. WAL contains
+          recovery records; it is not necessarily a readable SQL audit trail or
+          a complete before-and-after image of every row.
         </Para>
 
         <Para>
           Why write to the WAL before changing the data? Because the WAL is sequential.
-          Sequential writes to disk are dramatically faster than random writes (up to
-          100× faster on spinning disks, and still significantly faster on SSDs).
+          Sequential writes can be cheaper than scattered writes, particularly on
+          spinning disks, although hardware and workload determine the difference.
           By writing changes to the WAL first in one sequential pass, and flushing
-          the WAL to disk, the database can safely acknowledge a transaction as
-          committed even before the actual data pages have been written back to disk.
+          the commit WAL to durable storage, PostgreSQL can acknowledge a
+          synchronously committed transaction before its data pages are written.
+          Asynchronous commit and storage configuration change the durability guarantee.
           If the server crashes before the data pages are written, the database
           replays the WAL at startup to recover the missing writes.
         </Para>
@@ -679,18 +681,16 @@ Real impact of hit ratio on query latency:
   Problem: step 3 is a random write — slow.
   If crash between step 2 and step 3: data change is LOST.
 
-WITH WAL (actual approach — PostgreSQL, MySQL, SQL Server):
-  1. Find the data page (random read → probably buffer pool hit)
-  2. Write WAL record to WAL file (sequential append — very fast):
-     {txn_id: 847291, operation: UPDATE, table: orders,
-      old: {status: "confirmed"}, new: {status: "delivered"},
-      row_pointer: page_44219/slot_7}
-  3. Flush WAL file to disk (fsync — ensures durability)
-  4. Modify the page in buffer pool (in memory only, not yet on disk)
-  5. Return success to application ← WAL guarantees durability
+WITH WAL (simplified PostgreSQL example; details differ by engine):
+  1. Find and modify a data page in the shared buffer and generate WAL.
+  2. Before a changed data page is written to disk, flush its WAL.
+  3. On synchronous commit, flush WAL through the transaction's commit record.
+  4. Acknowledge the commit; the data page need not yet be on disk.
+  5. Dirty pages may be written before or during a later checkpoint.
 
-  Data page will be written to disk LATER during checkpoint.
-  If crash before checkpoint: replay WAL at startup → data recovered.`}</CodeBox>
+  On crash, recovery replays the required WAL. Actual WAL is binary,
+  not the complete JSON-style before/after record shown later for CDC.
+  Durability also depends on settings and reliable storage.`}</CodeBox>
 
         <SubTitle>WAL as the source of replication</SubTitle>
 
@@ -698,24 +698,24 @@ WITH WAL (actual approach — PostgreSQL, MySQL, SQL Server):
           Read replicas in PostgreSQL work by streaming the WAL from the primary
           database to the replica and replaying it. The replica receives each WAL
           record, applies the same change to its own copy of the data, and stays
-          in sync with the primary. This is called streaming replication, and it is
-          the basis of every high-availability database setup in production.
+          in sync with the primary, subject to replication lag. This is one
+          streaming-replication design; high availability has other architectures.
         </Para>
 
         <SubTitle>WAL as the source of Change Data Capture</SubTitle>
 
         <Para>
           This is the most relevant WAL concept for data engineers. CDC (Change Data
-          Capture) — the technique of capturing every INSERT, UPDATE, and DELETE
-          from a database and streaming them into a data pipeline — works by reading
-          the WAL. Tools like Debezium read the PostgreSQL WAL through its logical
-          replication protocol, decode each change record, and publish it as a
-          structured event to Kafka. This enables near-real-time data pipelines
-          without polling the source database repeatedly.
+          Capture) can capture committed row changes into a data pipeline.
+          PostgreSQL logical decoding extracts changes from WAL, and a configured
+          output plugin sends them through the replication protocol to a connector
+          such as Debezium, which can publish events to Kafka. Coverage and event
+          fields depend on publication, connector configuration, and replica identity;
+          other CDC implementations can use different mechanisms.
         </Para>
 
         <SubSubTitle>The raw WAL record and the Kafka event Debezium turns it into</SubSubTitle>
-        <CodeBox label="CDC from WAL — Debezium decodes a WAL record into a Kafka event">{`PostgreSQL WAL record (internal binary format):
+        <CodeBox label="CDC from WAL — simplified logical change and Kafka event">{`Illustrative logical change (not a literal PostgreSQL binary WAL record):
   {lsn: 0/1A3F2B8, txn: 847291, op: UPDATE, rel: orders,
    old: {order_id:9284751, status:"confirmed"},
    new: {order_id:9284751, status:"delivered"}}
@@ -728,27 +728,30 @@ Debezium decodes WAL → structured Kafka event:
   "ts_ms": 1710698072847,       ← timestamp of the change
   "source": {
     "db": "production", "table": "orders",
-    "lsn": 28437128,            ← log sequence number (position in WAL)
+    "lsn": 27521720,            ← illustrative numeric log position
     "txId": 847291
   }
 }`}</CodeBox>
 
         <SubSubTitle>What consumes this event, and the latency you can expect</SubSubTitle>
         <CodeBox label="Downstream consumers and end-to-end CDC latency">{`This Kafka event is published to topic "production.public.orders"
-Any consumer (data pipeline, search indexer, cache invalidator)
-can subscribe and react to every database change in near-real-time.`}</CodeBox>
+An authorized consumer (data pipeline, search indexer, cache invalidator)
+can subscribe and react to captured events; filters and permissions apply.`}</CodeBox>
         <Output>{`Latency: change committed in PostgreSQL → Kafka event available
-         typically 50–500 milliseconds
+         depends on commit, load, connector, network, and consumer lag
 
-Key benefit for data engineers: your data lake sees every change
-within seconds, not the next morning's batch.`}</Output>
+Key benefit for data engineers: captured changes can reach your data lake
+sooner than a daily batch when the pipeline is healthy; measure actual latency.
+Full "before" values depend on replica identity and connector configuration.`}</Output>
 
         <TryThis>
           If you run or maintain a Debezium (or similar CDC) connector, find where its
           replication-slot lag or consumer lag is exposed — a metrics endpoint, a
           dashboard, or a direct query against pg_replication_slots. If you don't
-          know where to look, that's a real gap: WAL retention is finite, and a
-          connector that falls too far behind cannot resume without a full resnapshot.
+          know where to look, that's a real gap. A slot can retain WAL and fill
+          storage; a configured retention limit can instead invalidate a lagging
+          slot. Recovery depends on available WAL, connector state, and the agreed
+          reconciliation plan; do not drop a slot or resnapshot blindly.
         </TryThis>
       </section>
 
@@ -776,27 +779,27 @@ within seconds, not the next morning's batch.`}</Output>
             word: 'Atomicity',
             color: '#00e676',
             def: 'All operations in a transaction succeed together, or none of them do. A bank transfer subtracts from account A and adds to account B. If anything fails between the two operations, both are rolled back. The money is never lost and never duplicated.',
-            real: 'A Stripe payment: debit the customer\'s account and credit the merchant\'s account as one atomic operation. If the credit fails, the debit is automatically reversed.',
+            real: 'Illustrative internal ledger: debit one ledger account and credit another in the same database transaction. An external payment or bank transfer requires additional coordination and is not automatically part of that transaction.',
           },
           {
             letter: 'C',
             word: 'Consistency',
             color: '#7b61ff',
-            def: 'A transaction takes the database from one valid state to another valid state. All constraints, foreign keys, and business rules are satisfied both before and after. A transaction that would violate a constraint is aborted entirely.',
+            def: 'A correctly designed transaction preserves the database invariants it is responsible for. The database enforces declared constraints; application-level business rules must also be implemented correctly.',
             real: 'An order cannot be placed for a restaurant_id that does not exist in the restaurants table. The FOREIGN KEY constraint prevents this, and any transaction that tries to create such an order fails.',
           },
           {
             letter: 'I',
             word: 'Isolation',
             color: '#f97316',
-            def: 'Concurrent transactions are isolated from each other — a transaction in progress cannot see uncommitted changes made by another transaction. Each transaction appears to execute as if it were the only transaction running.',
+            def: 'Isolation controls which effects of concurrent transactions are visible. Guarantees vary by isolation level and database; serializable execution is stronger than PostgreSQL’s default Read Committed.',
             real: 'Two data engineers running queries simultaneously on a production database cannot see each other\'s in-progress changes. One engineer\'s half-completed UPDATE is invisible to the other until it is committed.',
           },
           {
             letter: 'D',
             word: 'Durability',
             color: '#4285f4',
-            def: 'Once a transaction commits, its changes are permanent — they survive system crashes, power failures, and restarts. This is why the WAL exists: the committed transaction is in the WAL before the "committed" response is sent to the client.',
+            def: 'Durability aims to preserve an acknowledged commit through failures covered by the system’s guarantees. WAL, synchronous commit settings, reliable storage, and recovery procedures all matter.',
             real: 'An order that was committed at 8:14 PM is still in the database after a server crash and restart at 8:15 PM. The WAL replay on restart recovers it.',
           },
         ].map((item) => (
@@ -827,7 +830,7 @@ within seconds, not the next morning's batch.`}</Output>
                 paddingLeft: 10, lineHeight: 1.6,
                 fontStyle: 'italic',
               }}>
-                Real example: {item.real}
+                Example: {item.real}
               </div>
             </div>
           </div>
@@ -846,8 +849,11 @@ within seconds, not the next morning's batch.`}</Output>
         <Para>
           Modern databases — PostgreSQL, Oracle, MySQL InnoDB — use a technique called
           MVCC (Multi-Version Concurrency Control) that allows readers and writers to
-          operate concurrently without blocking each other, by giving each transaction
-          a consistent snapshot of the data as it existed at a specific point in time.
+          operate concurrently in many cases, by providing a consistent snapshot.
+          Snapshot timing and locking rules depend on the database and isolation level.
+          In PostgreSQL Read Committed, each statement normally receives a fresh
+          snapshot; Repeatable Read uses a transaction-level snapshot established
+          by the first non-transaction-control statement.
         </Para>
 
         <SubSubTitle>Every update creates a new row version — the old ones don't disappear</SubSubTitle>
@@ -855,7 +861,7 @@ within seconds, not the next morning's batch.`}</Output>
 
 Every row has two hidden fields:
   xmin: transaction ID that created this row version
-  xmax: transaction ID that deleted this row version (0 if not deleted)
+  xmax: deletion/update or row-lock information (0 when unset)
 
 Timeline:
   T=100 (txn 100): INSERT order {id:9284751, status:'placed'}
@@ -865,22 +871,24 @@ Timeline:
     OLD row: {id:9284751, status:'placed',    xmin:100, xmax:200}  ← marked deleted
     NEW row: {id:9284751, status:'confirmed', xmin:200, xmax:0}    ← new version
 
-  T=300 (txn 300): UPDATE status = 'delivered'
+  T=300 (txn 300): UPDATE status = 'delivered' and commit
     OLD row: {id:9284751, status:'confirmed', xmin:200, xmax:300}  ← marked deleted
     NEW row: {id:9284751, status:'delivered', xmin:300, xmax:0}    ← current version
 
-  All three versions exist on disk simultaneously!`}</CodeBox>
+  In this illustration all three versions remain until eligible for cleanup.
+  Transaction IDs are identifiers, not wall-clock timestamps; the T values
+  above are a simplified timeline, not a visibility algorithm.`}</CodeBox>
 
         <SubSubTitle>Two concurrent readers, two different (both correct) answers — and cleanup via VACUUM</SubSubTitle>
-        <CodeBox label="Two concurrent queries see different snapshots, neither blocks">{`NOW: two concurrent read queries, started at different times — T=250 and T=300:
+        <CodeBox label="Two concurrent queries see different snapshots, neither blocks">{`        NOW: two concurrent ordinary SELECTs, started at different times:
 
   QUERY A (analyst, started at T=250):
     Snapshot: sees all transactions committed before T=250
     Sees: status='confirmed' (txn 200 committed, txn 300 not yet)
     Returns: 'confirmed'
 
-  QUERY B (a second read, started at T=300 — after txn 300 committed):
-    Snapshot: sees all transactions committed before T=300
+  QUERY B (a second read, started after txn 300 committed):
+    Snapshot: includes the committed change from txn 300
     Sees: status='delivered' (txn 300 committed)
     Returns: 'delivered'
 
@@ -888,21 +896,21 @@ NEITHER QUERY BLOCKED THE OTHER.
 Readers see a consistent point-in-time snapshot.
 Writers create new row versions, not locking old ones.
 
-This is why SELECT queries in PostgreSQL never block UPDATE queries
-and UPDATE queries never block SELECT queries.
+Ordinary SELECT and UPDATE row locks normally do not block one another.
+Explicit locking reads and conflicting table-level locks are different cases.
 
 VACUUM: old row versions are eventually cleaned up by the
-        background VACUUM process once no transaction can see them.
-        Without VACUUM, the table grows forever (table bloat).`}</CodeBox>
+        VACUUM process once they are no longer needed by relevant snapshots.
+        Standard VACUUM generally makes space reusable inside the table;
+        it does not normally return that space to the operating system.`}</CodeBox>
 
         <Callout type="info">
-          <strong>Why MVCC matters for data engineers:</strong> CDC tools like Debezium
-          read old row versions from the WAL during high-load periods. Table bloat
-          from insufficient vacuuming can slow down CDC reads. Long-running
-          transactions (like a slow batch ingestion that holds a transaction open
-          for hours) prevent VACUUM from reclaiming old versions, causing table bloat.
-          If your CDC pipeline is falling behind, check for long-running transactions
-          on the source database.
+          <strong>Why MVCC matters for data engineers:</strong> A long-held snapshot
+          can prevent VACUUM from reclaiming versions it may still need, contributing
+          to table bloat. Logical decoding uses WAL, not a scan of old heap versions;
+          old values in an event depend on replica identity and configuration.
+          Check transaction age, replication-slot health, WAL disk usage, and
+          connector metrics independently when diagnosing CDC lag.
         </Callout>
       </section>
 
@@ -979,12 +987,14 @@ STEP 6: EXECUTION
   Result returned to client
 
 To see the plan PostgreSQL chose:
-  EXPLAIN ANALYZE SELECT ... (same query)
-  Shows: plan nodes, estimated vs actual rows, actual timing per node`}</CodeBox>
+  EXPLAIN SELECT ...          -- estimates without running the statement
+  EXPLAIN (ANALYZE, BUFFERS) SELECT ... -- executes it and reports actuals
+  ANALYZE runs the statement, including writes for DML; use a safe environment
+  and obtain approval before running expensive statements on production.`}</CodeBox>
 
         <SubTitle>Reading EXPLAIN output — the most practical skill for query optimisation</SubTitle>
 
-        <SubSubTitle>A real EXPLAIN ANALYZE output, node by node</SubSubTitle>
+        <SubSubTitle>An illustrative EXPLAIN ANALYZE output, node by node</SubSubTitle>
         <CodeBox label="EXPLAIN ANALYZE output — a Bitmap Heap Scan example">{`EXPLAIN ANALYZE
   SELECT * FROM orders WHERE city = 'Seattle' AND amount > 1000;
 
@@ -1013,19 +1023,20 @@ KEY INSIGHT from this output:
   The index returned 41,534 rows for city='Seattle'
   But only 13,102 had amount > 1000 (filter removed 28,432)
 
-  This means a composite index on (city, amount) would be better:
+  A composite index on (city, amount) is a candidate to evaluate:
   CREATE INDEX idx_orders_city_amount ON orders(city, amount);
-  New plan would return only ~13,102 rows from the index directly,
-  skipping the 28,432 wasted reads.
+  It may reduce candidate rows; measure the plan, storage and write cost.
+  Filtered rows are not necessarily separate physical page reads.
 
 Warning sign: estimated rows vs actual rows differ by 10×+
-  Means statistics are stale → run ANALYZE to update them`}</CodeBox>
+  May indicate stale or insufficient statistics, correlated predicates,
+  parameter sensitivity, or other estimation limitations; investigate.`}</CodeBox>
 
         <TryThis>
-          Run EXPLAIN ANALYZE on your slowest recurring query. Compare the estimated
-          row count on each node to the actual row count. A gap of 10× or more on any
-          node means the planner is working from stale statistics — run ANALYZE on
-          that table before assuming the query itself needs rewriting.
+          In a safe environment, compare estimated and actual row counts on each
+          node with EXPLAIN (ANALYZE, BUFFERS). A large gap is a clue, not proof
+          of stale statistics. Check statistics freshness, data correlation,
+          parameters, loops, and query shape before changing indexes or settings.
         </TryThis>
       </section>
 
@@ -1054,13 +1065,13 @@ Warning sign: estimated rows vs actual rows differ by 10×+
             { dim: 'Stands for', oltp: 'Online Transaction Processing', olap: 'Online Analytical Processing' },
             { dim: 'Primary purpose', oltp: 'Run the business — record and retrieve individual transactions fast', olap: 'Analyse the business — aggregate large volumes of historical data' },
             { dim: 'Query pattern', oltp: 'Read/write individual rows by primary key or indexed lookup', olap: 'Scan millions of rows, aggregate columns, compute metrics' },
-            { dim: 'Storage layout', oltp: 'Row-oriented (all columns of a row together)', olap: 'Columnar (all values of a column together)' },
-            { dim: 'Optimised for', oltp: 'Low latency individual operations (< 10ms)', olap: 'High throughput analytical scans (seconds to minutes)' },
-            { dim: 'Concurrent users', oltp: 'Thousands of concurrent writers + readers', olap: 'Tens of analysts, not thousands of app connections' },
-            { dim: 'Data volume', oltp: 'Current/recent operational data (GB to low TB)', olap: 'Full historical data (TB to PB)' },
-            { dim: 'Schema style', oltp: 'Normalised (3NF) — data in one place, JOINs required', olap: 'Denormalised — pre-joined for fast query performance' },
-            { dim: 'Indexes', oltp: 'Many indexes on common lookup columns', olap: 'Partitioning + clustering keys instead of traditional indexes' },
-            { dim: 'Transactions', oltp: 'Full ACID, high-concurrency write transactions', olap: 'Append-only or batch load — minimal concurrent writes' },
+            { dim: 'Storage layout', oltp: 'Often row-oriented for point operations', olap: 'Often columnar for selective-column scans; hybrid layouts also exist' },
+            { dim: 'Optimised for', oltp: 'Low-latency individual operations; targets vary', olap: 'High-throughput scans and aggregations; latency varies' },
+            { dim: 'Concurrent users', oltp: 'Often many concurrent application operations', olap: 'Analytical concurrency depends on product and configuration' },
+            { dim: 'Data volume', oltp: 'Operational data; size varies widely', olap: 'Often substantial historical data; size varies widely' },
+            { dim: 'Schema style', oltp: 'Often normalized to support transactional integrity', olap: 'Often dimensional or denormalized, but normalized models also exist' },
+            { dim: 'Indexes', oltp: 'Workload-specific indexes for lookups and constraints', olap: 'May use partitioning, clustering, or indexes depending on engine' },
+            { dim: 'Transactions', oltp: 'Often many short concurrent transactions', olap: 'Batch or streaming loads and transactions vary by product' },
             { dim: 'Examples', oltp: 'PostgreSQL, MySQL, SQL Server, Oracle', olap: 'Snowflake, BigQuery, Redshift, Azure Synapse, ClickHouse' },
           ]}
         />
@@ -1068,11 +1079,11 @@ Warning sign: estimated rows vs actual rows differ by 10×+
         <Para>
           The data engineer's job is to bridge these two worlds — extract data from
           OLTP systems where it is created and load it into OLAP systems where it
-          can be efficiently analysed. Understanding why you cannot run analytical
-          queries on OLTP systems (buffer pool pollution, write amplification from
-          index scans, contention with application queries) and why you cannot run
-          application transactions on OLAP systems (no row-level locks, no fast
-          primary-key lookups, slow individual writes) is fundamental knowledge.
+          can be efficiently analysed. Analytical queries can run on operational
+          databases, but scans may compete with application traffic for CPU, I/O,
+          memory, or locks. Warehouses can support transactional features, though
+          their suitability for individual application writes varies. Choose and
+          measure the design against freshness, isolation, cost, and workload needs.
         </Para>
       </section>
 
@@ -1086,23 +1097,23 @@ Warning sign: estimated rows vs actual rows differ by 10×+
         {[
           {
             wrong: '"Adding an index always makes queries faster, so add one to be safe"',
-            right: 'Part 03\'s index-cost Callout is explicit that every index adds write overhead — a table with 15 indexes performs 15 separate tree updates per INSERT. An unused index (idx_scan near zero, as this Part\'s TryThis checks for) is pure cost with no read benefit.',
+            right: 'Part 03 explains the write and storage costs of indexes. A low idx_scan is a reason to investigate workload history, statistics resets, and constraints, not proof that an index can safely be removed.',
           },
           {
             wrong: '"The WAL is just a crash-recovery implementation detail — not something I need to think about"',
-            right: 'Part 05 is explicit that the WAL is the direct mechanism behind both database replication and Change Data Capture — Debezium reads the WAL itself to produce the Kafka events data pipelines depend on. Replication lag and CDC consumer lag are both, at root, WAL problems.',
+            right: 'In PostgreSQL, WAL supports physical replication and logical decoding for CDC. Debezium consumes a decoded stream; lag can arise from the source, connector, network, broker, or consumers.',
           },
           {
             wrong: '"MVCC means old row versions are cleaned up automatically the instant a transaction commits"',
-            right: 'Part 06 is specific that VACUUM can only reclaim a dead row version once no transaction can still see it — a single long-running transaction (the exact scenario in Part 09\'s Real World) blocks cleanup for every table it has touched, which is how table bloat builds up.',
+            right: 'Part 06 explains that old snapshots can delay cleanup of versions they might need. Transaction state, isolation, snapshots, slots, and vacuum activity must be inspected rather than assuming every open session blocks every table.',
           },
           {
             wrong: '"A read-only analytical query is always safe to run on a production OLTP database, since it doesn\'t write anything"',
-            right: 'Part 04\'s buffer-pool eviction section and Part 08\'s OLTP-vs-OLAP summary both make the same point: the harm from a large analytical scan comes from evicting the hot pages the application relies on, not from writing data — a "read-only" query can degrade application latency for 10-30 minutes afterward.',
+            right: 'A read-only scan can compete for CPU, I/O, memory, or locks and may affect application latency. The impact and its duration depend on the workload and should be measured.',
           },
           {
             wrong: '"If EXPLAIN\'s estimated row count is way off from the actual count, that\'s a database bug"',
-            right: 'Part 07 is explicit that the estimate comes from the optimizer\'s statistics, not a guarantee — a large estimated-vs-actual gap is the standard signal that statistics are stale, fixed by running ANALYZE, not evidence of a planner defect.',
+            right: 'Estimates are not guarantees. A large mismatch can come from stale statistics, correlations, parameters, sampling, or other planner limitations; investigate before selecting a remedy.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1137,14 +1148,16 @@ Warning sign: estimated rows vs actual rows differ by 10×+
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — Fintech Company · Pipeline Suddenly Slow
+            Illustrative Scenario — Fintech Company · Pipeline Suddenly Slow
           </div>
 
           <Para>
             Your daily ingestion pipeline pulls the last 24 hours of transactions
             from PostgreSQL. It runs every morning at 5 AM and normally finishes
-            in 18 minutes. This morning it ran for 3 hours and is still going when
+            in 18 minutes. This morning it has run for 4 hours and is still going when
             you arrive at 9 AM. Nothing in the pipeline code changed. What happened?
+            This particular extract uses <code>SELECT ... FOR UPDATE</code> as part
+            of a transaction that claims records for processing.
           </Para>
 
           <Para>
@@ -1160,9 +1173,10 @@ Warning sign: estimated rows vs actual rows differ by 10×+
           <Para>
             <strong>Step 2 — Find the blocking query:</strong> You run{' '}
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-              SELECT * FROM pg_blocking_pids(pid)
+              SELECT unnest(pg_blocking_pids(12345))
             </code>{' '}
-            on your ingestion process. It returns a PID. You check that PID — it is
+            after replacing 12345 with the observed ingestion PID. It returns a
+            blocking PID. You check that PID — it is
             a transaction started at 11 PM last night (10 hours ago) by a developer
             running an ad-hoc UPDATE statement that never committed. It has been
             sitting with an open transaction, holding row locks, for 10 hours.
@@ -1170,11 +1184,12 @@ Warning sign: estimated rows vs actual rows differ by 10×+
 
           <Para>
             <strong>Step 3 — Understand why this blocked you:</strong> Your ingestion
-            query uses REPEATABLE READ isolation and was waiting for consistent
-            snapshot data. The open transaction was holding locks on rows your query
-            needed to read, causing a lock wait. This is the isolation mechanism
-            working as designed — protecting you from reading uncommitted data —
-            but the developer's abandoned transaction is blocking the entire pipeline.
+            query uses a locking read, <code>SELECT ... FOR UPDATE</code>. The open
+            UPDATE transaction holds a conflicting row lock, so the locking read
+            waits. An ordinary SELECT without a locking clause normally reads a
+            visible committed version instead of waiting for that row lock; it can
+            still wait on a conflicting table-level lock. Check the actual wait and
+            query before concluding what is blocking it.
           </Para>
 
           <Para>
@@ -1182,9 +1197,11 @@ Warning sign: estimated rows vs actual rows differ by 10×+
             the transaction can be safely terminated (it was a test query that was
             never meant to stay open). You run{' '}
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
-              SELECT pg_terminate_backend(pid)
+              SELECT pg_terminate_backend(12345)
             </code>.
-            The blocking transaction is terminated, the row locks are released,
+            after replacing 12345 with the confirmed blocking PID. The approved
+            blocking transaction is terminated and rolled back, its
+            row locks are released,
             and your ingestion pipeline completes in 19 minutes.
           </Para>
 
@@ -1193,17 +1210,16 @@ Warning sign: estimated rows vs actual rows differ by 10×+
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>
               idle_in_transaction_session_timeout = '30min'
             </code>{' '}
-            on the PostgreSQL server — any transaction that sits idle for more than
-            30 minutes without executing a query is automatically terminated.
-            This prevents a single forgotten developer query from blocking production
-            pipelines overnight.
+            for the appropriate sessions after reviewing the impact with the database
+            owner. A session idle inside a transaction longer than this limit is
+            terminated; this does not limit an actively running query. Consider the
+            workload and rollback impact before applying it.
           </Para>
 
           <Para>
-            This scenario plays out at real companies regularly. The data engineer
-            who understands database internals — transactions, locks, MVCC, pg_stat_activity —
-            diagnoses and resolves it in 20 minutes. The one who does not spends
-            hours restarting the pipeline, escalating to DBAs, and not understanding why.
+            This hypothetical scenario connects transactions, locks, MVCC, and
+            pg_stat_activity. Actual diagnosis and recovery time varies; escalation
+            to the database owner can be the right first step.
           </Para>
         </div>
       </section>
@@ -1220,59 +1236,59 @@ Warning sign: estimated rows vs actual rows differ by 10×+
             q: 'Q1. What is a database index and what are the trade-offs of adding one?',
             a: `A database index is a separate data structure — most commonly a B-tree — that the database maintains alongside a table to enable fast lookups on specific columns without scanning every row. The index stores the indexed column values in sorted order with pointers back to the full rows, allowing the query engine to navigate directly to matching rows in O(log n) time.
 
-The trade-off is straightforward: indexes speed up reads and slow down writes. For every INSERT, UPDATE, or DELETE that affects an indexed column, the database must also update the corresponding index structure. A table with 10 indexes requires 10 index updates for every single row insertion.
+The trade-off is that indexes may speed up particular reads but add write and storage costs. Inserts generally require entries in applicable indexes; partial-index predicates and engine-specific update optimizations affect the exact work. Ten ordinary indexes can mean ten entries for a qualifying insertion.
 
-For a data warehouse or analytical table with rare writes and frequent reads, this trade-off strongly favours adding indexes. For a high-write OLTP table like an orders table receiving thousands of inserts per second, adding indexes has a measurable throughput cost. The right number of indexes is the minimum set that covers the most performance-critical queries.
+For analytical tables, whether an index is useful depends on the engine, query patterns, and other access mechanisms such as partitioning or clustering. For a high-write OLTP table like an orders table receiving thousands of inserts per second, additional indexes can reduce throughput. Select indexes against measured reads, writes, constraints, and operational needs.
 
-The third consideration is storage: each index requires additional disk space — typically 10–30% of the table's size for a single-column B-tree index. A table with 10 indexes can use 2–3× its raw data size just for indexes.`,
+The third consideration is storage: each index requires additional disk space. As a hypothetical calculation, ten indexes averaging 20% of the table size would total twice the table size; actual sizes depend on columns, row count, index type, compression, and engine.`,
           },
           {
             q: 'Q2. Explain Write-Ahead Logging and why it is important for data engineering.',
-            a: `Write-Ahead Logging (WAL) is the mechanism by which databases guarantee durability and enable crash recovery. The principle is: every change is written to the WAL — a sequential, append-only log — before the actual data pages are modified. Once a WAL record is durably flushed to disk, the database can acknowledge the transaction as committed, even if the data page has not yet been written to its permanent location. If the server crashes, the WAL is replayed on restart to apply all changes that were committed but not yet reflected in the data files.
+            a: `Write-Ahead Logging (WAL) supports crash recovery and durability. In PostgreSQL, the WAL describing a page change must reach durable storage before the changed data page is written to disk; the in-memory page may be modified earlier. With synchronous commit, WAL through the commit record is flushed before acknowledgment, even if data pages have not yet been written. After a crash, required WAL is replayed during recovery. Settings and storage reliability affect the guarantee.
 
 WAL is important for data engineers for three reasons beyond its role in crash recovery.
 
 First, it is the source of database replication. Read replicas in PostgreSQL work by streaming WAL records from the primary to the replica and replaying them — the replica stays in sync by applying the same changes in order.
 
-Second, it is the source of Change Data Capture. Tools like Debezium read the PostgreSQL WAL through its logical replication interface, decode each change record, and publish INSERT, UPDATE, and DELETE events to Kafka. This enables near-real-time data pipelines that react to database changes within seconds rather than waiting for the next batch run.
+Second, logical decoding turns PostgreSQL WAL into a stream that tools such as Debezium consume and can publish as INSERT, UPDATE, and DELETE events to Kafka. Captured tables, event fields, and latency depend on configuration and workload.
 
-Third, understanding WAL explains pipeline failure modes — replication lag, CDC consumer lag, and the reason why long-running transactions on a source database can stall both replication and CDC consumers.`,
+Third, understanding WAL helps diagnose replication and CDC lag, slot retention, and disk pressure. Long-running transactions can affect decoding or cleanup, but lag can also originate elsewhere.`,
           },
           {
             q: 'Q3. What is MVCC and how does it affect how you read data from a database in a pipeline?',
-            a: `MVCC (Multi-Version Concurrency Control) is the mechanism by which databases allow concurrent readers and writers to operate without blocking each other. Instead of locking rows being read, the database maintains multiple versions of each row — one per committed transaction that modified it. Each transaction receives a snapshot: a consistent view of the database as it existed at the moment the transaction started. The transaction sees only the row versions committed before its snapshot timestamp.
+            a: `MVCC (Multi-Version Concurrency Control) allows many concurrent reads and writes by maintaining row versions and visibility rules. In PostgreSQL, ordinary SELECTs generally do not wait for concurrent row updates. Under Read Committed each statement normally gets a fresh snapshot; Repeatable Read uses a snapshot established by the first non-transaction-control statement. A transaction can also see its own prior changes.
 
 The practical implication for data pipelines is that a long-running ingestion query reading a large table will see the database as it existed when the query started, even if other transactions are modifying rows during the query execution. This is generally the correct behaviour — you want a consistent snapshot of the table, not a mix of old and new values depending on when each page was read.
 
-However, MVCC creates a specific pipeline concern: table bloat. Old row versions cannot be reclaimed by VACUUM while any transaction holds a snapshot older than those versions. A pipeline that opens a transaction, queries a large table slowly over several hours, and keeps the transaction open prevents all old row versions created during that window from being cleaned up. If this happens regularly, the table accumulates dead row versions, grows significantly larger than its live data, and queries slow down because they must read and skip dead versions.
+However, MVCC creates a pipeline concern: a long-held snapshot can delay VACUUM from reclaiming row versions it may need. A long-running extract can contribute to bloat if this occurs regularly. Investigate actual transaction snapshots, replication slots, and vacuum progress rather than assuming every open transaction blocks all cleanup.
 
-The fix: use the smallest possible transaction scope in ingestion queries, set appropriate idle_in_transaction_session_timeout on the source database, and monitor for table bloat with pg_stat_user_tables.`,
+Mitigation: keep snapshots and transaction scopes appropriate for consistency requirements, consider idle_in_transaction_session_timeout for abandoned idle sessions, and inspect vacuum statistics and bloat estimates with the database owner. The timeout does not terminate an actively running query.`,
           },
           {
             q: 'Q4. Your ingestion query takes 2 minutes to extract 1 million rows from a PostgreSQL table. What would you investigate first?',
-            a: `I would start by running EXPLAIN ANALYZE on the ingestion query to see the execution plan and identify where time is being spent.
+            a: `I would first compare the runtime with a baseline and the extraction's required throughput; two minutes for a million rows is not inherently slow. Inspect the plan safely, and use EXPLAIN (ANALYZE, BUFFERS) only with approval because it executes the statement and can add load.
 
 The three most common causes of slow extraction queries and how I identify each:
 
-Full table scan on a large table: EXPLAIN shows "Seq Scan" on a large table. This means no index is being used. Check whether the WHERE clause column has an index — if the query filters by updated_at for incremental extraction, there should be an index on updated_at. If the index exists but is not being used, check whether the statistics are stale (run ANALYZE) and whether PostgreSQL's planner underestimates the selectivity of the filter.
+Full table scan on a large table: EXPLAIN shows "Seq Scan" on a large table. This can be the best plan when much of the table is needed. For a selective updated_at filter, evaluate a suitable index, its write cost, and estimated versus actual selectivity; investigate statistics and query shape.
 
-Insufficient buffer pool: the query is doing many physical disk reads (shown in EXPLAIN ANALYZE as high "blocks read" count). This indicates the table data is not cached. For a table that is queried regularly, most pages should be in the buffer pool. If they are not, either the buffer pool is undersized or a large query recently evicted the hot pages.
+Buffer and storage behavior: EXPLAIN (ANALYZE, BUFFERS) shows shared-buffer hits and reads. A shared-buffer read can come from the OS cache, so it is not proof of physical disk I/O. Compare I/O, cache, workload and memory measurements.
 
-Lock waiting: the query is in "active" state but not progressing. Check pg_stat_activity for wait_event_type = "Lock". If another transaction is holding locks on rows this query needs, it will wait. Identify and terminate the blocking transaction if it is safe to do so.
+Lock waiting: check pg_stat_activity for wait_event_type = "Lock" and use pg_blocking_pids to identify blockers. An ordinary SELECT does not normally wait for an UPDATE's row lock, although a locking read or conflicting table lock can wait. Coordinate any cancellation or termination with the owner.
 
 If none of these explain the 2-minute runtime, I check network latency between the database and the pipeline runner — a slow network connection reading 1 million rows can be the bottleneck if the rows are large and bandwidth is limited.`,
           },
           {
-            q: 'Q5. Why should data engineers never run analytical queries directly on production OLTP databases?',
-            a: `Running analytical queries on a production OLTP database causes two categories of harm: harm to the application and harm to the analysis itself.
+            q: 'Q5. What should data engineers assess before running analytical queries on production OLTP databases?',
+            a: `Analytical queries on a production OLTP database can affect both the application and the analysis; the impact depends on workload and controls.
 
-The harm to the application: an analytical query scanning millions of rows reads enormous amounts of data from disk into the database's buffer pool. This evicts the hot pages that application queries rely on for fast response times. The application's cache hit ratio drops from 99% to 80% or lower, causing every subsequent application query to hit disk instead of RAM. The result is a 5–20× slowdown in application query latency that persists for minutes to hours after the analytical query completes. During this period, the production application is effectively degraded by a query that was supposed to be read-only.
+The potential harm to the application: a large scan can consume I/O, CPU, and memory, compete with application queries, and sometimes displace useful cached pages. A change from 99% to 80% cache hits or a 5–20× slowdown is a hypothetical illustration, not a predictable outcome. PostgreSQL may use a bounded buffer strategy for bulk scans.
 
 Additionally, analytical scans consume significant CPU and I/O bandwidth. On a database server that is already at 70% CPU capacity handling application traffic, a large analytical query can push it to 100%, causing application queries to queue and time out.
 
-The harm to the analysis: OLTP databases are row-oriented and normalised. An analytical query that needs to aggregate data across millions of rows and join several tables runs fundamentally slower than the same query on a columnar data warehouse. A query that takes 45 minutes on PostgreSQL might take 4 seconds on BigQuery or Snowflake, because the warehouse's columnar layout reads only the necessary columns and uses distributed execution.
+The trade-off for analysis: operational systems are often row-oriented and normalized, whereas many warehouses use columnar and distributed execution. For some large scans a warehouse may be faster, but a 45-minute versus 4-second comparison is hypothetical and requires a controlled benchmark including data, configuration, and cost.
 
-The correct architecture: run a scheduled pipeline that copies data from the OLTP database to a data warehouse, and direct all analytical queries to the warehouse. The pipeline can run against a read replica of the OLTP database to avoid even the replication traffic affecting the primary.`,
+Possible architecture: copy data to a warehouse or use a read replica for suitable queries. Replicas still require primary-side replication work and can lag or cancel long queries; assess freshness, operational capacity, and cost before choosing.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1299,23 +1315,23 @@ The correct architecture: run a scheduled pipeline that copies data from the OLT
         {[
           {
             q: 'Leaving an ad-hoc query\'s transaction open ("idle in transaction") instead of committing or rolling back',
-            a: 'Part 09\'s Real World scenario and Part 06\'s MVCC Callout both trace back to this exact habit: an abandoned open transaction holds locks and blocks VACUUM for every table it touched, sometimes for hours, until it stalls unrelated pipelines. Set idle_in_transaction_session_timeout on shared databases so a forgotten session can\'t do this silently.',
+            a: 'An idle transaction can retain locks and, depending on its snapshot, delay cleanup. Inspect transaction state and snapshots; consider idle_in_transaction_session_timeout for appropriate sessions after reviewing the impact with the database owner.',
           },
           {
             q: 'Adding indexes to a high-write OLTP table to speed up analytical queries',
-            a: 'Part 03\'s index-cost Callout and Part 08\'s OLTP-vs-OLAP comparison both point to the same fix: analytical query performance is a data-warehouse problem, not an OLTP-indexing problem. Indexing a write-heavy table for analytics slows down every application write while barely helping the occasional analytical query.',
+            a: 'Indexes for analytical queries can add substantial write and storage costs on a busy source. Measure the workload and consider alternatives such as a replica or warehouse; an OLTP index can still be worthwhile when its benefits justify its costs.',
           },
           {
             q: 'Opening a new database connection per thread or per parallel task instead of using a connection pool',
-            a: 'This lesson\'s Error Library shows the direct consequence — "remaining connection slots are reserved," PostgreSQL\'s default max_connections (100) exhausted by a pipeline that never reused connections. Always route pipeline connections through a pool (SQLAlchemy\'s pool_size/max_overflow, or PgBouncer) rather than opening one per parallel task.',
+            a: 'Connection exhaustion can result from excessive parallelism, leaks, or limits. Use a bounded pool when appropriate, close or return connections, and account for all workers and applications sharing the server.',
           },
           {
             q: 'Dismissing a large gap between EXPLAIN\'s estimated and actual row counts as normal variance',
-            a: 'Part 07 and this lesson\'s Error Library both treat a 10×+ estimate-vs-actual gap as a specific, actionable signal — stale statistics, fixed by running ANALYZE — not noise to ignore. Query plans built on stale statistics are exactly how a previously-fast query silently starts choosing a sequential scan.',
+            a: 'A large estimated-versus-actual gap is useful evidence to investigate, but stale statistics are only one possible cause. Check sampling, data correlations, parameters, and query shape as well as statistics freshness.',
           },
           {
             q: 'Running a CDC connector in production with no monitoring on its lag against WAL retention',
-            a: 'This lesson\'s Error Library shows what happens without it: a Debezium connector falls behind, PostgreSQL deletes WAL the connector still needed, and the only recovery is dropping the replication slot and re-snapshotting the source tables from scratch. Part 05\'s TryThis is exactly this check — know where your connector\'s lag is visible before it becomes an outage.',
+            a: 'A lagging slot can retain WAL until storage fills, or lose required WAL when a configured limit is exceeded. Monitor slot position, WAL disk capacity and connector health, and use an approved recovery and reconciliation plan if data is missing.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1338,28 +1354,28 @@ The correct architecture: run a scheduled pipeline that copies data from the OLT
         {[
           {
             error: `ERROR: deadlock detected — Process 47291 waits for ShareLock on transaction 84729; blocked by process 58392. Process 58392 waits for ShareLock on transaction 47291; blocked by process 47291.`,
-            cause: 'Two transactions are waiting for each other to release locks, creating a circular dependency. Transaction A has locked row X and wants row Y. Transaction B has locked row Y and wants row X. Neither can proceed. PostgreSQL detects this cycle and automatically aborts the transaction that has done less work.',
-            fix: 'Ensure all transactions that touch multiple tables or rows always access them in the same order. If pipeline A always updates orders then payments, and pipeline B always updates orders then payments (never the reverse), deadlocks cannot occur. For the immediate error: the aborted transaction should be retried. Add retry logic with a short delay to handle intermittent deadlocks automatically.',
+            cause: 'Two transactions are waiting for each other to release locks, creating a circular dependency. Transaction A has locked row X and wants row Y. Transaction B has locked row Y and wants row X. PostgreSQL detects the cycle and aborts one transaction; do not assume which transaction it will choose.',
+            fix: 'Use a consistent lock acquisition order to reduce deadlocks and keep transactions appropriately short. Other lock paths can still cause cycles. Retry the entire aborted transaction with bounded backoff only when the operation is safe to retry, and investigate recurring deadlocks.',
           },
           {
-            error: `WARNING: table "orders" has bloat ratio of 340% — live rows: 12M, dead rows: 28.8M`,
-            cause: 'The VACUUM process is not keeping up with the rate of UPDATE and DELETE operations. Each update in PostgreSQL creates a new row version and marks the old one as dead. VACUUM reclaims dead rows but cannot do so while any open transaction holds a snapshot older than those rows. A long-running pipeline transaction or an abandoned developer session is likely preventing VACUUM from cleaning up.',
-            fix: 'Identify long-running transactions: SELECT pid, now()-pg_stat_activity.query_start AS duration, query FROM pg_stat_activity WHERE state != \'idle\' ORDER BY duration DESC. Terminate transactions that have been running for hours unnecessarily. Configure autovacuum more aggressively: lower autovacuum_vacuum_scale_factor and autovacuum_vacuum_threshold for high-churn tables. Consider a manual VACUUM ANALYZE on the affected table.',
+            error: `Illustrative monitoring alert: table "orders" has estimated bloat; investigate live and dead tuple estimates`,
+            cause: 'UPDATE and DELETE activity creates old row versions. A retained snapshot, replication slot, or vacuum capacity problem can delay cleanup. Dead-tuple estimates alone do not measure an exact bloat percentage; use an appropriate measurement method.',
+            fix: 'Inspect transaction age using xact_start, vacuum progress, replication slots and table statistics. Coordinate with session owners before cancelling or terminating anything. Consider autovacuum tuning or a scheduled VACUUM ANALYZE with the database owner; ordinary VACUUM usually makes space reusable, not returned to the OS.',
           },
           {
             error: `Debezium connector error: ERROR: logical replication slot "debezium_slot" requires WAL retention but WAL has been removed up to LSN 0/4A3B2910`,
-            cause: 'The Debezium CDC connector fell behind — it was not reading from the WAL fast enough (due to high source write volume, connector downtime, or network issues). PostgreSQL\'s WAL retention is finite — it only keeps WAL files needed by the oldest replication slot consumer. When Debezium fell behind, PostgreSQL continued writing new WAL and deleting old WAL that was no longer needed. The connector is now trying to read WAL that has already been deleted.',
-            fix: 'The slot position is no longer valid — the connector cannot resume from where it left off. The replication slot must be dropped and recreated, and the connector must perform a full initial snapshot of the source tables to rebuild its baseline. Prevent recurrence by: monitoring Debezium consumer lag and alerting when it grows; increasing wal_keep_size on PostgreSQL to retain more WAL; ensuring the Debezium connector has sufficient resources to keep up with source write volume.',
+            cause: 'Illustrative error: a connector needs WAL that is no longer available, for example after a slot retention limit is exceeded. Without a configured limit, a stalled slot can instead retain WAL until storage fills. The exact error and behavior depend on version and configuration.',
+            fix: 'Inspect slot state, connector offsets, WAL availability and disk capacity with the database owner. If the missing changes cannot be recovered, design an approved resnapshot and downstream reconciliation; preserve evidence and do not drop a slot blindly. Monitor slot lag, WAL disk space and connector health; wal_keep_size is not a substitute for slot-specific retention planning.',
           },
           {
             error: `sqlalchemy.exc.OperationalError: (psycopg2.OperationalError) FATAL: remaining connection slots are reserved for non-replication superuser connections`,
-            cause: 'PostgreSQL has reached its maximum_connections limit (default 100). The database cannot accept any new connections. This happens when a pipeline creates too many connections — either by not using a connection pool, or by opening many parallel connections for parallelised extraction, or by failing to close connections after use.',
-            fix: 'Immediately: identify and terminate idle connections with SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE state = \'idle\' AND query_start < NOW() - INTERVAL \'10 minutes\'. Long-term: always use a connection pool (SQLAlchemy\'s pool_size and max_overflow parameters, or an external pooler like PgBouncer). Never create one connection per thread in a parallelised pipeline — share a pool. Set pool_pre_ping=True to handle stale connections automatically.',
+            cause: 'Available non-reserved connection slots are exhausted. Limits and reserved slots depend on server configuration; excessive parallelism, leaked connections, or other applications may be responsible.',
+            fix: 'Inspect connection counts by application, user and state; coordinate with owners before cancelling or terminating any specific session. Bound pool size and worker concurrency across processes, close or return connections, and consider a pooler such as PgBouncer. SQLAlchemy pool_pre_ping can detect stale connections but does not reduce connection demand.',
           },
           {
-            error: `Query plan changed after ANALYZE — was using idx_orders_created_at, now doing Seq Scan on orders (25× slower)`,
-            cause: 'PostgreSQL\'s query planner updated its statistics after ANALYZE and is now estimating that a sequential scan is cheaper than the index scan for this query. This often happens when the data distribution changed significantly — perhaps the orders table grew much larger, or the created_at column values became more clustered, making the planner think the index would return too many rows to be more efficient than a seq scan.',
-            fix: 'Run EXPLAIN ANALYZE on the query and check the estimated vs actual row counts. If the estimate is wildly wrong, statistics may not reflect reality even after ANALYZE — increase statistics collection target: ALTER TABLE orders ALTER COLUMN created_at SET STATISTICS 500. If the planner is consistently wrong for this query, use a partial index covering only the specific range your query uses most, or use CREATE INDEX with a WHERE clause. As a last resort, use enable_seqscan = off in a session to force the planner to prefer index scans for diagnostic purposes.',
+            error: `Illustrative alert: query plan changed after ANALYZE — was using idx_orders_created_at, now doing Seq Scan on orders (25× slower in this hypothetical example)`,
+            cause: 'After ANALYZE the planner may estimate a sequential scan as cheaper. Sampling, changed data distribution, correlations, parameters, cost settings, and actual selectivity can all affect the plan; a sequential scan is not inherently wrong.',
+            fix: 'Compare estimated and actual rows and buffers in a safe environment. Investigate statistics, correlations and workload before testing a higher statistics target or an appropriate partial index with the owner. SET enable_seqscan = off can discourage sequential scans for a controlled comparison, but is not a production fix or an absolute prohibition.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1420,17 +1436,49 @@ print(f"matching_rows={len(list(db.execute(query)))}")`}</WorkshopCode>
         <p>References: <a href="https://sqlite.org/eqp.html">SQLite query plans</a> and <a href="https://www.postgresql.org/docs/current/using-explain.html">PostgreSQL EXPLAIN</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginBottom: 48 }}>
+        <SubTitle>Optional PostgreSQL lab: an ordinary read versus a locking read</SubTitle>
+        <Para>
+          Use two psql sessions connected to the same disposable practice database,
+          never a production database. The example uses its own table; stop if that
+          name already exists. The timings are a safety limit, not a performance benchmark.
+        </Para>
+        <CodeBox label="Setup in the disposable database">{`CREATE TABLE lesson9_lock_lab (id integer PRIMARY KEY, status text NOT NULL);
+INSERT INTO lesson9_lock_lab VALUES (1, 'placed');`}</CodeBox>
+        <CodeBox label="Session A: hold an uncommitted row update">{`BEGIN;
+UPDATE lesson9_lock_lab SET status = 'delivered' WHERE id = 1;
+-- Leave this transaction open while running the Session B commands.`}</CodeBox>
+        <CodeBox label="Session B: compare a normal SELECT and a locking SELECT">{`SELECT status FROM lesson9_lock_lab WHERE id = 1;
+-- Returns 'placed': the uncommitted UPDATE is not visible.
+SET lock_timeout = '1s';
+SELECT status FROM lesson9_lock_lab WHERE id = 1 FOR UPDATE;
+-- Times out waiting for the row lock held by Session A.
+RESET lock_timeout;`}</CodeBox>
+        <CodeBox label="Finish the lab">{`-- Session A: release the lock without keeping the test update.
+ROLLBACK;
+-- Session B: the locking read now succeeds; clean up only in this practice database.
+SELECT status FROM lesson9_lock_lab WHERE id = 1 FOR UPDATE;
+DROP TABLE lesson9_lock_lab;`}</CodeBox>
+        <Para>
+          In this lab each Session B command is run in autocommit mode. If you
+          explicitly start a transaction, a lock-timeout error aborts it and you
+          must roll it back before continuing. Conflicting table locks are a
+          separate reason an ordinary SELECT can wait.
+        </Para>
+        <p>Official references: <a href="https://www.postgresql.org/docs/18/mvcc-intro.html">PostgreSQL MVCC</a>, <a href="https://www.postgresql.org/docs/18/transaction-iso.html">isolation levels</a>, <a href="https://www.postgresql.org/docs/18/explicit-locking.html">explicit locking</a>, <a href="https://www.postgresql.org/docs/18/wal-intro.html">WAL</a>, <a href="https://www.postgresql.org/docs/18/runtime-config-replication.html">replication retention</a>, and <a href="https://debezium.io/documentation/reference/stable/connectors/postgresql.html">Debezium PostgreSQL connector</a>.</p>
+      </section>
+
       <KeyTakeaways items={[
-        'Every database is built on six internal concepts: storage engine, B-tree index, buffer pool, Write-Ahead Log, transactions and MVCC, and query execution. Learn these once and every database you encounter becomes understandable.',
-        'B-tree storage engines store data in fixed-size pages organised as a tree. Lookups are O(log n) — fast. Full table scans read every page — slow. LSM-tree engines append writes to memory and flush to immutable disk files — writes are faster, reads require checking multiple files.',
-        'A B-tree index allows the query engine to jump directly to matching rows without scanning the whole table. Without an index on a filter column, every query is a full scan. The cost of an index is write overhead — every INSERT, UPDATE, or DELETE must also update all indexes on the table.',
-        'The buffer pool is the in-memory cache between disk and queries. A 99% cache hit ratio means queries read mostly from RAM. Running a large analytical scan on an OLTP database evicts hot pages from the buffer pool, slowing down application queries for minutes to hours after the scan completes.',
-        'The Write-Ahead Log (WAL) makes databases crash-safe by recording every change before modifying data pages. WAL is also the source of replication (replicas stream and replay WAL) and Change Data Capture (Debezium reads WAL to publish database changes to Kafka in near-real-time).',
-        'MVCC (Multi-Version Concurrency Control) allows readers and writers to operate concurrently without blocking each other. Each transaction sees a consistent snapshot of the database as it existed when the transaction started. Old row versions accumulate as dead rows and must be reclaimed by VACUUM.',
-        'Long-running pipeline transactions prevent VACUUM from reclaiming dead row versions, causing table bloat. Always keep transaction scope as small as possible in ingestion code. Set idle_in_transaction_session_timeout on source databases to auto-terminate abandoned sessions.',
-        'The query executor translates SQL into a physical plan via parsing, semantic analysis, logical planning, optimisation, and execution. EXPLAIN ANALYZE shows the actual plan chosen, estimated vs actual row counts, and timing per node — essential for diagnosing slow queries.',
-        'OLTP databases are row-oriented, normalised, and optimised for fast individual record access under high write concurrency. OLAP databases are columnar, denormalised, and optimised for fast aggregation over large datasets. Never run analytical queries on OLTP databases — the buffer pool pollution alone degrades the application.',
-        'The most practical database internals skills for a data engineer: reading EXPLAIN ANALYZE output, identifying and terminating blocking transactions with pg_stat_activity, monitoring buffer pool hit ratio, understanding why WAL is the source of CDC, and knowing when table bloat is causing slow queries.',
+        'Storage, indexing, caching, recovery, concurrency, and query planning are useful concepts across databases, but their implementations and guarantees differ by engine.',
+        'B-tree indexes navigate ordered pages; PostgreSQL ordinary tables are heaps. LSM designs buffer writes and compact sorted files. Benchmark read, write, and space trade-offs for the workload.',
+        'A suitable index can reduce lookup work, but scans can be cheaper. Indexes add storage and maintenance; account for partial indexes, constraints, and engine-specific update optimizations.',
+        'A shared-buffer hit ratio is one signal, not a universal health score. Shared-buffer reads can hit the OS cache, and analytical queries may compete with operational traffic.',
+        'In PostgreSQL WAL must be durable before a changed data page is written to disk; synchronous commit also flushes through the commit record. WAL supports recovery, physical replication, and logical decoding.',
+        'PostgreSQL MVCC gives ordinary statements consistent snapshots. Snapshot timing depends on isolation level; locking reads and conflicting table locks can still wait.',
+        'A long-held snapshot can delay cleanup and contribute to bloat. Scope transactions appropriately and coordinate timeout or session changes with the database owner.',
+        'EXPLAIN shows a plan; EXPLAIN ANALYZE executes the statement. Compare estimates, actual rows, loops and buffers safely, considering multiple causes for estimation errors.',
+        'OLTP and OLAP describe workload priorities, not strict product limitations. Evaluate production analytics, replicas, and warehouses against measured load, freshness, and cost.',
+        'Practical skills include safe plan reading, identifying blockers, monitoring slot retention and disk usage, and investigating vacuum health before taking owner-approved action.',
       ]} />
 
 
