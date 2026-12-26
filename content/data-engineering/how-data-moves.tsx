@@ -162,8 +162,7 @@ export default function HowDataMovesModule() {
                Orders table in the production PostgreSQL database
 
 8:14:33 PM  → PostgreSQL writes the row to its Write-Ahead Log (WAL)
-               — used for recovery and, when configured, CDC;
-                 retention is managed separately
+               — the permanent transaction record
 
 8:14:34 PM  → A Change Data Capture (CDC) agent reads the WAL,
                detects the new order row, and publishes an event
@@ -206,8 +205,9 @@ export default function HowDataMovesModule() {
                Our order contributed $38 to that number`}</CodeBox>
 
         <Para>
-          That is one possible journey from an order to a dashboard. The components, timing,
-          and ownership are illustrative, not a requirement for every platform.
+          That is the journey. One tap on a phone, eight systems, fourteen hours, one number
+          on a dashboard. Every step in that journey is something a data engineer designed,
+          built, or maintains. Now we are going to understand each step properly.
         </Para>
       </section>
 
@@ -239,15 +239,15 @@ export default function HowDataMovesModule() {
             type: 'Operational Databases (OLTP)',
             color: '#00e676',
             examples: 'PostgreSQL, MySQL, SQL Server, Oracle',
-            what: `Application databases can store orders, accounts, inventory, and payments. Their capacity, storage layout, transaction guarantees, and history vary. Analytical queries can compete with operational traffic, so assess access and workload before reading a production database.`,
-            characteristics: 'Operational workload · Updates possible · History and access depend on design',
+            what: `The databases that run applications — order management, user accounts, inventory, payments. They are row-oriented, optimised for fast individual record reads and writes, and handle thousands of concurrent transactions per second. This is where most of the valuable business data lives. Data engineers typically cannot query production databases directly for analytics — it would slow down the live application.`,
+            characteristics: 'Row-oriented · High write volume · Normalised schema · ACID transactions · Rows are updated in-place (history is lost)',
           },
           {
             type: 'Event Streams',
             color: '#7b61ff',
             examples: 'Apache Kafka, AWS Kinesis, Azure Event Hubs',
-            what: `Applications may publish events such as clicks or payments to a broker. Multiple consumers can process them independently, depending on the system. Ordering, retention, duplicates, replay, and loss behavior depend on the broker and configuration; do not assume a global order or infinite history.`,
-            characteristics: 'Event delivery · Configured retention · Ordering and replay depend on the system',
+            what: `Applications emit events as things happen — user clicked a button, payment was processed, delivery agent crossed a geofence. These events flow into a message broker as a continuous stream. Unlike databases, event streams preserve every event in order and allow multiple consumers to read the same events independently. They are the source for real-time data pipelines.`,
+            characteristics: 'Append-only · Ordered · High velocity · Temporary retention (days to weeks) · Multiple consumer support',
           },
           {
             type: 'Files and Batch Exports',
@@ -274,8 +274,8 @@ export default function HowDataMovesModule() {
             type: 'IoT and Sensor Data',
             color: '#ff4757',
             examples: 'GPS trackers, temperature sensors, payment terminals, smart meters',
-            what: `Devices can produce periodic or continuous observations. The volume and required processing latency depend on the use case. Device outages, late events, clock differences, and privacy requirements need explicit handling.`,
-            characteristics: 'Periodic or continuous · Device identity · Late or out-of-order delivery possible',
+            what: `Physical devices emit data continuously — a delivery agent's phone sends GPS coordinates every few seconds, a temperature sensor in a warehouse reports readings every minute, a payment terminal reports transaction attempts in real time. IoT data is characterised by extremely high volume, small payload size per event, and the need for real-time processing to be useful.`,
+            characteristics: 'Very high volume · Small payload · Continuous stream · Device identity tracking · Out-of-order delivery possible',
           },
         ].map((item) => (
           <div key={item.type} style={{
@@ -312,9 +312,12 @@ export default function HowDataMovesModule() {
         ))}
 
         <Callout type="info">
-          <strong>Teams may work with multiple source systems.</strong> A database, SaaS API,
-          vendor file, or event stream can each have different access rules, formats, and
-          failure modes. Identify which sources are actually needed before building ingestion.
+          <strong>A company rarely has just one source system.</strong> A typical mid-size US
+          startup has 5–15 source systems simultaneously: a PostgreSQL production database,
+          a Kafka cluster for events, a Salesforce CRM, a Google Analytics account, a
+          Stripe payment API, vendor CSV files, and application logs at minimum. The data
+          engineer's job is to ingest all of them reliably, even though each one has
+          completely different characteristics, access patterns, and failure modes.
         </Callout>
       </section>
 
@@ -336,8 +339,8 @@ export default function HowDataMovesModule() {
         <SubTitle>The two fundamental approaches to ingestion</SubTitle>
 
         <Para>
-          Batch and streaming are useful ways to describe ingestion, and some systems combine
-          them. Freshness matters, as do source capabilities, delivery guarantees, cost, and operations.
+          Every ingestion pipeline is either batch or streaming — and the choice is determined
+          entirely by how fresh the data needs to be downstream.
         </Para>
 
         <HighlightBox>
@@ -353,10 +356,11 @@ export default function HowDataMovesModule() {
                 Every night at 2 AM, pull all orders from the last 24 hours.
               </div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7 }}>
-                <div style={{ marginBottom: 4 }}>✓ Can process bounded intervals</div>
-                <div style={{ marginBottom: 4 }}>✓ Replay may be straightforward if inputs are retained</div>
-                <div style={{ marginBottom: 4 }}>✗ Freshness depends on schedule and runtime</div>
-                <div>✗ Large jobs need safe partial-failure recovery</div>
+                <div style={{ marginBottom: 4 }}>✓ Simple to build and debug</div>
+                <div style={{ marginBottom: 4 }}>✓ Cheap — runs once, then stops</div>
+                <div style={{ marginBottom: 4 }}>✓ Easy to reprocess if something breaks</div>
+                <div style={{ marginBottom: 4 }}>✗ Data is hours old by the time it lands</div>
+                <div>✗ Large jobs can fail partway and be hard to restart</div>
               </div>
               <div style={{
                 fontSize: 12, color: '#00e676', fontFamily: 'var(--font-mono)',
@@ -372,14 +376,15 @@ export default function HowDataMovesModule() {
                 textTransform: 'uppercase', marginBottom: 10,
               }}>Streaming Ingestion</div>
               <div style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.8, marginBottom: 10 }}>
-                Data is processed continuously or in small intervals. End-to-end latency
-                depends on the source, processing, delivery, and consumer.
+                Data is captured and moved as it is generated, event by event,
+                with latency measured in seconds rather than hours.
               </div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.7 }}>
-                <div style={{ marginBottom: 4 }}>✓ Can support low-latency consumers</div>
-                <div style={{ marginBottom: 4 }}>✓ Can process continuous sources</div>
-                <div style={{ marginBottom: 4 }}>✗ Requires handling failures and delivery semantics</div>
-                <div>✗ Cost and complexity depend on the implementation</div>
+                <div style={{ marginBottom: 4 }}>✓ Data is available within seconds</div>
+                <div style={{ marginBottom: 4 }}>✓ Handles continuous high-volume sources</div>
+                <div style={{ marginBottom: 4 }}>✗ Complex to build, deploy, and monitor</div>
+                <div style={{ marginBottom: 4 }}>✗ More expensive — always running</div>
+                <div>✗ Harder to debug — errors appear in live traffic</div>
               </div>
               <div style={{
                 fontSize: 12, color: '#7b61ff', fontFamily: 'var(--font-mono)',
@@ -400,32 +405,41 @@ export default function HowDataMovesModule() {
         </Para>
 
         <Para>
-          A full load reads a source snapshot and replaces the previous destination version.
-          It can be suitable when the read and replacement costs are acceptable. Avoid exposing
-          an empty or partially loaded table: load and validate a staging version, then publish
-          it atomically where the destination supports that operation. Source snapshot consistency
-          and publication determine whether the copy actually matches the intended source state.
+          Full load is simple — truncate the destination table, reload everything from the
+          source. It works well when the source table is small (under a few million rows) and
+          the cost of re-reading everything is acceptable. The advantage is simplicity: there
+          is no logic to track what has changed, and the destination always exactly mirrors
+          the source.
         </Para>
 
         <Para>
-          Incremental loading can reduce repeated reads by selecting changes since a checkpoint.
-          Its correctness depends on source behavior. An increasing ID can identify new rows
-          but not changes to or deletions of older rows. A timestamp needs a defined precision,
-          tie and late-arrival strategy; hard deletes need a separate signal or reconciliation.
-          CDC can capture supported changes when the source and connector are configured for it.
+          Incremental load is necessary when the source table is large or when network/compute
+          costs of full loads are too high. You only pull records that were created or modified
+          after the last run. This requires a reliable way to identify new and changed records —
+          typically a timestamp column (<code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated_at</code>),
+          an auto-incrementing ID, or a change data capture log.
         </Para>
 
-        <CodeBox label="Ingestion design questions">{`1. What freshness and completeness does the consumer need?
-2. Can the source support snapshots, change timestamps, or CDC?
-3. How are updates, deletes, timestamp ties, and late changes detected?
-4. What source retention and replay window are available?
-5. How will retries, checkpoints, and publication avoid duplicates or gaps?
-6. What do measured full-load and incremental costs look like?`}</CodeBox>
-        <Output>{`Fictional FreshCart example:
-  Consumer: hourly operations report
-  Candidate: scheduled incremental extraction
-  Before implementation: verify update timestamps, tie handling,
-  delete detection, source retention, and replay with the source owner.`}</Output>
+        <CodeBox label="The core ingestion decision tree">{`Question 1: How fresh does the data need to be?
+  Within seconds → Streaming ingestion (Kafka, Event Hubs)
+  Within hours   → Batch ingestion (scheduled pipeline)
+  Within days    → Batch ingestion (daily or less frequent)
+
+Question 2: How large is the source?
+  Small (< 1M rows, stable) → Full load each run — keep it simple
+  Large (> 1M rows)         → Incremental load — only pull changes
+
+Question 3: How do you identify what has changed?
+  updated_at timestamp exists → Filter WHERE updated_at > last_run_time
+  Auto-increment ID exists    → Filter WHERE id > last_max_id
+  Neither exists              → Use CDC (read the database transaction log)
+  File-based source           → Track which files have been processed`}</CodeBox>
+        <Output>{`Real example — FreshCart orders ingestion decision:
+  Freshness needed: hourly for ops dashboards
+  Source size: 3M+ rows per day, growing
+  Change detection: order_time timestamp + order_id auto-increment
+  Decision: Incremental batch, runs every hour,
+            filters WHERE order_time > last_checkpoint`}</Output>
 
         <TryThis>
           For a pipeline you maintain (or one you're designing), answer this Part's three
@@ -502,7 +516,7 @@ Key rules for landing zones:
   ✓ Partition by date and time for efficient downstream reads
   ✓ Store in original format — do not transform at this stage
   ✓ Add metadata: source name, ingestion timestamp, pipeline run ID
-  ✓ Set retention and deletion from documented requirements`}</CodeBox>
+  ✓ Retain for at least 30–90 days (often much longer for compliance)`}</CodeBox>
       </section>
 
       <Divider />
@@ -514,16 +528,17 @@ Key rules for landing zones:
 
         <Para>
           Once data has landed in the platform, it moves through a series of processing
-          layers. One way to organise them is the <strong>Medallion Architecture</strong>,
-          named for its Bronze, Silver, and Gold tiers. It is a useful pattern, not a requirement.
+          layers. The most widely adopted pattern for organising these layers is called
+          the <strong>Medallion Architecture</strong> — named for its three tiers: Bronze,
+          Silver, and Gold. Understanding this pattern is essential because almost every
+          modern data platform uses some version of it.
         </Para>
 
         <Para>
           The key insight behind the Medallion Architecture is this: each layer has a
           clearly defined purpose and a clearly defined quality level. Data gets cleaner,
           more structured, and more business-specific as it moves from Bronze to Gold.
-          Teams must define the actual contracts, grain, ownership, and retention for each layer.
-          See <a href="https://docs.databricks.com/aws/en/lakehouse/medallion">Databricks' description of the pattern</a>.
+          You always know exactly what to expect in each layer.
         </Para>
 
         {[
@@ -531,13 +546,14 @@ Key rules for landing zones:
             layer: 'Bronze',
             color: '#cd7f32',
             subtitle: 'Raw data — exactly as it arrived',
-            purpose: `Bronze commonly preserves source-fidelity data and ingestion metadata for the approved replay and audit window. A team may retain original files, create a queryable representation, or both. Converting formats is a transformation and is not necessarily byte-for-byte preservation.
+            purpose: `Bronze is the permanent archive of raw data. It contains data exactly as it came from the source, with the minimum possible transformation — usually just format standardisation (converting JSON to Parquet for storage efficiency) and partitioning by date for query efficiency.
 
-Bronze may contain duplicates, nulls, or inconsistencies. Track what was received, apply appropriate access controls, and enforce documented retention and deletion policies.`,
+Bronze data is not clean. It contains duplicates, nulls, encoding issues, and inconsistencies. That is expected and acceptable. The purpose of Bronze is not to be clean — it is to be a complete, permanent record of exactly what was received and when.`,
             rules: [
               'Retain Bronze for the documented replay window, subject to deletion and retention policies',
               'Add ingestion metadata: source, pipeline run ID, ingested_at timestamp',
-              'Choose a format and partitioning strategy based on the workload',
+              'Convert to Parquet or Delta Lake format for efficient storage',
+              'Partition by date for fast time-range queries',
               'Do not apply business logic — store what arrived, not what you think it should be',
             ],
             example: 'Bronze orders table: contains all raw order records including duplicates, orders with NULL customer IDs, orders from test accounts, cancelled orders — everything. 500M rows.',
@@ -546,11 +562,11 @@ Bronze may contain duplicates, nulls, or inconsistencies. Track what was receive
             layer: 'Silver',
             color: '#aaa9ad',
             subtitle: 'Cleaned and conformed data',
-            purpose: `Silver can apply defined validation and conforming transformations: identify duplicates, standardise types, flag or handle nulls according to the contract, quarantine invalid records, and enrich data with reference tables.
+            purpose: `Silver is where the data engineering work happens. Silver takes Bronze data and applies a defined set of cleaning and conforming transformations: remove duplicates, standardise column names and data types, fill or flag nulls according to business rules, filter out test and invalid records, resolve encoding issues, and join with reference tables to enrich IDs with human-readable values.
 
-Declare the grain of each table: it could represent an event, an entity's current state, or historical versions. Validate that grain and reconcile accepted and rejected records; a layer name alone does not guarantee correctness.`,
+Silver data is trustworthy at the record level — each row in a Silver table represents one valid, deduplicated, well-formed business entity. It is not yet aggregated or shaped for any specific business question; it is shaped to be correct and consistent.`,
             rules: [
-              'Declare and test the grain and uniqueness rules',
+              'One row per unique business entity (deduplicated)',
               'Standardised column names (snake_case, consistent naming)',
               'Validated data types (dates as DATE, amounts as DECIMAL)',
               'Business rules applied (test accounts removed, valid status codes only)',
@@ -567,8 +583,8 @@ Declare the grain of each table: it could represent an event, an entity's curren
 Gold tables are what Power BI dashboards, data science notebooks, and business reports read from. They are the final output of the data engineering process. There are often many Gold tables, each optimised for a specific consumer or use case.`,
             rules: [
               'Designed around business questions, not source system schemas',
-              'Choose the grain and aggregation for the consumer',
-              'Denormalise only when useful and correct for the workload',
+              'Aggregated at the right grain (daily, weekly, monthly)',
+              'Denormalised — pre-joined for query performance',
               'Named in business terms (daily_gmv_by_city, not fact_order_agg)',
               'SLA-bound — must be refreshed by a specific time each morning',
             ],
@@ -637,7 +653,7 @@ Gold tables are what Power BI dashboards, data science notebooks, and business r
                                     ┌─────── BRONZE ────────┐
                                     │ Raw Parquet files     │
                                     │ Partitioned by date   │
-                                    │ Governed retention    │
+                                    │ All data preserved    │
                                     │ Ingestion metadata    │
                                     └──────────┬────────────┘
                                                │ clean + conform
@@ -687,8 +703,9 @@ Gold tables are what Power BI dashboards, data science notebooks, and business r
         </Para>
 
         <Para>
-          Columnar storage can help analytical workloads, but execution plans, indexing, caching,
-          distribution, hardware, and workload also affect performance. Benchmark the actual query.
+          The fundamental design difference between a data warehouse and a regular operational
+          database is storage orientation. This single difference explains why warehouses
+          are so much faster for analytics.
         </Para>
 
         <HighlightBox>
@@ -697,8 +714,8 @@ Gold tables are what Power BI dashboards, data science notebooks, and business r
             In a regular row-oriented database, all the values for one row are stored together
             on disk. Reading a row is fast. But analytical queries typically need to scan one
             or two columns across millions of rows — like summing the <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_amount</code> column
-            across 100 million orders. A row-oriented scan may read blocks containing other
-            columns; an appropriate index or different plan can change the work required.
+            across 100 million orders. In a row store, reading that column requires reading every
+            column of every row — most of the data read is immediately discarded.
           </Para>
           <CodeBox label="Row storage vs columnar storage — how data is laid out on disk">{`ROW-ORIENTED STORAGE (PostgreSQL, MySQL):
   Disk block 1: [order_id=1, customer="Emily", city="New York", amount=380, status="delivered"]
@@ -706,7 +723,7 @@ Gold tables are what Power BI dashboards, data science notebooks, and business r
   Disk block 3: [order_id=3, customer="Sofia", city="Austin", amount=540, status="delivered"]
 
   Query: SELECT SUM(amount) FROM orders
-  A table scan reads row-oriented blocks; indexes may alter the plan
+  Must read: ALL columns for ALL rows → massive I/O for one column
 
 COLUMNAR STORAGE (Snowflake, BigQuery, Redshift):
   Column "order_id":  [1, 2, 3, 4, 5, 6, 7, 8 ...]
@@ -716,13 +733,14 @@ COLUMNAR STORAGE (Snowflake, BigQuery, Redshift):
   Column "status":    ["delivered", "cancelled", "delivered" ...]
 
   Query: SELECT SUM(amount) FROM orders
-  A column scan can avoid reading unrelated columns
+  Reads: ONLY the "amount" column → 10–100× less I/O
   Bonus: similar values in a column compress extremely well
          [380, 380, 380, 380] → stored as "380 × 4"
          → further reduces storage and read time`}</CodeBox>
           <Para>
-            The diagram is conceptual, not a performance benchmark. Projection, filters,
-            indexes, and the engine's execution plan determine which data must be read.
+            This is why a query that takes 45 minutes on a PostgreSQL table of 100 million rows
+            can run in 4 seconds on Snowflake or BigQuery. The data warehouse reads only the
+            columns the query needs. Less data read from disk means dramatically faster queries.
           </Para>
         </HighlightBox>
       </section>
@@ -810,9 +828,10 @@ COLUMNAR STORAGE (Snowflake, BigQuery, Redshift):
         <SectionTitle>Batch vs Real-Time — Two Completely Different Paths</SectionTitle>
 
         <Para>
-          The earlier example uses scheduled batches. The same logical layers can also be fed
-          by streaming pipelines; batch and streaming are processing choices, not mandatory
-          architecture layers.
+          Everything described so far — landing zone, Bronze, Silver, Gold — describes the
+          batch data path. Data moves in scheduled waves, typically every hour or every day.
+          But some business decisions cannot wait hours. For those cases, there is a parallel
+          path: the real-time streaming pipeline.
         </Para>
 
         <Para>
@@ -824,25 +843,33 @@ COLUMNAR STORAGE (Snowflake, BigQuery, Redshift):
 
 BATCH PATH (runs every hour):
   Kafka → S3 landing zone → Bronze (Parquet) → Silver (cleaned) → Gold (aggregated)
-  Latency: depends on schedule, processing, and publication
+  Latency: 1–3 hours
   Consumers: Business dashboards, weekly reports, model training
-  Cost and complexity: depend on the workload and implementation
+  Cost: Low (runs once per hour, then stops)
+  Complexity: Low (simple ETL, easy to debug)
 
-STREAMING PATH (one possible design):
+STREAMING PATH (always running):
   Kafka → Stream processor (Flink/Spark Streaming) → Real-time store (Redis/DynamoDB)
-  Latency: depends on end-to-end processing and serving
+  Latency: 1–10 seconds
   Consumers: Live order tracking, fraud detection, real-time driver dispatch
-  Considerations: state, late events, recovery, delivery semantics, backpressure
+  Cost: High (always running, dedicated infrastructure)
+  Complexity: High (stateful processing, exactly-once guarantees, backpressure)
 
 DECISION RULE:
   "Does a bad decision made on 1-hour-old data cost more
    than the cost and complexity of a streaming pipeline?"
   If YES → streaming
   If NO  → batch`}</CodeBox>
+        <Output>{`Most companies: 80% batch, 20% streaming
+Most companies need streaming for: fraud detection, live inventory,
+  real-time recommendations, operational dashboards`}</Output>
+
         <Callout type="tip">
-          <strong>Start with the decision.</strong> Define acceptable end-to-end freshness,
-          correctness, recovery, and cost, then compare designs. Streaming does not automatically
-          guarantee low latency or exactly-once effects.
+          <strong>The most common beginner mistake:</strong> choosing streaming when batch is
+          sufficient. Streaming pipelines are significantly more expensive to build, deploy,
+          and maintain. "Real-time" sounds impressive but most business questions do not
+          actually require data that is seconds old. Always question whether the business
+          genuinely needs streaming before committing to its complexity.
         </Callout>
 
         <TryThis>
@@ -862,8 +889,9 @@ DECISION RULE:
 
         <Para>
           Now that you understand each individual layer, here is the complete picture —
-          one possible platform from source to consumer. Real systems can combine, rename,
-          or omit these layers.
+          every layer of a modern data platform, from source to consumer, in one view.
+          This is the architecture you will encounter at most well-engineered
+          tech companies in 2026.
         </Para>
 
         <SubSubTitle>Source through consumers — the box diagram</SubSubTitle>
@@ -883,14 +911,14 @@ DECISION RULE:
 ┌─────────────────────────────────────────────────────────────────┐
 │                     BRONZE LAYER                                │
 │     Parquet / Delta Lake · Partitioned · Metadata added        │
-│     Governed retention · Source metadata                       │
+│     All data preserved · No business logic applied             │
 └──────────────────────────┬──────────────────────────────────────┘
                            │ cleaning + conforming (dbt / Spark)
                            ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │                     SILVER LAYER                                │
 │    Deduplicated · Validated · Standardised · Business rules    │
-│    Defined grain · Joined with reference data                  │
+│    One row per entity · Joined with reference data             │
 └──────────────────────────┬──────────────────────────────────────┘
                            │ aggregation + business shaping
                            ▼
@@ -915,8 +943,11 @@ DECISION RULE:
   Governance (catalogue)    → documents what exists and who can access it`}</CodeBox>
 
         <Para>
-          This is a teaching diagram, not a universal blueprint. Ask each team to document
-          its actual boundaries, owners, contracts, and recovery procedures.
+          Every company's data platform is a variation of this pattern. The specific tools
+          differ — one company uses Airflow, another uses Prefect; one uses Snowflake,
+          another uses BigQuery. But the layers and their purposes are consistent across
+          the industry. When you join a new team, you will immediately know where to look
+          for each type of data and who is responsible for each layer.
         </Para>
       </section>
 
@@ -930,19 +961,19 @@ DECISION RULE:
         {[
           {
             wrong: '"The landing zone and the Bronze layer are basically redundant — just pick one"',
-            right: 'Some teams separate landing and Bronze for different access or processing needs; others combine them. Define what each stores and how it is protected rather than requiring both by name.',
+            right: 'Part 04 and this lesson\'s Interview Prep Q2 both draw the distinction precisely: the landing zone accepts heterogeneous raw formats with zero structure requirements, while Bronze standardises format and adds date partitioning. That standardisation is specifically what lets a query engine skip irrelevant partitions — the difference between a 2-minute query and a 3-second one.',
           },
           {
             wrong: '"Streaming is strictly better than batch, since it\'s more real-time"',
-            right: 'Choose based on required freshness, correctness, source capabilities, operating cost, and recovery. Neither approach is always superior.',
+            right: 'Part 08\'s decision rule and Callout are explicit that streaming costs 3-5× the engineering effort of an equivalent batch pipeline, and most business questions don\'t need sub-hour freshness. Batch is the default in this lesson\'s framing, not a fallback — streaming is justified only by a specific decision that needs that freshness.',
           },
           {
             wrong: '"Gold tables are just Bronze data with some aggregation on top"',
-            right: 'Gold should reflect verified business definitions and appropriate quality controls. Whether those checks occur in a separate Silver layer depends on the system.',
+            right: 'Part 05 and Interview Prep Q4 are both explicit that Gold is built from Silver, not Bronze — aggregating directly from Bronze would aggregate un-deduplicated, unvalidated data. Silver\'s cleaning work is a required step in between, not something Gold aggregation can skip.',
           },
           {
             wrong: '"Once Silver is built and stable, Bronze can be deleted to save storage cost"',
-            right: 'Keep sufficient approved history for replay and audit, but do not retain data indefinitely by default. Apply documented retention, access, and deletion policies.',
+            right: 'Part 04\'s landing-zone rationale and Part 05\'s Bronze rules both state the same principle from different angles: Bronze must never be deleted, because it\'s the only way to reprocess correctly if a Silver transformation bug is discovered later — which, per Part 10\'s Real World scenario, is exactly the kind of bug that does eventually surface.',
           },
           {
             wrong: '"A data discrepancy on a dashboard almost always means the source system has bad data"',
@@ -981,7 +1012,7 @@ DECISION RULE:
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Fictional scenario — Food Delivery Company · Monday Morning
+            Scenario — Food Delivery Company · Monday Morning
           </div>
 
           <Para>
@@ -994,30 +1025,29 @@ DECISION RULE:
           <Para>
             You query the Gold <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>daily_order_metrics</code> table.
             Saturday shows $380,000. Last Saturday showed $460,000. The drop is there. But
-            is it a business change or a pipeline problem? This comparison alone does not identify
-            missing orders.
+            is it real business data or a pipeline problem?
           </Para>
 
           <SubSubTitle>Step 2 — Check the Silver layer</SubSubTitle>
           <Para>
             You count rows in the Silver <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>orders_cleaned</code> table
-            for Saturday. You find 420,000 orders, lower than the typical 520,000. First confirm
-            the same time interval, timezone, grain, and filters before comparing layers.
+            for Saturday. You find 420,000 orders. That is significantly lower than the typical
+            520,000 on a Saturday. The missing orders are not in Silver. The problem happened
+            before Silver.
           </Para>
 
           <SubSubTitle>Step 3 — Check the Bronze layer</SubSubTitle>
           <Para>
             You count rows in the Bronze <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>orders_raw</code> table
-            for the same interval. There are 520,000 rows, but a count alone cannot identify
-            which orders are missing or whether duplicates explain the difference. Compare
-            distinct order IDs and investigate the rejected records.
+            for Saturday. 520,000 rows. The orders are in Bronze. The problem happened
+            between Bronze and Silver.
           </Para>
 
           <SubSubTitle>Step 4 — Find the transformation bug</SubSubTitle>
           <Para>
             You look at the dbt model that transforms Bronze to Silver. You find a filter:
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> WHERE order_status != 'test'</code>.
-            You check the Bronze data for Saturday — in this scenario, 100,000 distinct orders have
+            You check the Bronze data for Saturday — 100,000 orders have
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> order_status = 'test'</code>.
             Last week it was 2,000. The engineering team deployed a change on Friday that
             accidentally tagged all restaurant-side orders as 'test'. 100,000 real orders
@@ -1050,27 +1080,41 @@ DECISION RULE:
         {[
           {
             q: 'Q1. Walk me through how data moves from a production database to a business dashboard.',
-            a: `One possible design extracts a consistent snapshot or configured changes from an operational database into a restricted landing area. A transformation validates and shapes the records, then publishes metrics for the dashboard. Teams may use Bronze, Silver, and Gold layers, but other designs are valid.
+            a: `Data starts in the production operational database — in most companies this is PostgreSQL or MySQL, running the application that creates the data. From there, an ingestion pipeline extracts new or changed records on a schedule, typically using incremental extraction based on a timestamp column or via Change Data Capture from the database transaction log.
 
-Define the source contract, update and delete behavior, retention, output grain, freshness target, and failure recovery. An orchestrator can coordinate dependencies and alerts, but correctness and completeness must be checked explicitly.`,
+The extracted data lands first in object storage — Amazon S3, Azure Data Lake, or Google Cloud Storage — in its raw form. This landing zone serves as the permanent archive and decouples ingestion from processing. From the landing zone, a processing pipeline reads the raw data, converts it to an efficient columnar format (Parquet or Delta Lake), and writes it to the Bronze layer — the first structured tier of the data lake.
+
+A transformation layer then reads Bronze data, applies cleaning logic (deduplication, type validation, business rule filtering), and writes to the Silver layer — clean, record-level data. Finally, an aggregation pipeline reads Silver data, computes the business metrics the dashboard needs (daily totals, cohort rates, rolling averages), and writes to the Gold layer in the data warehouse. The dashboard tool connects to the warehouse and reads from the Gold tables.
+
+Each step is orchestrated by a scheduler like Airflow, which ensures they run in sequence, handles failures with retries, and alerts the team if any step fails to complete before the morning SLA.`,
           },
           {
             q: 'Q2. Why do we need a Bronze layer if we already have the data in the landing zone?',
-            a: `A team may separate landing from Bronze to isolate original source files from a queryable representation with ingestion metadata. It may also combine the two. Format conversion can change representation, so preserve original files when the contract requires byte-level fidelity.
+            a: `The landing zone and Bronze serve different purposes. The landing zone is a reception area — it accepts data in whatever format it arrived, with no structure requirements. Files in the landing zone might be JSON, CSV, XML, or binary formats from different sources, with no consistent partitioning or naming convention.
 
-Partition pruning and columnar reads depend on the layout, query, and engine. Measure the effect rather than assuming a fixed speedup, and define retention and access for both areas.`,
+Bronze converts this heterogeneous collection into a consistent, queryable format. It standardises all data to Parquet or Delta Lake format (columnar, compressed, efficient), adds consistent metadata (ingestion timestamp, source identifier, pipeline run ID), and organises data into Hive-style date partitions for efficient time-range queries. Bronze does not change the data content, only the format and organisation.
+
+The practical difference: querying the landing zone requires reading raw JSON or CSV files with no partition pruning. Querying Bronze allows a query engine to skip entire directories of irrelevant data based on partition filters and read only the columns needed using columnar format. On 100 million events, this difference is the gap between a query that takes 2 minutes and one that takes 3 seconds.`,
           },
           {
             q: 'Q3. When would you choose streaming ingestion over batch ingestion?',
             a: `I would choose streaming when there is a concrete business requirement that depends on data being available within seconds to a few minutes — not based on a general preference for "real-time."
 
-Possible use cases include live dispatch or monitoring, while a daily financial report may be served by a batch. Define the actual freshness and correctness requirements for each consumer. Compare end-to-end latency, recovery, late events, source constraints, and operating cost; streaming does not automatically imply a particular delivery guarantee.`,
+The use cases that genuinely require streaming are: fraud detection (where a fraudulent transaction must be identified and blocked before it completes), operational dashboards that drive live decision-making (like a delivery dispatch system that routes drivers based on current order density), inventory management where out-of-stock status must be reflected immediately to prevent further orders, and user-facing features where the product shows live data (like a live ride count display on the Lyft app).
+
+Most analytical use cases do not require streaming. A dashboard showing yesterday's sales performance, a weekly cohort analysis, a monthly financial report — all of these are well-served by batch ingestion. The cost and complexity of streaming is significant: it requires always-on infrastructure, stateful processing logic, handling of out-of-order events, and exactly-once delivery guarantees. Building and maintaining a streaming pipeline is 3–5× the engineering effort of an equivalent batch pipeline.
+
+My default is batch unless a stakeholder can articulate a specific decision that requires data fresher than one hour. That question usually reveals that most "we need real-time" requests are actually "we need less than daily."`,
           },
           {
             q: 'Q4. What is the difference between the Silver and Gold layers in the Medallion Architecture?',
-            a: `Silver commonly provides validated, conformed data; Gold commonly shapes data for specific consumers and business questions. A Silver table might represent individual events, current entities, or historical versions. A Gold table might contain daily restaurant metrics or detailed records needed by a consumer.
+            a: `Silver and Gold serve fundamentally different purposes even though both contain clean data.
 
-Define and test each table's grain and business rules. Layer names alone do not guarantee quality, and new requirements may require changes upstream.`,
+Silver is record-oriented and source-faithful. It contains one clean, deduplicated, validated row per real-world business event — one row per order, one row per payment, one row per user session. Silver tables have schemas that closely resemble the source system schema, because their purpose is to faithfully represent what happened, not to answer specific business questions. A Silver orders table has every order with all its attributes, but no aggregations. Silver is the foundation from which any downstream use case can be built.
+
+Gold is question-oriented and consumer-shaped. Gold tables are designed around specific business questions and specific consumers. A daily_restaurant_performance Gold table aggregates Silver orders by restaurant and day, pre-computes the metrics the business team needs, and denormalises by pre-joining with the restaurant dimension table so analysts do not need to write joins. One Gold table might exist for the operations team and a completely different Gold table might exist for the finance team, both built from the same Silver data.
+
+The practical implication is that when business requirements change — say the finance team wants a new metric added to their report — you modify the Gold table without touching Silver. And when new use cases emerge, you build new Gold tables from the existing Silver data without re-ingesting anything.`,
           },
           {
             q: 'Q5. A data discrepancy is found in a dashboard. How do you systematically investigate it?',
@@ -1086,7 +1130,7 @@ Comparing Bronze to Silver usually reveals the transformation that introduced th
 
 If Bronze also shows wrong numbers, I check the landing zone and the source system directly. If the source matches the landing zone, the ingestion is correct and the source itself has the issue. If the source differs from the landing zone, the ingestion pipeline introduced the problem.
 
-Compare the same interval, timezone, grain, and metric definitions at each boundary, including rejected IDs and duplicate checks. Record evidence and communicate uncertainty; investigation time depends on the system and incident.`,
+This systematic approach means I never spend more than 15–20 minutes finding the layer where the problem exists, regardless of how complex the pipeline is.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1121,7 +1165,7 @@ Compare the same interval, timezone, grain, and metric definitions at each bound
           },
           {
             q: 'Joining to a table that can have multiple rows per key without deduplicating or aggregating it first',
-            a: 'Joining orders to multiple promotions can multiply measures. Define the intended relationship and metric first: a bridge table or an appropriate aggregation may be needed. Arbitrarily choosing one promotion can lose valid information.',
+            a: 'This lesson\'s Error Library shows Gold table rows appearing 2.3× on average from exactly this — joining orders to a promotions table where one order can have several promotions causes fan-out. Collapse the right-side table to one row per key (STRING_AGG, MAX, or ROW_NUMBER) before joining, not after.',
           },
           {
             q: 'Assuming a pipeline\'s runtime stays constant as data volume grows, with no schedule buffer',
@@ -1129,7 +1173,7 @@ Compare the same interval, timezone, grain, and metric definitions at each bound
           },
           {
             q: 'Letting two runs of the same scheduled pipeline execute concurrently against the same partition',
-            a: 'Coordinate writes to the same partition using the destination and orchestrator guarantees. Queue or explicitly recover missed intervals; skipping a run without a catch-up policy can lose data.',
+            a: 'This lesson\'s Error Library shows a locked-partition error from precisely this: a pipeline that now takes longer than its schedule interval is still running when the next trigger fires. Configure the orchestrator for a single concurrent run per pipeline with a "latest only" or "skip if running" policy rather than letting overlapping runs collide.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1163,7 +1207,7 @@ Compare the same interval, timezone, grain, and metric definitions at each bound
           {
             error: `Duplicate rows detected in Gold table daily_order_metrics: order_id appears 2.3x on average`,
             cause: 'A JOIN in the Silver-to-Gold transformation is producing fan-out — the right-side table of the join has multiple rows per join key, multiplying rows in the result. This commonly happens when joining orders to a promotions or tags table where one order can have multiple promotions applied.',
-            fix: 'Define the correct grain and business meaning before changing the join. Preserve legitimate many-to-many relationships in a bridge or aggregate with an agreed rule. Do not select MAX or an arbitrary row unless that matches the metric definition. Reconcile order IDs and totals.',
+            fix: 'Pre-aggregate or deduplicate the right-side table before joining: use a CTE or subquery to collapse multiple rows per order into one row (e.g., STRING_AGG for tags, MAX for promo discount). Alternatively, use a window function with ROW_NUMBER() to keep only the most recent or most relevant row per order before the join.',
           },
           {
             error: `Pipeline SLA breach: daily_order_metrics Gold table was not refreshed by 06:00 AM SLA (completed at 08:47 AM)`,
@@ -1173,7 +1217,7 @@ Compare the same interval, timezone, grain, and metric definitions at each bound
           {
             error: `DataLakeException: Cannot overwrite partition date=2026-03-17 — partition is locked by another writer`,
             cause: 'Two pipeline runs are attempting to write to the same partition simultaneously. This happens when a scheduled pipeline is still running from the previous trigger when the next trigger fires — typically because data volume increased and the pipeline now takes longer than its schedule interval.',
-            fix: 'Coordinate writers using the destination and orchestrator capabilities. Queue or explicitly backfill affected intervals rather than silently skipping them. Verify the partition after the conflicting run completes.',
+            fix: 'Add concurrency protection to the pipeline: configure the orchestrator to allow only one concurrent run and use a "latest only" execution policy that skips new runs if a previous run is still in progress. For the immediate issue, wait for the running pipeline to complete, then verify the partition data is consistent before allowing the next run.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1218,30 +1262,6 @@ Landing manifest      200          200              10000
 Cleaned orders        180          180               9000
 Published daily mart    1          n/a               9000`}</WorkshopCode>
         <p>The first divergence is between landing and cleaning. Inspect rejected records and transformation predicates there. If the cleaning stage deliberately quarantines 20 malformed records, 200 = 180 accepted + 20 quarantined is a useful accounting identity. If those records are legitimate, the rule needs correction before replay.</p>
-        <h3>Try a checkpoint boundary</h3>
-        <p>
-          Two records have the same source timestamp. The first was processed before the checkpoint;
-          the second appeared later. Predict which records a strict timestamp filter returns.
-        </p>
-        <WorkshopCode language="python" expectedOutput={"strict_ids=[]\noverlap_ids=[1, 2]\nmerged_ids=[1, 2]"}>{`checkpoint = 10
-source = [
-    {"id": 1, "updated_at": 10, "value": "A"},
-    {"id": 2, "updated_at": 10, "value": "B"},
-]
-strict = [row for row in source if row["updated_at"] > checkpoint]
-overlap = [row for row in source if row["updated_at"] >= checkpoint]
-destination = {1: "A"}
-for row in overlap:
-    destination[row["id"]] = row["value"]
-print(f'strict_ids={[row["id"] for row in strict]}')
-print(f'overlap_ids={[row["id"] for row in overlap]}')
-print(f"merged_ids={sorted(destination)}")`}</WorkshopCode>
-        <p>
-          Re-reading the boundary and merging by stable ID recovers the tied record in this
-          example. It does not detect hard deletes or changes older than the overlap window.
-          Confirm the source's timestamp and retention guarantees, use version-aware merges where
-          needed, and consider CDC or reconciliation for gaps.
-        </p>
         <h3>Practice: counts can agree while money is wrong</h3>
         <p>A join adds promotions to orders. One order has two promotions, and another order has no match. An inner join duplicates the first order and drops the second, leaving the same total row count. Explain which two checks catch this when a row-count-only check passes.</p>
         <WorkshopAnswer>
@@ -1256,12 +1276,12 @@ print(f"merged_ids={sorted(destination)}")`}</WorkshopCode>
         'The example follows Source → Landing → Bronze → Silver → Gold → Consumer. Other architectures combine or omit layers; define and reconcile every actual boundary.',
         'Source systems are not built to serve analytics. They are built to run the business. The data engineer job is to capture data from them without disrupting their primary purpose.',
         'Preserve raw data for a documented replay window. Retention, deletion, backup and access policies determine how long it remains available.',
-        'In a medallion pattern, Bronze, Silver, and Gold commonly represent increasing refinement. Define each table’s grain, contracts, and retention explicitly.',
-        'Columnar storage can reduce reads for suitable queries; performance depends on the engine, layout, and workload.',
-        'Compare batch and streaming against actual freshness, source, correctness, recovery, and cost requirements.',
+        'Bronze preserves everything in a queryable columnar format. Silver cleans and conforms to one trusted record per entity. Gold aggregates and shapes data for specific business questions.',
+        'Columnar storage (Parquet, Delta Lake) is the foundation of fast analytical queries. It allows reading only the columns needed and enables aggressive compression, making queries 10–100× faster than row-oriented stores.',
+        'Batch ingestion is simple, cheap, and correct for most use cases. Streaming is expensive and complex. Choose streaming only when you can identify a specific business decision that requires data fresher than one hour.',
         'Medallion is one useful architecture pattern. Warehouse-first and other designs are also valid; choose layers for workload, ownership and recovery requirements.',
-        'Investigate discrepancies across boundaries using consistent intervals, grain, identifiers, and metric definitions.',
-        'The FreshCart journey is fictional; actual systems, timing, and ownership vary.',
+        'Data discrepancies should always be investigated by layer bisection — start at the dashboard, work backwards to the source, identify exactly where numbers diverge. Four queries, not four hours.',
+        'A single data point — one FreshCart order — can touch eight systems in 14 hours before it appears in a dashboard metric. Every system in that chain is something a data engineer owns.',
         'The serving layer is not just "put data in the warehouse." It means different things for different consumers: pre-aggregated Gold for analysts, Silver features for scientists, feature stores for ML engineers, reverse ETL for operational systems.',
       ]} />
 

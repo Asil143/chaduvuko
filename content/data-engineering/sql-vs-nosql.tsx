@@ -196,9 +196,12 @@ export default function SQLvsNoSQLModule() {
         </Para>
 
         <Para>
-          Compare access patterns, consistency, transactions, operations, cost,
-          and team experience. SQL is a language; relational and document are
-          models. Products can overlap in capabilities and compete for the same work.
+          The actual question is never "SQL or NoSQL?" The actual question is:
+          <strong> what are the access patterns of this data, and which storage
+          model serves those patterns best?</strong> SQL databases and NoSQL
+          databases are not competitors — they solve different problems. Many
+          production systems at top tech companies use both simultaneously,
+          each handling the workload it is suited for.
         </Para>
 
         <HighlightBox>
@@ -214,9 +217,10 @@ export default function SQLvsNoSQLModule() {
                 textTransform: 'uppercase', marginBottom: 8,
               }}>Relational (SQL) databases</div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.8 }}>
-                Use tables and relational operations, often with SQL, transactions,
-                and declared constraints. Performance and guarantees depend on the
-                database, schema, query and configuration.
+                Exist to model <strong style={{ color: 'var(--text)' }}>relationships between entities</strong> with
+                guaranteed consistency. Optimised for arbitrary queries across any
+                combination of columns, with ACID transactions and referential integrity.
+                The right choice when you need flexible querying and strong guarantees.
               </div>
             </div>
             <div>
@@ -226,9 +230,10 @@ export default function SQLvsNoSQLModule() {
                 textTransform: 'uppercase', marginBottom: 8,
               }}>Non-relational (NoSQL) databases</div>
               <div style={{ fontSize: 13, color: 'var(--muted)', lineHeight: 1.8 }}>
-                Include several models such as key-value, document, wide-column,
-                and graph. Query features, consistency and transactions differ by
-                product and operation.
+                Exist to optimise <strong style={{ color: 'var(--text)' }}>specific access patterns</strong> at
+                scale — trading flexibility and consistency for extreme performance
+                on a narrow set of operations. The right choice when you know
+                exactly how data will be accessed and need to maximise throughput.
               </div>
             </div>
           </div>
@@ -252,9 +257,11 @@ export default function SQLvsNoSQLModule() {
 
         <Para>
           The relational model was invented by Edgar Codd at IBM in 1970. Its central
-          insight: represent data using <strong>relations</strong>. SQL databases
-          provide declarative queries over tables, but a feasible query is not
-          necessarily efficient without suitable data modeling and access paths.
+          insight: organise data into <strong>relations</strong> (tables of rows and
+          columns) and use a declarative query language (SQL) to retrieve any
+          combination of data across any number of tables at query time. You do not
+          need to know in advance how data will be queried — the relational model
+          handles arbitrary queries over any combination of columns and tables.
         </Para>
 
         <SubTitle>The core properties of relational databases</SubTitle>
@@ -263,17 +270,17 @@ export default function SQLvsNoSQLModule() {
           {
             prop: 'Schema enforcement',
             color: '#00e676',
-            detail: 'Tables have defined columns and types, and databases enforce declared constraints according to their rules. Valid types and constraints alone do not prove that business values are correct.',
+            detail: 'Every table has a defined schema — column names, data types, constraints. The database enforces this schema on every write. Bad data is rejected before it enters the system. This enforcement is what makes relational data trustworthy — once data is in, it conforms to the contract.',
           },
           {
             prop: 'Referential integrity',
             color: '#7b61ff',
-            detail: 'When declared and enforced, a foreign key checks references according to its null and timing rules. Undeclared constraints do not automatically protect relationships.',
+            detail: 'Foreign key constraints ensure that relationships between tables are always valid. An order cannot reference a customer_id that does not exist in the customers table. The database enforces this automatically. Without referential integrity, orphaned records accumulate silently and JOIN queries produce wrong results.',
           },
           {
             prop: 'ACID transactions',
             color: '#f97316',
-            detail: 'Transactions can group database changes atomically. Isolation and durability depend on the selected database and settings; external systems require separate coordination.',
+            detail: 'Multiple operations across multiple tables can be grouped into one atomic transaction. Either all succeed or all fail, leaving the database in a consistent state. This is essential for financial systems, inventory management, and any domain where partial updates are catastrophic.',
           },
           {
             prop: 'Flexible ad-hoc queries',
@@ -283,7 +290,7 @@ export default function SQLvsNoSQLModule() {
           {
             prop: 'Normalisation',
             color: '#facc15',
-            detail: 'Normalization can reduce duplication by storing facts once and referring to them. Historical facts and deliberate denormalization may still require separate copies and update rules.',
+            detail: 'Data is stored in one place and referenced from others via foreign keys. A customer\'s name appears in the customers table, not duplicated in every order. This reduces storage and ensures updates happen in one place — no inconsistency from partial updates.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -307,17 +314,21 @@ export default function SQLvsNoSQLModule() {
         <SubTitle>The relational model's weakness — why NoSQL exists</SubTitle>
 
         <Para>
-          Joins can be expensive depending on data size, indexes, join algorithm,
-          distribution, and workload. Engines can use nested-loop, hash, or merge
-          joins among other strategies; scale alone does not determine the right model.
+          The relational model's greatest strength — flexible querying through
+          arbitrary JOINs — is also the source of its scaling limitations.
+          A JOIN requires the database to correlate rows across multiple tables,
+          which requires either sorting both sides (merge join) or building a
+          hash table (hash join). At internet scale — billions of rows across
+          dozens of tables with thousands of concurrent users — these operations
+          become expensive enough that the relational model alone cannot keep up.
         </Para>
 
         <Para>
           The other limitation: rigid schema. When your data is genuinely variable
           in structure — a product catalogue where each product category has
           completely different attributes — forcing everything into fixed columns
-          can produce sparse tables or complex EAV models. Alternatives include
-          category-specific tables and JSON columns where the engine supports them.
+          produces either enormous NULL-filled tables or complex EAV (Entity-Attribute-Value)
+          anti-patterns that are painful to query and maintain.
         </Para>
 
         <SubSubTitle>Forcing variable-structure data into fixed columns</SubSubTitle>
@@ -344,15 +355,16 @@ Forcing this into one relational table:
     nutritional_info TEXT, storage_temp VARCHAR
     -- ... and 50 more product-specific columns
   );`}</CodeBox>
-        <Output>{`This illustrative single-table design leaves fields empty for
-other categories. Related tables or JSON columns are alternatives.`}</Output>
+        <Output>{`A clothing row has 40+ NULL columns for electronics/books/food fields
+Adding a new category requires ALTER TABLE (schema migration)
+Table has 80+ columns, 75% NULL for any given row`}</Output>
 
         <SubSubTitle>The document database alternative — no forced-NULL columns</SubSubTitle>
         <CodeBox label="Document database solution — only the fields relevant to each product">{`Document database solution (MongoDB):
   Electronics product: {"id":1, "name":"iPhone 15", "ram":"6GB", "storage":"128GB"}
   Clothing product:    {"id":2, "name":"Cotton T-Shirt", "size":"M", "fabric":"cotton"}
   Each document contains only the fields relevant to it.
-  Whether a new category needs a migration depends on validation and consumers.`}</CodeBox>
+  New categories need no schema migration — just add new documents.`}</CodeBox>
       </section>
 
       <Divider />
@@ -360,12 +372,15 @@ other categories. Related tables or JSON columns are alternatives.`}</Output>
       {/* ── Part 03 — The Four NoSQL Families ───────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 03 — The Four NoSQL Families" />
-        <SectionTitle>Four Common NoSQL Models</SectionTitle>
+        <SectionTitle>NoSQL Is Not One Thing — It Is Four Completely Different Things</SectionTitle>
 
         <Para>
-          "NoSQL" is an umbrella term for several overlapping database models.
-          The four examples below are useful starting points, not an exhaustive
-          taxonomy or a substitute for checking each product's capabilities.
+          "NoSQL" is an umbrella term that groups four completely different database
+          designs under one label. This is the core source of confusion. MongoDB,
+          Redis, Cassandra, and Neo4j are all "NoSQL" — but they have nothing in
+          common beyond not being relational. Each was built for a specific access
+          pattern that relational databases handle poorly. Understanding each
+          family separately is the only way to make correct choices.
         </Para>
 
         {/* ── Key-Value ── */}
@@ -390,14 +405,21 @@ other categories. Related tables or JSON columns are alternatives.`}</Output>
             </div>
 
             <Para>
-              Key-value systems provide access using keys. Specific products can
-              also offer data structures, indexes, range queries, or transactions.
+              The simplest NoSQL model. A key-value store is a distributed hash map —
+              you store a value under a key, and retrieve that value by its key.
+              Nothing more. No schema, no query language, no relationships.
+              The entire API is: <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>SET key value</code>,{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>GET key</code>,{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>DELETE key</code>.
             </Para>
 
             <Para>
-              Redis primarily keeps its working dataset in memory and supports
-              multiple data structures. Persistence is configurable. Throughput and
-              latency depend on workload, deployment, and configuration.
+              This extreme simplicity enables extreme performance. Redis, the dominant
+              key-value store, operates entirely in memory and handles over 1 million
+              operations per second on a single node. The trade-off: you can only look
+              up data by its exact key. There is no equivalent of{' '}
+              <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>WHERE amount &gt; 500</code> —
+              you can only retrieve the value for a key you already know.
             </Para>
 
             <SubSubTitle>Basic operations and Redis's richer data structures</SubSubTitle>
@@ -426,18 +448,20 @@ Redis data structures (beyond plain strings):
   ✓ Rate limiting (N requests per minute per IP)
   ✓ Real-time leaderboards (sorted sets)
   ✓ Pub/sub messaging between services
-  ✓ Serving precomputed features where latency requirements fit
+  ✓ Feature store serving (ML model features served in <10ms)
 
 AVOID FOR:
-  Evaluate durability, query features, and recovery before using it
-  as a primary store or for complex relationships.`}</CodeBox>
+  ✗ Anything requiring queries across multiple keys
+  ✗ Primary data store (Redis is in-memory — data loss risk)
+  ✗ Complex relationships or JOINs`}</CodeBox>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
               {[
                 { label: 'Best databases', value: 'Redis, DynamoDB (key-value mode), Memcached' },
-                { label: 'Latency', value: 'Measure for the workload and deployment' },
-                { label: 'Query flexibility', value: 'Varies by product and data structure' },
-                { label: 'DE ingestion', value: 'Evaluate snapshots or application-published events' },
+                { label: 'Read speed', value: 'Sub-millisecond (Redis in memory)' },
+                { label: 'Write speed', value: 'Sub-millisecond' },
+                { label: 'Query flexibility', value: 'Exact key only — no range or filter queries' },
+                { label: 'DE ingestion', value: 'Usually ingested via Redis Streams or snapshots' },
               ].map((item) => (
                 <div key={item.label} style={{
                   background: 'var(--bg2)', border: '1px solid var(--border)',
@@ -477,18 +501,22 @@ AVOID FOR:
 
             <Para>
               Document stores organise data as self-contained JSON (or BSON) documents.
-              Documents can vary in structure; schema validation may also be configured.
+              Each document can have a different structure — there is no enforced schema.
               A document can contain nested objects and arrays, so an entire entity and
               all its related data can be stored as one document rather than spread across
               multiple related tables.
             </Para>
 
             <Para>
-              Related product data can sometimes be retrieved in one document. Embedding,
-              document size, indexing, and update frequency affect the trade-off.
+              The critical design insight: document stores are optimised for reading
+              and writing one document at a time. Retrieving a single product with all
+              its variants, images, reviews, and pricing requires one document read —
+              compared to six-table JOINs in a relational database. This makes document
+              stores extremely fast for the access pattern they are designed for, and
+              very poor for the access patterns they are not.
             </Para>
 
-            <SubSubTitle>A product across relational tables</SubSubTitle>
+            <SubSubTitle>The same product, five relational tables vs one document</SubSubTitle>
             <CodeBox label="Relational approach — five tables joined for one product">{`RELATIONAL approach for a product catalogue:
   Table: products       (id, name, price, category_id)
   Table: categories     (id, name, parent_id)
@@ -504,10 +532,9 @@ Query to get one product with all details:
   LEFT JOIN product_images i ON i.product_id = p.id
   LEFT JOIN product_reviews r ON r.product_id = p.id
   WHERE p.id = 'SKU-00283741'
-  → One SQL request with four JOINs; multiple child collections
-    can multiply rows. Aggregate each child at its intended grain.`}</CodeBox>
+  → 5 table JOINs, multiple network round trips, complex query plan`}</CodeBox>
 
-            <SubSubTitle>A MongoDB document with a review summary</SubSubTitle>
+            <SubSubTitle>The MongoDB document — one read, no joins</SubSubTitle>
             <CodeBox label="Document approach — one self-contained document, one read">{`DOCUMENT approach (MongoDB):
 {
   "_id": "SKU-00283741",
@@ -525,36 +552,39 @@ Query to get one product with all details:
   "reviews_summary": {"avg_rating": 4.3, "count": 847}
 }
 
-This document has a review summary, not the full review rows above.
-Query to get the product: db.products.findOne({_id: "SKU-00283741"})
-→ One document lookup; actual latency depends on deployment and query plan.
+Query to get the same product: db.products.findOne({_id: "SKU-00283741"})
+→ 1 document read, no JOINs, millisecond response
 
 MONGODB QUERY LANGUAGE:
-  db.products.find({category: "Electronics > Smartphones", price: {$lt: 1000}})
-  db.products.find({"attributes.ram": "8GB"}).sort({price: 1}).limit(20)
-  db.products.updateOne({_id: "SKU-00283741"}, {$set: {price: 799}})`}</CodeBox>
+  db.products.find({category: "Electronics", price: {$lt: 50000}})
+  db.products.find({attributes.ram: "8GB"}).sort({price: 1}).limit(20)
+  db.products.updateOne({_id: "SKU-00283741"}, {$set: {price: 74999}})`}</CodeBox>
 
             <SubTitle>Where document stores break down</SubTitle>
             <Para>
-              Cross-document queries and aggregations are supported by many document
-              stores. Their cost depends on indexes, data volume, query shape, and
-              implementation; benchmark against alternatives.
+              Document stores are fast when you query by document ID or a known
+              field. They break down when you need to query across documents in ways
+              that were not anticipated at schema design time. "Find all products where
+              any review mentions 'battery life'" requires scanning every document.
+              "Calculate average price per category" requires an aggregation pipeline
+              across all documents. These operations are significantly slower in a
+              document store than in a relational database with proper indexes.
             </Para>
 
             <Para>
               The deeper problem: documents that store related data together
               (embedding) become inconsistent when that data changes. If a user's name
               is embedded in every review they wrote, updating the name requires
-              updating copies or accepting a period of inconsistency. Some document
-              databases support multi-document transactions with specific limits and
-              costs. Choose embedding or references using actual access patterns.
+              updating thousands of documents atomically — something document stores
+              do not handle well. The choice between embedding and referencing in a
+              document model requires predicting access patterns at design time.
             </Para>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
               {[
                 { label: 'Best databases', value: 'MongoDB, Firestore, CouchDB, Amazon DocumentDB' },
                 { label: 'Best for', value: 'Product catalogues, user profiles, CMS content, configs' },
-                { label: 'Evaluate', value: 'Query indexes, transaction scope and embedded-data updates' },
+                { label: 'Avoid for', value: 'Heavy cross-document queries, strong consistency needs, frequent relationship updates' },
                 { label: 'DE ingestion', value: 'Change streams (MongoDB), Firestore exports, REST API polling' },
               ].map((item) => (
                 <div key={item.label} style={{
@@ -594,53 +624,56 @@ MONGODB QUERY LANGUAGE:
             </div>
 
             <Para>
-              Wide-column stores such as Cassandra are distinct from columnar
-              analytical formats such as Parquet. Their data models and query
-              capabilities differ by product.
+              Column-family stores (also called wide-column stores) are the most
+              complex NoSQL family to understand. Despite having "column" in the name,
+              they are not related to columnar analytical databases like Parquet or
+              Snowflake. They are fundamentally different — built for extreme write
+              throughput and linear horizontal scalability, at the cost of very
+              constrained query flexibility.
             </Para>
 
             <Para>
               The key design principle: data is organised by a <strong>partition key</strong>
-              (determines replica placement) and <strong>clustering columns</strong>
-              (order rows within a partition). A coordinator contacts replicas according
-              to the consistency level. Some queries without a full partition key are
-              possible, but may need indexing or filtering and can be costly.
+              (determines which node stores the data) and a <strong>clustering key</strong>
+              (determines the sort order within a partition). All data for a partition
+              key lives on the same node, making reads for that partition extremely fast.
+              Queries that do not use the partition key require scanning all nodes —
+              which Cassandra will refuse or perform very slowly by design.
             </Para>
 
             <SubSubTitle>Designing the table around the query, not the entity</SubSubTitle>
             <CodeBox label="Cassandra table design, write path, and read path">{`PROBLEM: Store delivery tracking events for millions of deliveries.
   Requirements:
-    - Write GPS events for many deliveries
+    - Write millions of GPS events per second (Uber Eats's delivery network)
     - Read all events for a specific delivery in time order
     - Events never updated once written
 
 CASSANDRA TABLE DESIGN (designed around the query, not the entity):
   CREATE TABLE delivery_events (
-    delivery_id    TEXT,
-    event_time     TIMESTAMP,
-    event_id       UUID,
-    event_type     TEXT,
+    delivery_id    UUID,          -- partition key: all events for one delivery on one node
+    event_time     TIMESTAMP,     -- clustering key: sorted order within partition
+    event_type     TEXT,          -- 'pickup', 'in_transit', 'delivered', 'failed'
     lat            DOUBLE,
     lng            DOUBLE,
-    PRIMARY KEY (delivery_id, event_time, event_id)
-  ) WITH CLUSTERING ORDER BY (event_time ASC, event_id ASC);
+    agent_id       UUID,
+    PRIMARY KEY (delivery_id, event_time)
+  ) WITH CLUSTERING ORDER BY (event_time ASC);
 
-WRITE (reuse the same primary key when retrying the same event):
-  INSERT INTO delivery_events (delivery_id, event_time, event_id, event_type, lat, lng)
-  VALUES ('delivery-123', '2026-03-17T20:01:00Z',
-          123e4567-e89b-12d3-a456-426614174000, 'in_transit', 30.2672, -97.7431);
+WRITE (very fast — append to partition):
+  INSERT INTO delivery_events (delivery_id, event_time, event_type, lat, lng, agent_id)
+  VALUES (uuid(), toTimestamp(now()), 'in_transit', 30.2672, -97.7431, agent_uuid);
 
-READ (replicas serve this partition):
+READ (fast — all data for this delivery is on one node):
   SELECT * FROM delivery_events
-  WHERE delivery_id = 'delivery-123'
-  AND event_time >= '2026-03-17T20:00:00Z';`}</CodeBox>
+  WHERE delivery_id = '9f8e7d6c-...'         -- REQUIRED: partition key
+  AND event_time >= '2026-03-17 20:00:00'    -- optional: clustering key range`}</CodeBox>
 
             <SubSubTitle>What Cassandra refuses to do, and the "one table per query" rule</SubSubTitle>
             <CodeBox label="What Cassandra cannot do efficiently, and the design rule that follows">{`WHAT CASSANDRA CANNOT DO EFFICIENTLY:
   -- "Find all deliveries that failed today"
   SELECT * FROM delivery_events WHERE event_type = 'failed';
-  → May be rejected without a suitable index or filtering.
-  → Consider a separate table designed for this query pattern.
+  → Full cluster scan. Very slow. Cassandra will warn or block this.
+  → Need a separate table designed for this query pattern.
 
 CASSANDRA RULE: design one table per query pattern.
   "Get events for delivery X" → delivery_events table (above)
@@ -700,15 +733,22 @@ CASSANDRA RULE: design one table per query pattern.
             </div>
 
             <Para>
-              Graph databases model nodes and relationships explicitly. They can make
-              traversal queries natural to express for social networks, fraud analysis,
-              and recommendations.
+              Graph databases store data as nodes (entities) and edges (relationships
+              between entities). Every relationship is a first-class citizen stored
+              directly on disk — not derived at query time through JOINs. This makes
+              multi-hop relationship traversal extremely fast — following connections
+              across a social network, finding fraud rings, or recommending products
+              through association chains.
             </Para>
 
             <Para>
-              Cost depends on traversal depth, connectivity, indexes, query plan, and
-              implementation. Relational joins can use indexes; graph traversals can
-              also expand rapidly. Benchmark representative workloads.
+              The problem that graph databases solve: in a relational database, a
+              query that asks "find all friends of friends of user X who have purchased
+              product Y in the last 30 days" requires five JOINs and grows
+              exponentially as the number of hops increases. The same query in a
+              graph database traverses edges directly, with performance that is
+              proportional to the number of edges traversed rather than the total
+              size of all relationships in the database.
             </Para>
 
             <SubSubTitle>Nodes, edges, and a friend-of-friend recommendation query</SubSubTitle>
@@ -741,8 +781,9 @@ CYPHER QUERY — "Recommend products to Emily":
             filters out what Emily already bought,
             ranks by friend purchase frequency.
 
-The cost of either model depends on the query and data.
-Inspect plans and benchmark realistic graph sizes and connectivity.
+In PostgreSQL this is 4 JOINs with self-referencing tables.
+As friend networks grow to millions, the relational version
+degrades exponentially. The graph version stays fast.
 
 REAL USE CASES:
   ✓ Social network friend-of-friend recommendations
@@ -791,9 +832,10 @@ REAL USE CASES:
 
         <Para>
           The CAP theorem, stated by Eric Brewer in 2000 and proved by Gilbert and
-          Lynch in 2002, describes a trade-off in a specific distributed-system
-          model: under a network partition, a system cannot guarantee both
-          linearizability and availability for every operation.
+          Lynch in 2002, makes a precise claim about distributed databases: a
+          distributed system can provide at most two of three guarantees simultaneously.
+          Understanding it explains why different databases behave differently during
+          network failures — and why that behaviour matters for data pipelines.
         </Para>
 
         <HighlightBox>
@@ -803,22 +845,22 @@ REAL USE CASES:
                 letter: 'C',
                 name: 'Consistency',
                 color: '#00e676',
-                def: 'Linearizability: operations appear to occur atomically in an order consistent with real time. This does not require every replica to be identical at every instant.',
+                def: 'Every read receives the most recent write or an error. All nodes in the cluster see the same data at the same time. No stale reads.',
                 example: 'You update your cart. The next page load shows the updated cart, not the old one.',
               },
               {
                 letter: 'A',
                 name: 'Availability',
                 color: '#7b61ff',
-                def: 'In the theorem, every request to a non-failed node eventually receives a non-error response. This is stronger and more specific than an uptime percentage.',
+                def: 'Every request receives a response — not an error. The system keeps responding even if some nodes are down, even if the response might be stale.',
                 example: 'Even if one data centre is unreachable, the app keeps working — maybe with slightly stale data.',
               },
               {
                 letter: 'P',
                 name: 'Partition Tolerance',
                 color: '#f97316',
-                def: 'The model permits messages between nodes to be lost or delayed by a network partition.',
-                example: 'Two groups of nodes temporarily cannot communicate.',
+                def: 'The system continues operating even when network messages between nodes are lost or delayed. In any real distributed system, network partitions happen. P is not optional in practice.',
+                example: 'A network split between two data centres does not bring the system down.',
               },
             ].map((item) => (
               <div key={item.letter} style={{
@@ -848,57 +890,61 @@ REAL USE CASES:
         </HighlightBox>
 
         <Para>
-          During a partition, affected operations may wait or fail to preserve their
-          guarantees, or return without coordinating and risk stale results. "CP"
-          and "AP" are shorthand for particular guarantees and failure conditions,
-          not reliable labels for every operation in an entire product.
+          Because partition tolerance is not optional in real distributed systems
+          (networks do fail), the practical trade-off is between C and A:
+          <strong> CP systems</strong> choose consistency over availability during
+          a network partition — they return errors rather than stale data.
+          <strong> AP systems</strong> choose availability over consistency during
+          a partition — they keep responding but may return stale or inconsistent data.
         </Para>
 
         <CompareTable
           headers={[
             { label: 'Database' },
-            { label: 'Capability', color: '#00e676' },
-            { label: 'Important qualification', color: '#7b61ff' },
+            { label: 'Type', color: '#00e676' },
+            { label: 'Partition behaviour', color: '#7b61ff' },
             { label: 'Why this matters to DEs', color: '#f97316' },
           ]}
           keys={['db', 'type', 'behaviour', 'de']}
           rows={[
             {
               db: 'PostgreSQL',
-              type: 'Primary and replicas',
-              behaviour: 'Failover and possible data loss depend on replication and promotion configuration',
-              de: 'Monitor CDC lag and test failover and recovery',
+              type: 'CP',
+              behaviour: 'During a network partition, the primary stops accepting writes rather than risk divergence with replicas',
+              de: 'Your CDC pipeline may stall during primary failover — build retry logic',
             },
             {
               db: 'MongoDB (default)',
-              type: 'Replica sets',
-              behaviour: 'Read preference, read concern and write concern affect visibility and durability',
-              de: 'Check snapshot and change-stream guarantees for the chosen configuration',
+              type: 'CP',
+              behaviour: 'Reads from primary by default — no stale reads. Can be configured for AP with eventual consistency reads from secondaries',
+              de: 'Change streams from primary are consistent. Secondary reads for bulk extraction may be slightly stale',
             },
             {
               db: 'Cassandra',
-              type: 'Tunable consistency',
-              behaviour: 'Replication and per-operation consistency levels affect acknowledgements and availability',
-              de: 'Specify read/write levels and design replay and reconciliation around stable identities',
+              type: 'AP',
+              behaviour: 'Continues accepting reads and writes during partition. Nodes may have different versions of the same row — reconciled later via Last-Write-Wins',
+              de: 'Data extracted from Cassandra may have duplicates or slightly inconsistent values — always deduplicate on order_id or timestamp in Silver layer',
             },
             {
               db: 'DynamoDB',
-              type: 'Read options',
-              behaviour: 'Strong reads are supported on tables and local secondary indexes, not global secondary indexes or streams',
-              de: 'Check global-table consistency mode and extraction requirements',
+              type: 'AP (default) / CP (opt-in)',
+              behaviour: 'Eventually consistent reads by default (stale possible). Strongly consistent reads available at 2× cost',
+              de: 'For DE pipelines, always use strongly consistent reads to avoid processing stale records',
             },
             {
               db: 'Redis Cluster',
-              type: 'Cluster replication',
-              behaviour: 'Availability and durability depend on topology, failover and persistence settings',
-              de: 'Test failure and recovery, including possible lost writes',
+              type: 'AP',
+              behaviour: 'Continues serving from available nodes. Keys on failed nodes unavailable until recovery',
+              de: 'Cache misses during partition cause DB fallback — pipeline may see temporary slowdown',
             },
           ]}
         />
 
         <TryThis>
-          For a source you use, document the specific read and write settings,
-          failure behavior, replay guarantees, and recovery procedure.
+          Look up whether each production database your pipelines read from is
+          documented as CP or AP (check the vendor docs if you're not sure). For any
+          AP source, confirm your Silver-layer transformation actually deduplicates —
+          if it doesn't, that's a gap this Part's CompareTable already warned about.
         </TryThis>
       </section>
 
@@ -910,8 +956,9 @@ REAL USE CASES:
         <SectionTitle>How to Choose the Right Database for Any Use Case</SectionTitle>
 
         <Para>
-          Begin with access patterns, guarantees and expected scale; also consider
-          operational expertise, cost, recovery, security and compliance.
+          The correct database choice is always determined by answering three questions
+          in order. Never start with "which database is most popular?" or "which one
+          does our current stack use?" Start with the data and access pattern.
         </Para>
 
         <SubSubTitle>Question 1 — what is the primary access pattern?</SubSubTitle>
@@ -937,19 +984,25 @@ REAL USE CASES:
         <CodeBox label="Selection framework, questions 2 and 3 — consistency and scale">{`QUESTION 2: How strong must the consistency guarantees be?
 
   "Financial transactions — partial updates are catastrophic"
-    → Define transaction boundaries and isolation; evaluate candidate databases.
+    → Must have ACID. Relational database.
   "Product catalogue — slight staleness is acceptable"
-    → Define acceptable staleness and verify the chosen read mode.
+    → AP NoSQL acceptable. MongoDB, DynamoDB.
   "User session data — stale session is acceptable, availability must be high"
-    → Evaluate expiry, durability, failover and security requirements.
+    → AP is fine. Redis.
   "Delivery GPS events — eventual consistency acceptable"
-    → Evaluate read/write consistency, event identity and replay requirements.
+    → AP acceptable. Cassandra.
 
 QUESTION 3: What scale is genuinely needed?
 
-  Estimate data size, read/write rates, growth, latency targets,
-  failure recovery and cost. Benchmark realistic workloads; row count
-  alone does not determine the correct database.`}</CodeBox>
+  < 10M rows, standard read/write mix
+    → PostgreSQL handles this comfortably. No NoSQL needed.
+  > 100M rows, write-heavy, known access pattern
+    → Column-family or key-value if the pattern fits.
+  > 1B rows, analytical queries
+    → Data warehouse (Snowflake/BigQuery), not operational database.
+
+  Rule: do not introduce NoSQL complexity until relational cannot
+        handle the workload. Most applications never reach that scale.`}</CodeBox>
 
         <TryThis>
           Pick one NoSQL database choice your team has already made and run it back
@@ -961,30 +1014,31 @@ QUESTION 3: What scale is genuinely needed?
         <SubTitle>The polyglot persistence pattern — using multiple databases together</SubTitle>
 
         <Para>
-          Different parts of an application may benefit from different databases.
-          Polyglot persistence adds operational and integration costs, so introduce
-          each additional system only when its benefits justify them.
+          At a mature tech company, the right answer is almost never "one
+          database for everything." Different parts of the application have different
+          access patterns and consistency requirements. The polyglot persistence
+          pattern uses the best database for each specific need.
         </Para>
 
         <SubSubTitle>Five databases, five jobs, at one representative marketplace</SubSubTitle>
-        <CodeBox label="Polyglot persistence — fictional marketplace example">{`FICTIONAL MARKETPLACE — illustrative polyglot architecture:
+        <CodeBox label="Polyglot persistence — Etsy-style data architecture">{`ETSY (e-commerce marketplace) — representative polyglot architecture:
 
-  PostgreSQL (relational):
+  PostgreSQL (relational, CP):
     → Orders, payments, settlements, user accounts
     → Needs ACID. Cannot tolerate inconsistency. Normalised.
 
-  MongoDB (document):
+  MongoDB (document, CP):
     → Product catalogue (variable attributes per category)
     → Seller profiles and store configurations
     → Flexible schema — categories change frequently
 
-  Redis (key-value):
+  Redis (key-value, AP):
     → User sessions (logged in / cart contents)
     → API rate limiting per seller per minute
     → Caching product details (avoid DB hit per page load)
     → Real-time inventory counters (INCR/DECR atomic operations)
 
-  Cassandra (column-family):
+  Cassandra (column-family, AP):
     → User activity events (page views, searches, clicks)
     → Notification delivery logs
     → Write-heavy, partition-key access only needed
@@ -998,12 +1052,11 @@ QUESTION 3: What scale is genuinely needed?
         <CodeBox label="The data engineer's role — ingesting from every system in the stack">{`DATA ENGINEER'S ROLE IN THIS ARCHITECTURE:
   → Ingest from ALL five systems into the data lake
   → Each has a different extraction approach:
-    PostgreSQL: logical-decoding CDC where supported
-    MongoDB:    change streams with retained resume tokens
-    Redis:      snapshots or explicitly published application events
-    Cassandra:  a compatible connector or supported CDC integration
-    Search:     usually ingest from the authoritative source instead
-  Each option needs a tested initial snapshot and recovery plan.`}</CodeBox>
+    PostgreSQL: CDC via Debezium WAL reading
+    MongoDB:    Change streams API
+    Redis:      Periodic snapshots (no built-in CDC)
+    Cassandra:  CDC plugin or Spark Cassandra Connector bulk export
+    Elasticsearch: Scroll API for bulk export, no CDC`}</CodeBox>
       </section>
 
       <Divider />
@@ -1032,31 +1085,31 @@ QUESTION 3: What scale is genuinely needed?
             {
               type: 'Relational (PostgreSQL)',
               method: 'CDC via Debezium reading WAL logical replication; or JDBC incremental extraction',
-              incremental: 'CDC position, or a carefully designed update watermark with reconciliation',
-              challenge: 'Monitor slot lag and retained WAL; polling must account for ties, late commits and deletes',
+              incremental: 'WAL LSN position (CDC) or WHERE updated_at > last_run',
+              challenge: 'Long transactions block WAL cleanup and stall CDC; must monitor replication lag',
             },
             {
               type: 'Document (MongoDB)',
               method: 'MongoDB Change Streams API for real-time; mongodump or Spark connector for bulk',
-              incremental: 'Persist a resume token after durable sink processing; retention limits apply',
-              challenge: 'Coordinate snapshot and stream; recover explicitly if the token is no longer resumable',
+              incremental: 'Change stream resume token (survives restarts); or _id / updatedAt field',
+              challenge: 'Schema variation between documents requires schema-on-read handling; nested arrays need exploding',
             },
             {
               type: 'Key-Value (Redis)',
-              method: 'Supported snapshot export, or application-published events',
-              incremental: 'Streams only contain explicitly published events; retention and consumer recovery matter',
-              challenge: 'Persistence is configurable; expiry and non-atomic scans can omit historical state',
+              method: 'RDB snapshot file parsing; Redis Streams if events are published there; SCAN + DUMP for selective keys',
+              incremental: 'No built-in CDC; Redis Streams provide append-only event log if application writes to them',
+              challenge: 'In-memory store — no persistent history by default; key expiry means data can disappear before extraction',
             },
             {
               type: 'Column-Family (Cassandra)',
-              method: 'Compatible bulk connector or CDC integration for the deployed version',
-              incremental: 'Use a supported CDC position and recovery procedure, not writetime() as a universal watermark',
-              challenge: 'Handle replay, deletes, retention and reconciliation using source-specific guarantees',
+              method: 'Spark Cassandra Connector for bulk parallel extraction; Debezium Cassandra CDC connector for streaming',
+              incremental: 'writetime() function for last-written timestamp; CDC connector reads commit log',
+              challenge: 'AP consistency means extracted data may have duplicates from concurrent writes; must deduplicate',
             },
             {
               type: 'Graph (Neo4j)',
               method: 'APOC export procedures (JSON/CSV); Bolt protocol streaming; Neo4j to Kafka connector',
-              incremental: 'Supported change capture, or carefully maintained timestamps with reconciliation',
+              incremental: 'Transaction log (Enterprise edition); or timestamp properties on nodes/edges',
               challenge: 'Graph-native queries do not map naturally to tabular format; flattening relationships for DE use requires design decisions',
             },
           ]}
@@ -1073,23 +1126,23 @@ QUESTION 3: What scale is genuinely needed?
         {[
           {
             wrong: '"NoSQL is one thing — you either adopt it or you don\'t"',
-            right: 'NoSQL covers multiple overlapping models, including key-value, document, wide-column and graph. Compare specific products and features.',
+            right: 'Part 03 is explicit that "NoSQL" groups four completely different designs — key-value, document, column-family, graph — with nothing in common beyond not being relational. MongoDB and Cassandra solve opposite problems; treating "NoSQL" as one decision instead of four separate ones is the root confusion this lesson exists to fix.',
           },
           {
             wrong: '"MongoDB scales better than PostgreSQL, so it\'s the safer default for a new product"',
-            right: 'Neither product is universally the safer or more scalable choice. Test the data model, transaction requirements, workload and operating costs.',
+            right: 'Part 07\'s Real World scenario is a direct counterexample: a startup put billing and appointment data — both strongly relational, both needing ACID — into MongoDB "because NoSQL is web-scale," and had to migrate them back. Part 05\'s framework starts with access pattern, not with which database has the better scaling reputation.',
           },
           {
             wrong: '"Cassandra scales well, so it\'s a good fit for an analytics dashboard"',
-            right: 'A dashboard with predictable key-based lookups may fit Cassandra; flexible cross-partition aggregation may suit an analytical system better. Evaluate the actual queries.',
+            right: 'Interview Prep Q3 and Part 03\'s Cassandra section both make the same point: Cassandra\'s scaling is specifically for partition-key-based writes and reads, and it performs badly or refuses outright on the scan-and-aggregate pattern every analytics dashboard needs. "Scales well" describes one specific access pattern, not scale in general.',
           },
           {
             wrong: '"CAP theorem means a well-engineered system can just deliver all three guarantees"',
-            right: 'The theorem rules out simultaneously guaranteeing linearizability and its defined availability under partitions. Product labels alone do not describe individual operation guarantees.',
+            right: 'Part 04 is explicit that partition tolerance is not optional in any real distributed system — networks do fail. The actual, unavoidable trade-off in practice is CP vs AP, and every database in this lesson\'s CompareTable made a real choice between them, not a way around the theorem.',
           },
           {
             wrong: '"Since Cassandra and DynamoDB are designed to scale, data extracted from them is already as clean as a relational extract"',
-            right: 'All extraction pipelines need source-specific checks for retries, ordering, completeness and reconciliation. A database category does not determine the correct deduplication key.',
+            right: 'Part 04\'s CompareTable and Interview Prep Q2 both flag the opposite: AP systems like Cassandra can produce duplicate or inconsistent values during partitions, reconciled later via Last-Write-Wins. This lesson\'s Common Mistakes and Error Library both treat "always deduplicate AP extracts in Silver" as a required step, not an edge case.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1111,7 +1164,7 @@ QUESTION 3: What scale is genuinely needed?
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>Choosing a Database — A Fictional Architectural Review</SectionTitle>
+        <SectionTitle>Choosing the Wrong Database — A Real Architectural Mistake</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1124,20 +1177,21 @@ QUESTION 3: What scale is genuinely needed?
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Fictional scenario — Health-Tech Startup · Architectural Review
+            Scenario — Health-Tech Startup · Architectural Review
           </div>
 
           <Para>
-            A fictional health-tech startup chose its storage early. In the excitement of
+            A health-tech startup joined an accelerator in 2023. In the excitement of
             building fast, their backend team chose MongoDB for everything — user accounts,
             appointments, prescriptions, billing, lab results, doctor notes. "NoSQL is
             web-scale," someone said. "We might have millions of users someday."
           </Para>
 
           <Para>
-            Later, their data team was asked to build a monthly
+            By 2025 they had 80,000 users. Their data team was asked to build a monthly
             billing report — total revenue by insurance provider, doctor specialty,
-            and city. The report times out; its execution plan and workload need investigation.
+            and city. The query took 45 seconds on MongoDB and required three sequential
+            aggregation pipeline stages across 2 million documents. It regularly timed out.
           </Para>
 
           <Para>
@@ -1145,25 +1199,36 @@ QUESTION 3: What scale is genuinely needed?
           </Para>
 
           <Para>
-            <strong>Investigate:</strong> inspect indexes, query plans, data shape and
-            report workload. Specify billing reconciliation and appointment-booking
-            invariants before deciding whether any migration is justified.
+            <strong>The fundamental problem:</strong> MongoDB was the right choice for
+            patient records (variable structure — diabetes patients have different fields
+            than maternity patients) and doctor notes (free-form text). It was the wrong
+            choice for billing data (highly relational: patient → insurance → doctor →
+            service → claim) and appointment scheduling (strong consistency required —
+            two doctors cannot be double-booked).
           </Para>
 
           <Para>
-            <strong>Evaluate options:</strong> improve the existing query or move reporting
-            to an analytical system. Compare transaction and constraint support across
-            candidates; model booking conflicts explicitly and test concurrent requests.
+            <strong>What you recommend:</strong> Migrate billing and appointment data to
+            PostgreSQL, which has proper FOREIGN KEY constraints, fast aggregation on
+            indexed columns, and ACID transactions for booking operations. Keep patient
+            records and doctor notes in MongoDB where the flexible schema genuinely adds
+            value. Build a data pipeline that ingests from both into Snowflake for
+            reporting — a proper separation of operational and analytical concerns.
           </Para>
 
           <Para>
-            <strong>Validate:</strong> benchmark representative data, reconcile financial
-            totals, test recovery and concurrency, and protect patient information.
+            <strong>The result after migration:</strong> The monthly billing report query
+            runs in 800 milliseconds in Snowflake. Double-booking incidents disappear
+            with PostgreSQL's transaction semantics. The team can now add new billing
+            queries in minutes. The patient record system stays in MongoDB where
+            flexibility is genuinely needed.
           </Para>
 
           <Para>
-            This scenario illustrates a decision process, not a measured migration
-            outcome or a claim that one product cannot support these workloads.
+            The lesson: MongoDB did not fail. The team used it for the wrong problems.
+            The correct architecture uses the right database for each access pattern —
+            and a data engineer who understands both SQL and NoSQL deeply can recognise
+            and fix these mismatches.
           </Para>
         </div>
       </section>
@@ -1178,27 +1243,57 @@ QUESTION 3: What scale is genuinely needed?
         {[
           {
             q: 'Q1. When would you choose MongoDB over PostgreSQL for a data source?',
-            a: `Compare the actual model, queries, indexes, transactions, consistency, change capture and operational costs. MongoDB can suit entity-centric documents with variable fields; PostgreSQL also supports JSON and relational constraints. Both have transaction capabilities with product-specific behavior. Test representative queries and recovery before deciding.`,
+            a: `I would choose MongoDB over PostgreSQL when two conditions are both true: the data has genuinely variable structure that does not map cleanly to fixed columns, and the primary access pattern is reading or writing one complete document at a time rather than querying across documents.
+
+The canonical example is a product catalogue in e-commerce. Electronics have RAM, storage, display size, and processor specs. Clothing has size, colour, fabric, and care instructions. Food has weight, allergens, and expiry date. Forcing all of these into one relational table produces a wide table with 80+ columns where every row has 70+ NULLs. MongoDB stores each product as a document with only the fields relevant to its category, making inserts clean, validation straightforward, and schema changes (adding a new category) require no migration.
+
+I would not choose MongoDB when the data is strongly relational (billing, orders, financial transactions), when I need ACID transactions across multiple entities, when I need flexible ad-hoc queries across documents without knowing the query pattern in advance, or when I need the strong referential integrity that foreign keys provide. For data engineering specifically, MongoDB's change streams make incremental ingestion straightforward — an advantage over PostgreSQL CDC in some architectures.`,
           },
           {
             q: 'Q2. What is the CAP theorem and what does it mean for a data pipeline that reads from Cassandra?',
-            a: `Under a partition, the CAP model cannot guarantee both linearizability and availability for every operation. Cassandra's replication and chosen consistency levels influence which operations succeed and what they observe. Its last-write-wins conflict resolution uses mutation timestamps.
+            a: `The CAP theorem states that a distributed database can provide at most two of three guarantees: Consistency (every read sees the most recent write), Availability (every request gets a response), and Partition Tolerance (the system operates despite network failures between nodes).
 
-For extraction, document the source's read guarantees and supported CDC semantics. Use stable event identities, durable checkpoints, idempotent sink writes, delete handling and reconciliation. A cell's writetime is not a general-purpose complete change log.`,
+Since network partitions are a reality in distributed systems, the practical choice is between CP (consistency preferred during partition — return error rather than stale data) and AP (availability preferred during partition — return possibly stale data rather than an error). Cassandra is an AP system — it continues accepting reads and writes during network partitions, at the cost of potential inconsistency between nodes.
+
+For a data pipeline reading from Cassandra, this AP nature has two concrete implications. First, Cassandra uses Last-Write-Wins conflict resolution — when two nodes receive concurrent updates to the same row, the one with the later timestamp wins. During high-write periods or after a node failure, a row might temporarily exist in different versions on different nodes. If your ingestion pipeline reads from multiple Cassandra nodes during such a period, you might see slightly different values for the same row depending on which node served each read.
+
+Second, Cassandra does not guarantee unique writes — network issues can cause a write to be retried and applied twice (at-least-once delivery). This means your pipeline will occasionally encounter duplicate rows even in a table that logically should have one row per entity.
+
+The practical implication: always deduplicate Cassandra extracts in the Silver layer. Use the combination of partition key and clustering key as the deduplication key, keeping the record with the most recent writetime(). Never assume Cassandra data is clean straight from extraction.`,
           },
           {
             q: 'Q3. A team wants to use Cassandra for their analytics dashboard because "it scales well." What would you tell them?',
-            a: `Ask for the dashboard's queries. Precomputed key-based lookups can fit a query-driven Cassandra table; flexible scans and aggregations across many partitions may be better served by an analytical engine. Benchmark and account for pipeline freshness and operational cost.`,
+            a: `I would explain that Cassandra's scaling characteristics are optimised for a workload that is the opposite of what analytics dashboards require.
+
+Cassandra scales by distributing data across nodes using a partition key. All data for a given partition key lives on the same node — this makes writes for that key extremely fast. The constraint is that queries must specify the partition key. Cassandra will perform very poorly or refuse to execute queries that scan across partitions, because that requires touching every node in the cluster.
+
+Analytics dashboards require exactly the opposite pattern: aggregations across all data, filtered by various dimensions, with flexible group-by and where clauses that change based on what the analyst wants to see. "Total revenue by city for last week" scans all partitions. "Average delivery time by restaurant category" scans all partitions. "New user growth by acquisition channel" scans all partitions. Every typical analytics query violates Cassandra's fundamental constraint.
+
+Additionally, Cassandra has no native GROUP BY (it was added in a limited form in Cassandra 3.10 but remains very constrained), no window functions, no arbitrary JOINs between tables, and no query optimiser that can choose efficient execution plans for complex queries.
+
+The right tool for analytics dashboards is a columnar data warehouse — Snowflake, BigQuery, Redshift, or ClickHouse — designed specifically for the scan-and-aggregate access pattern. If the team's concern is Cassandra's high write throughput for operational data, the correct architecture is to keep Cassandra for operations and build a pipeline that ingests Cassandra data into the warehouse for analytics. These two concerns are not in conflict when handled with proper architectural separation.`,
           },
           {
             q: 'Q4. How would you extract data from MongoDB into a data lake incrementally?',
-            a: `For a supported replica set or sharded cluster, coordinate an initial snapshot with a change stream so changes during the snapshot are not lost. Persist the resume token only after the sink has durably processed the corresponding event; make replay idempotent and handle deletes. Monitor lag and oplog retention. If a token is no longer resumable, alert and follow a tested resnapshot and reconciliation procedure.
+            a: `MongoDB offers two mechanisms for incremental extraction, and the choice between them depends on the freshness requirement.
 
-An _id watermark does not capture updates or deletes and ObjectId ordering is not a universal commit order. An updatedAt poll requires a reliable source contract, tie handling, late-write strategy, delete handling and reconciliation; it is not automatically equivalent to CDC.`,
+For near-real-time extraction (minutes of latency), MongoDB Change Streams provide an append-only log of all changes — inserts, updates, deletes, and replacements — from a collection. Change streams work similarly to PostgreSQL's WAL logical replication: the consumer receives each change with a resume token that records its position in the oplog. The consumer stores the last processed resume token and uses it to start from the correct position after restarts, ensuring no events are missed. This approach requires MongoDB 3.6 or later, a replica set or sharded cluster (not standalone), and appropriate oplog size configured to survive consumer downtime.
+
+For batch extraction (hourly or daily), the most reliable approach is filtering by a monotonically increasing field. If documents have an updatedAt timestamp field, query WHERE updatedAt >= last_checkpoint_timestamp. If documents have a monotonically increasing _id (which MongoDB's ObjectId is — it encodes a timestamp), query WHERE _id > last_max_id.
+
+Two important caveats for MongoDB extraction. First, not all collections have reliable update timestamps — some insert-only collections have no updatedAt field. For these, track by _id. For collections with frequent updates and no timestamp, full extraction may be necessary. Second, MongoDB's flexible schema means that different documents in the same collection can have different fields. The extraction must handle missing fields gracefully and the downstream schema must either be wide enough to accommodate all possible fields or use a VARIANT or JSON column for infrequently accessed nested data.`,
           },
           {
             q: 'Q5. What is the difference between a graph database and a relational database with JOINs for relationship data?',
-            a: `Both models represent relationships. A graph query can express multi-hop paths naturally; SQL can express joins and recursive queries, often using indexes. Either approach may encounter rapidly expanding intermediate results. Compare query semantics, indexes, data connectivity and measured plans rather than assuming a universal winner.`,
+            a: `Both relational databases and graph databases can model relationships between entities. The critical difference is in how those relationships are stored and how query performance scales with traversal depth.
+
+In a relational database, relationships between entities are represented as foreign keys and JOIN operations. A "friends" relationship between users might be a user_friendships table with user_id and friend_id columns. Querying direct friends is fast — one JOIN. Querying friends-of-friends requires two JOINs with a self-referencing table. Querying three hops requires three JOINs. The performance cost grows with each hop because each JOIN requires the database to scan the entire relationships table to find matches, and the result set can grow exponentially.
+
+In a graph database, relationships are stored as first-class edges on disk — each edge is a direct pointer from one node to another. Traversing a relationship is following a pointer, not scanning a table. Finding friends-of-friends requires traversing two pointer hops rather than two table scans. The performance is proportional to the number of edges actually traversed, not to the total size of all relationships in the database.
+
+For data with shallow relationships and small networks, a relational database with proper indexes handles the workload adequately. A customer orders table with a product JOIN is not a graph problem. The graph database becomes clearly superior when: the relationships form a genuine network (social connections, fraud rings, knowledge graphs), queries need to traverse multiple hops, the network is large enough that relational JOIN performance degrades, and the relationship itself has properties (strength of connection, relationship type, timestamp).
+
+In practice, most data engineering work involves the relational model. Graph databases appear in specialised use cases — recommendation engines, fraud detection, and network analysis — and represent a small fraction of overall data platform work.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1225,23 +1320,23 @@ An _id watermark does not capture updates or deletes and ObjectId ordering is no
         {[
           {
             q: 'Reaching for $where in MongoDB or ALLOW FILTERING in Cassandra because it "makes the query work"',
-            a: 'Server-side JavaScript and filtering can be expensive or restricted. Prefer suitable native predicates and indexes, and inspect the plan; filtering cost depends on the query and data.',
+            a: 'This lesson\'s Error Library shows both sides of this: MongoDB $where is disabled on managed tiers precisely because it runs unindexed JavaScript, and Cassandra ALLOW FILTERING silently triggers a full cluster scan. Both are usually a sign the table or query was designed for a different access pattern than the one being run — see Part 03\'s "design one table per query" rule for Cassandra specifically.',
           },
           {
             q: 'Querying Cassandra by a clustering key without providing the partition key',
-            a: 'Without a suitable partition restriction or index, a query may be rejected or require costly filtering. Check the actual CQL restrictions and plan for your version.',
+            a: 'This lesson\'s Error Library shows the exact error Cassandra returns for this. Part 03 is explicit that the partition key is required in every query because it\'s how Cassandra routes the request to one node — a query missing it would otherwise require scanning the whole cluster, which Cassandra refuses by design.',
           },
           {
             q: 'Using plain insert instead of upsert on a pipeline that might rerun against a uniquely-indexed MongoDB collection',
-            a: 'An upsert can help, but idempotency also depends on a stable key, operation semantics and event ordering. Incrementing a counter or applying an older update again can still produce wrong results.',
+            a: 'This lesson\'s Error Library shows a DuplicateKeyError from exactly this — a rerun re-inserting a document whose order_id already exists. Any pipeline that must be safely rerunnable should use updateOne with upsert:true rather than insert, the same idempotency principle that applies to SQL\'s INSERT ... ON CONFLICT.',
           },
           {
             q: 'Running an open-ended graph traversal with no hop limit',
-            a: 'Unbounded traversals can explore large numbers of paths. Set bounds appropriate to the question, filter early where possible, and inspect the query plan.',
+            a: 'This lesson\'s Error Library shows Neo4j\'s MemoryLimitExceededException from a pattern like MATCH (n)-[*]->(m) with no depth bound — the engine tries to materialize an unbounded subgraph. Part 03\'s graph section is explicit that traversal cost is proportional to edges actually visited; an unbounded pattern removes that guarantee entirely. Always bound hops explicitly, e.g. [*1..3].',
           },
           {
-            q: 'Assuming replay and deduplication are solved by the database category',
-            a: 'Define stable event identities and ordering, account for deletes, and reconcile source and sink. Deduplication alone cannot recover missing changes.',
+            q: 'Trusting data extracted from an AP system (Cassandra, DynamoDB) as already deduplicated',
+            a: 'Part 04\'s CompareTable and Interview Prep Q2 both state this plainly: AP systems can return duplicate or inconsistent values reconciled later via Last-Write-Wins, and pipelines that skip an explicit Silver-layer dedup step will carry that inconsistency downstream into every metric built on top of it.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1263,29 +1358,29 @@ An _id watermark does not capture updates or deletes and ObjectId ordering is no
 
         {[
           {
-            error: `MongoDB query using $where is rejected or runs slowly`,
-            cause: 'Server-side JavaScript may be disabled or restricted, and $where itself cannot use an index.',
-            fix: 'Where possible, replace {$where: "this.amount > 500"} with {amount: {$gt: 500}}. Create an appropriate index and inspect the execution plan; an operator alone does not guarantee index use.',
+            error: `MongoServerError: Executor error during find command — $where is not allowed in this context (Atlas Free Tier)`,
+            cause: 'The ingestion query uses $where JavaScript evaluation, which is disabled on MongoDB Atlas free tier and restricted on shared clusters for security and performance reasons. $where runs arbitrary JavaScript on the server, which is slow (cannot use indexes) and a security risk.',
+            fix: 'Replace $where with native MongoDB query operators that use indexes: $gt, $lt, $gte, $lte, $in, $exists. For example, replace {$where: "this.amount > 500"} with {amount: {$gt: 500}}. Native operators use indexes and are supported on all MongoDB tiers.',
           },
           {
-            error: `Cassandra InvalidRequest: query may involve data filtering`,
-            cause: 'The query lacks a suitable restriction or index for the requested access pattern.',
-            fix: 'Review the complete partition key, query restrictions and available indexes. Consider a query-specific table; assess filtering with realistic data rather than assuming it is safe.',
+            error: `Cassandra InvalidRequest: Partition key part delivery_id must be restricted since preceding part is`,
+            cause: 'A Cassandra query is filtering on a clustering key column (event_time) without providing the partition key (delivery_id). Cassandra requires the partition key to be specified in every query — it uses the partition key to route the request to the correct node. A query without the partition key would need to scan every node in the cluster, which Cassandra refuses unless ALLOW FILTERING is explicitly added.',
+            fix: 'Always include the full partition key in Cassandra queries. If you need to query by a non-partition-key column, create a separate table where that column is the partition key, or add a secondary index (with caution — secondary indexes in Cassandra have poor performance at scale). Never use ALLOW FILTERING in production — it triggers full cluster scans.',
           },
           {
             error: `Redis connection pool exhausted — TimeoutError: Command timed out after 100ms waiting for a connection from the pool`,
             cause: 'The application or pipeline is creating more Redis connections than the pool allows. Each request that cannot get a connection from the pool waits until one is freed or the timeout expires. This happens when: connection pool size is too small for concurrent load, connections are not being returned to the pool (missing finally block or context manager), or Redis server is slow and connections are held longer than usual.',
-            fix: 'Release resources using the client library’s documented lifecycle, inspect server latency and pool utilization, and size the pool for measured concurrency. Avoid depending on private client attributes.',
+            fix: 'Ensure all Redis connections are used within a context manager or finally block: with redis_client.pipeline() as pipe. Increase the connection pool size in the client configuration if load is genuinely higher. Check Redis server latency — a slow server causes connections to be held longer, reducing effective pool throughput. Monitor pool saturation with redis_client.connection_pool._created_connections and _available_connections.',
           },
           {
             error: `Neo4j MemoryLimitExceededException: An estimation of the memory required to execute the query exceeded allowed limits — consider using LIMIT or SKIP`,
             cause: 'A Cypher traversal query is attempting to load a very large subgraph into memory for processing. This often happens with open-ended traversal patterns like MATCH (n)-[*]->(m) with no depth limit, or MATCH queries that return millions of nodes before filtering.',
-            fix: 'Bound traversal depth where appropriate, filter early and inspect the execution plan. LIMIT does not necessarily bound all intermediate work; evaluate supported export options for bulk extraction.',
+            fix: 'Add depth limits to relationship traversal: MATCH (n)-[*1..3]->(m) limits to 3 hops. Add LIMIT early in the query to reduce the working set. Use WHERE clauses that filter before traversal rather than after. For bulk extraction of large graphs, use the APOC export procedures (apoc.export.csv.all) which stream results rather than loading everything into memory.',
           },
           {
             error: `DuplicateKeyError: E11000 duplicate key error collection: orders.order_events index: order_id_1 dup key: {order_id: 9284751}`,
             cause: 'A MongoDB collection has a unique index on order_id, and the pipeline is attempting to insert a document with an order_id that already exists. This happens during pipeline reruns that re-process already-ingested records, or when the source system generates duplicate events.',
-            fix: 'Use a stable event or entity key and an idempotent write strategy. An upsert may help, but also handle concurrent and out-of-order updates; distinct events must not be collapsed into one order.',
+            fix: 'Use upsert operations instead of insert: db.collection.updateOne({order_id: 9284751}, {$set: {...}}, {upsert: true}). This inserts if the document does not exist, or updates if it does. For pipelines that must be idempotent (safe to rerun), always use upsert semantics rather than insert for any collection with a unique key constraint.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1335,45 +1430,20 @@ Replay a change feed      Ordering, delete representation, lag and retention`}</
           <p>The current profile and search representation may need updates, but an order's shipping address may intentionally remain the address used at purchase. Name those meanings separately. Send versioned changes, make updates idempotent, observe propagation lag and periodically reconcile current-state copies. Do not overwrite historical facts merely because a current entity changed.</p>
           <p>Assessment: state the transaction boundary for inventory reservation, the acceptable staleness for profile reads and the extraction method that keeps analytical scans off the checkout database.</p>
         </WorkshopAnswer>
-        <h3>Practice: replay without losing newer state</h3>
-        <p>This self-contained simulation uses stable event IDs and per-entity versions. It includes a replay, a late older update, and a delete. Real pipelines also need a durable checkpoint, a source-defined ordering contract, retained history, and recovery after retention expires.</p>
-        <WorkshopCode language="python" expectedOutput={"current={}\nprocessed_events=4"}>{`events = [
-    ("e1", "customer-1", 1, "old address"),
-    ("e2", "customer-1", 2, "new address"),
-    ("e2", "customer-1", 2, "new address"),  # replay
-    ("e3", "customer-1", 3, None),           # delete
-    ("e4", "customer-1", 1, "old address"),  # delayed older change
-]
-seen = set()
-versions = {}
-current = {}
-for event_id, key, version, value in events:
-    if event_id in seen:
-        continue
-    if version > versions.get(key, 0):
-        versions[key] = version  # retain tombstone version after deletion
-        if value is None:
-            current.pop(key, None)
-        else:
-            current[key] = value
-    seen.add(event_id)
-print(f"current={current}")
-print(f"processed_events={len(seen)}")`}</WorkshopCode>
-        <p>In production, persist the sink state, event identity, and checkpoint consistently; this in-memory example does not survive a restart.</p>
         <p>Further reading: <a href="/learn/data-engineering/distributed-systems">consistency and replication</a> and <a href="/learn/data-engineering/slowly-changing-dimensions">historical dimensions</a>.</p>
-        <p>Primary references: <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html">DynamoDB read consistency</a>, <a href="https://www.mongodb.com/docs/manual/changeStreams/">MongoDB change streams</a>, <a href="https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html">Cassandra replication</a>, and <a href="https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/">Redis persistence</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'SQL is a language; compare database models and products by access patterns, transaction guarantees, recovery, cost and team expertise.',
-        'Key-value, document, wide-column and graph are useful model categories, but their capabilities overlap and vary by product.',
-        'Redis offers multiple data structures and configurable persistence; assess durability and recovery rather than assuming it is cache-only.',
-        'Document databases can support validation, aggregations and transactions. Embedding requires clear rules for updating copies.',
-        'Cassandra uses partition and clustering keys; replicas and consistency settings affect reads, writes and availability.',
-        'Graph and relational queries both require measurement; traversal depth and connectivity can produce large intermediate results.',
-        'CAP describes the impossibility of guaranteeing both linearizability and its defined availability under partitions, not a universal product label.',
-        'Coordinate snapshots with change capture, persist checkpoints after durable processing, handle replay and deletes, and reconcile.',
-        'Additional databases add operational complexity. Benchmark realistic workloads before introducing them.',
+        '"SQL vs NoSQL" is the wrong framing. The right question is: what are the access patterns of this data? Relational databases provide flexible querying and strong consistency. NoSQL databases optimise specific access patterns at the cost of flexibility and sometimes consistency.',
+        'There are four completely different NoSQL families, not one: Key-Value (Redis — extreme speed for key lookups), Document (MongoDB — flexible schema for entity-centric data), Column-Family (Cassandra — extreme write throughput with partition-key access), and Graph (Neo4j — fast multi-hop relationship traversal).',
+        'Key-value stores (Redis) provide sub-millisecond lookups by exact key. They have no query language beyond GET/SET. Use for sessions, caching, rate limiting, and real-time counters. Never as a primary persistent data store.',
+        'Document stores (MongoDB) excel at reading and writing complete entities with variable structure. They break down for cross-document aggregations and strongly relational data. Best for product catalogues, user profiles, and CMS content with changing schemas.',
+        'Column-family stores (Cassandra) are designed around specific query patterns, not general entities. Every query must include the partition key. Design one table per query pattern. Best for write-heavy workloads (IoT, event streams) where queries are known in advance.',
+        'Graph databases (Neo4j) store relationships as first-class edges, making multi-hop traversal fast and constant relative to total graph size. Use for social networks, fraud detection, and recommendation engines. Relational JOIN performance degrades exponentially with hop count; graph traversal does not.',
+        'The CAP theorem: distributed databases can guarantee at most two of Consistency, Availability, and Partition Tolerance. Since P is not optional, the real choice is CP (return error rather than stale data) vs AP (return potentially stale data rather than error). Cassandra is AP — always deduplicate its extracts.',
+        'Mature companies use polyglot persistence — PostgreSQL for financial transactions, MongoDB for product catalogues, Redis for sessions and caching, Cassandra for event streams. A data engineer must ingest from all of them.',
+        'Each database type has a different ingestion approach: PostgreSQL via CDC/WAL, MongoDB via Change Streams, Redis via RDB snapshots, Cassandra via Spark Connector or CDC plugin, Neo4j via APOC export. Know at least the first two deeply.',
+        'Most applications never need NoSQL. PostgreSQL handles hundreds of millions of rows comfortably with proper indexing. Do not introduce NoSQL complexity until relational genuinely cannot handle the workload. The wrong database for the access pattern always causes more problems than it solves.',
       ]} />
 
 

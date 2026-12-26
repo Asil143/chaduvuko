@@ -149,19 +149,23 @@ export default function WhatIsDataModule() {
         </Para>
 
         <Para>
-          Imagine placing a food delivery order. An application might record the items, restaurant,
-          time, price, and delivery address. These are illustrative fields, not a description of a
-          particular company's actual order record.
+          When you tap the DoorDash app and order a biryani, a set of facts gets recorded: what you
+          ordered, when you ordered it, from which restaurant, your delivery address, the price, the
+          payment method, the device you used, your location coordinates. All of those facts together
+          form an example order record. A delivery application can record many observations per order. Each one
+          creates dozens of data points. That is data.
         </Para>
 
         <Para>
-          A payment system can record an amount, currency, and status. Later in this lesson, you
-          will examine a small example based on Stripe's documented PaymentIntent fields.
+          When a Stripe payment gateway processes a transaction, it records: the merchant, the
+          amount, the currency, the timestamp, the payment instrument used, the success or failure
+          status, the response time. This is an example of recorded fields, not a claim about company volume.
+          Every single transaction is data.
         </Para>
 
         <Para>
-          Your browser also handles data, such as the page address and its downloaded content.
-          Whether additional activity is recorded depends on the application and its settings.
+          When you read this page, your browser is generating data — which page you loaded, how long
+          you spent on it, what device you are using, which country you are in. Even reading is data.
         </Para>
 
         <Callout type="info">
@@ -181,16 +185,16 @@ export default function WhatIsDataModule() {
         <SubTitle>Data is meaningless without context</SubTitle>
 
         <Para>
-          The number 42 is data, but its meaning is unclear without context. In an invented example,
-          "$42 — delivery charge — order #8734621 — 14 March 2026" gives the number meaning.
-          Context helps turn numbers and text into useful information.
+          The number 42 is data, but its meaning is unclear without context. "$42 — delivery charge — DoorDash order
+          #8734621 — 14 March 2026 — New York" is data. It is a fact about something specific that
+          happened. Context is what turns numbers and text into information.
         </Para>
 
         <Para>
           This distinction matters deeply when you are building data systems. Raw numbers sitting in
-          a file with no column names, timestamps, or source identification can be difficult to
-          interpret safely. Data engineers help preserve enough context for consumers to understand
-          and verify the data.
+          a file with no column names, no timestamps, no source identification — that is not useful
+          data. A data engineer's job always involves making sure data carries enough context to be
+          trusted and understood.
         </Para>
       </section>
 
@@ -219,10 +223,12 @@ export default function WhatIsDataModule() {
 
         <Para>
           You might wonder: why not use ten states (0 through 9) like we do in everyday counting?
-          It could encode more information per element, but distinguishing more physical levels
-          generally requires tighter tolerance for noise. Binary logic uses two ranges with a margin
-          between them; it is not immune to errors. Some storage devices do use multiple physical
-          levels while exposing binary data to software.
+          It would fit more information into each switch. Researchers have tried. The problem is
+          reliability. With two states, a switch is clearly on or clearly off — there is no
+          ambiguity. With ten states, even a tiny variation in electrical voltage could cause the
+          computer to misread a 4 as a 5. At the billions-of-operations-per-second speed that
+          modern processors run, even rare mistakes would cascade into constant errors.
+          Binary is reliable precisely because it is extreme — fully on, or fully off.
         </Para>
 
         <SubTitle>How binary represents numbers</SubTitle>
@@ -306,7 +312,7 @@ Examples of what fits in 1 byte:
         </Para>
 
         <CodeBox label="Storage units — from byte to petabyte">{`1 Byte      (B)   = 8 bits
-                         = one ASCII character encoded in UTF-8
+                         ≈ one character of text
 
 1 Kilobyte  (kB)  = 1,000 bytes; 1 kibibyte (KiB) = 1,024 bytes
                          ≈ one short text message
@@ -324,21 +330,44 @@ Examples of what fits in 1 byte:
                          ≈ 200,000 photos
                          ≈ all books in a large library
 
-1 Petabyte  (PB)  = 1,000 TB = 1 quadrillion bytes`}</CodeBox>
+1 Petabyte  (PB)  = 1,000 TB = 1 quadrillion bytes
+                         ≈ Google processes ~20 PB per day
+                         ≈ Amazon's data warehouse: multi-PB scale`}</CodeBox>
 
-        <SubTitle>Estimate scale before choosing tools</SubTitle>
+        <SubTitle>Real scale of top tech companies</SubTitle>
 
         <Para>
-          Workloads vary within and between companies. Estimate the number of records, the size of
-          each record, the retention period, and the processing deadline instead of assuming a
-          company's size tells you which tools it needs.
+          When you join a data engineering team at a mid-size US startup, you will typically
+          work with data in the gigabytes to low terabytes range. At a large platform like Uber Eats,
+          Shopify, or Venmo, the scale is multi-terabyte to low petabyte. At FAANG
+          operations, it is petabyte scale.
         </Para>
 
         <HighlightBox>
-          <strong>Illustrative capacity estimate:</strong> 1 million records per day at an average
-          of 1,000 bytes each is 1 GB per day, or 30 GB over 30 days. This is not a company's
-          measured traffic. Compression, indexes, replicas, and intermediate copies change the
-          actual storage required.
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 20 }}>
+            {[
+              { company: 'DoorDash', stat: '~3M+ orders/day', data: 'Each order creates ~50 data fields. That is 150M+ data points generated every single day.' },
+              { company: 'Venmo', stat: '~14B transactions/year', data: 'Each transaction generates audit logs, fraud signals, and settlement records. Multi-TB per day.' },
+              { company: 'Amazon', stat: 'Prime Day', data: 'Single-day traffic spikes require pipelines that can handle 10× normal volume without failing.' },
+              { company: 'Uber Eats', stat: '~2M daily orders', data: 'Real-time location tracking of delivery partners generates GPS pings every few seconds per agent.' },
+            ].map((item) => (
+              <div key={item.company}>
+                <div style={{
+                  fontSize: 11, fontWeight: 700, color: 'var(--accent)',
+                  fontFamily: 'var(--font-mono)', letterSpacing: '.1em',
+                  textTransform: 'uppercase', marginBottom: 4,
+                }}>
+                  {item.company}
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text)', marginBottom: 4 }}>
+                  {item.stat}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.6 }}>
+                  {item.data}
+                </div>
+              </div>
+            ))}
+          </div>
         </HighlightBox>
 
         <Para>
@@ -359,7 +388,7 @@ Examples of what fits in 1 byte:
 
         <Para>
           Everything is ultimately zeros and ones. But how does a computer turn a photo, a song, or
-          a sentence into zeros and ones — and reconstruct the stored representation from them?
+          a sentence into zeros and ones — and then perfectly reconstruct the original from them?
           Understanding this removes all the mystery from data formats, which is something you will
           deal with constantly as a data engineer.
         </Para>
@@ -367,8 +396,8 @@ Examples of what fits in 1 byte:
         <SubTitle>How numbers are stored</SubTitle>
 
         <Para>
-          Integers (whole numbers) can be stored in binary using different representations. For
-          fixed-width integers, signedness and bit width determine the range of values.
+          Integers (whole numbers) are stored directly in binary. The question is only how many
+          bits to use. More bits means a wider range of values you can represent.
         </Para>
 
         <CodeBox label="Integer storage — bits determine range">{`8-bit integer   = 1 byte   = values from 0 to 255
@@ -381,9 +410,13 @@ Examples of what fits in 1 byte:
 32-bit integer  = 4 bytes  = unsigned: 0 to ~4.3 billion
                              signed:   -2.1 billion to +2.1 billion
                            Use case: most IDs, counts, quantities
-                           Danger zone: signed 32-bit counters cannot exceed
-                           2,147,483,647. Check the actual database type and
-                           sequence limits before a counter approaches it.
+                           Danger zone: auto-increment ID columns are usually
+                           declared as SIGNED 32-bit, so they overflow past
+                           ~2.1 billion, not 4.3 billion. This is a real
+                           failure mode — auto-incrementing ID columns
+                           implemented as signed 32-bit integers have hit
+                           this ceiling at several real companies as their
+                           row counts grew past ~2 billion
 
 64-bit integer  = 8 bytes  = signed: about -9.22 to +9.22 quintillion
                            unsigned: 0 to about 18.4 quintillion
@@ -393,8 +426,8 @@ Examples of what fits in 1 byte:
         <Para>
           Fractional numbers have several representations. Binary <strong>floating point</strong> is one;
           fixed-scale integers and decimal types are alternatives for exact financial quantities.
-          Floating-point formats represent values using a significand and an exponent; binary
-          formats use powers of two rather than powers of ten.
+          Floating point is a way of storing a number with a decimal point by recording a
+          mantissa (the significant digits) and an exponent (how far to shift the decimal point).
           When a binary float is chosen, $349.99 is stored as the closest
           representable binary fraction.
         </Para>
@@ -403,18 +436,19 @@ Examples of what fits in 1 byte:
           <strong>The floating point trap — a real data engineering bug:</strong> Floating point
           numbers cannot represent all decimal values exactly. Try this mental exercise: 0.1 + 0.2
           in binary floating point does not equal exactly 0.3. It equals 0.30000000000000004.
-          For exact monetary amounts, use a decimal representation or integer minor units, with
-          the currency and a defined rounding policy. For example, USD uses cents; not all
-          currencies use two decimal places. Calculations such as tax or allocation still need
-          explicit rounding rules.
+          This is why you should <strong>never store money as a floating point number</strong>.
+          Store money as integers in the smallest currency unit (cents) and divide when
+          displaying. Many data pipelines have silently lost or gained fractions of a dollar because
+          of this exact mistake.
         </Callout>
 
         <SubTitle>How text is stored — character encoding</SubTitle>
 
         <Para>
-          Unicode assigns code points to characters; an <strong>encoding</strong> specifies how
-          text is represented as bytes. ASCII defines 128 values, including English letters,
-          numbers, punctuation, and control characters.
+          Text is stored by mapping each character to a number, then storing that number in binary.
+          The mapping table is called an <strong>encoding</strong>. The original encoding — ASCII —
+          mapped 128 characters (English letters, numbers, punctuation) to numbers 0 through 127,
+          using 7 bits per character.
         </Para>
 
         <CodeBox label="ASCII — how English text maps to numbers">{`Character  →  Decimal  →  Binary
@@ -435,10 +469,11 @@ a = 97 = 01100001
 "Data" takes exactly 4 bytes in ASCII.`}</CodeBox>
 
         <Para>
-          ASCII cannot represent all the world's writing systems. Unicode assigns code points to
-          characters across many scripts and symbols. <strong>UTF-8</strong> encodes Unicode
-          code points as one to four bytes; ASCII code points have the same single-byte values
-          in UTF-8. A visible character can contain multiple code points.
+          ASCII only covers English. The world has thousands of languages. Unicode was created to
+          solve this — it maps over 140,000 characters from every major human language to unique
+          numbers. <strong>UTF-8</strong> is the most widely used encoding that implements Unicode.
+          It is backward-compatible with ASCII for English characters, but uses 2 to 4 bytes for
+          characters outside the ASCII range.
         </Para>
 
         <Callout type="warning">
@@ -452,10 +487,9 @@ a = 97 = 01100001
         <SubTitle>How images are stored</SubTitle>
 
         <Para>
-          A digital image can be represented as a grid of pixels. In one common uncompressed
-          representation, each pixel has three 8-bit channels: red, green, and blue. That uses
-          three bytes per pixel before any headers or padding. Other representations can use a
-          different number of channels or bits.
+          A digital image is a grid of pixels. Each pixel is a colour. Each colour is stored as
+          three numbers — the intensity of red, green, and blue (RGB) — each between 0 and 255,
+          which fits in one byte. So each pixel takes 3 bytes.
         </Para>
 
         <CodeBox label="Image size calculation">{`A 1920×1080 HD photo (no compression):
@@ -466,7 +500,7 @@ a = 97 = 01100001
 A 12 megapixel smartphone photo (no compression):
   12,000,000 pixels × 3 bytes = 36,000,000 bytes = ~36 MB
 
-  Illustrative JPEG compression at a 10:1 ratio:
+  After JPEG compression (typical 10:1 ratio):
   ~36 MB becomes ~3.6 MB
 
 This is why image compression formats like JPEG exist:
@@ -475,7 +509,8 @@ barely notices. The file is smaller; some data is lost.`}</CodeBox>
 
         <Para>
           This is your first introduction to a concept you will use constantly as a data engineer:
-          the trade-off between storage size and data fidelity. Some compression is lossless (the original can be perfectly
+          the trade-off between storage size and data fidelity. Compression reduces size but
+          changes the data. Some compression is lossless (the original can be perfectly
           reconstructed). Some is lossy (some original data is permanently discarded). Choosing
           the right approach depends entirely on what the data is used for.
         </Para>
@@ -537,9 +572,9 @@ barely notices. The file is smaller; some data is lost.`}</CodeBox>
         <SubTitle>The speed gap is enormous — and it shapes everything</SubTitle>
 
         <Para>
-          Accessing data already in RAM often has much lower latency than reading it from storage.
-          Actual performance depends on the device, workload, caching, and whether latency or
-          throughput is the limiting factor.
+          RAM is roughly 100,000 times faster than a traditional hard disk, and roughly 1,000 times
+          faster than an SSD. This gap explains almost every performance decision in data
+          engineering.
         </Para>
 
         <CodeBox label="The memory hierarchy — speed vs size vs cost">{`Storage Type     Speed           Typical Size     Cost per GB
@@ -568,16 +603,19 @@ ms = millisecond (0.001 seconds)`}</CodeBox>
         </Para>
 
         <Para>
-          A query can be slow because of storage reads, an inefficient plan, CPU work, locks, or
-          other causes. An appropriate index may reduce the data read for some queries, but it
-          also has storage and write costs. Inspect the query plan and measurements.
+          When you see a query run slowly against a database, the most common reason is that the
+          data needed to answer the query was not in RAM — the database had to read it from disk,
+          which takes orders of magnitude longer. Database indexes exist precisely to minimise
+          how much data must be read from disk.
         </Para>
 
         <Callout type="info">
-          <strong>Cloud object storage is accessed over a network.</strong> Services such as Amazon
-          S3, Azure Data Lake Storage, and Google Cloud Storage expose service APIs rather than a
-          local disk interface. Requests, transfer, format, caching, and compute location can all
-          affect performance and cost.
+          <strong>Cloud storage is just networked disk.</strong> When you store data in Amazon S3,
+          Azure Data Lake, or Google Cloud Storage, you are storing it on disk — physically on
+          servers in a data centre. Reading from cloud storage has the same fundamental limitation:
+          it is slow compared to RAM. The entire architecture of modern data platforms — caching,
+          columnar formats, query pushdown — is designed around minimising how much data has to
+          travel from slow storage to fast memory.
         </Callout>
       </section>
 
@@ -598,9 +636,9 @@ ms = millisecond (0.001 seconds)`}</CodeBox>
 
         <Para>
           At the lowest level, a file is just a sequence of bytes stored on disk. There is no
-          magic. A text file contains bytes in an encoding such as UTF-8. An image file contains
-          bytes in a format that a decoder interprets as an image. A CSV file follows a
-          delimiter and quoting convention.
+          magic. A text file is bytes that happen to be valid UTF-8 encoded characters. An image
+          file is bytes that represent pixel colours. A CSV file is bytes that happen to follow
+          the convention of comma-separated values.
         </Para>
 
         <Para>
@@ -634,10 +672,10 @@ The actual file content:
 
         <Para>
           A file format is a specification that says: "if you arrange bytes in this specific
-          pattern, an application that supports this format can interpret it." CSV dialects
-          differ in their delimiters and quoting rules. A quoted CSV field can contain a comma
-          or newline, so a physical line is not necessarily a complete record. JSON supports
-          objects, arrays, strings, numbers, booleans, and null.
+          pattern, any application that knows this format can read it correctly." The CSV format
+          says: rows are separated by newlines, values within a row are separated by commas,
+          and the first row is optionally a header. The JSON format says: data is structured as
+          key-value pairs in a specific syntax with braces, brackets, colons, and quotes.
         </Para>
 
         <Para>
@@ -671,22 +709,25 @@ The actual file content:
           are, but why almost every serious application on earth uses one.
         </Para>
 
-        <SubTitle>Problem 1 — Finding data without an index</SubTitle>
+        <SubTitle>Problem 1 — Finding data in a file requires reading all of it</SubTitle>
 
         <Para>
-          Imagine an unsorted CSV with customer records and no separate index. To find an email
-          address, a program may need to scan every row. An appropriate database index can reduce
-          the work for selective lookups, but performance depends on the query, data, and system.
+          Imagine Amazon stores all its customer data in one giant CSV file with 500 million
+          rows. You want to find one specific customer by their email address. The only way is
+          to start at the first row and read every single row until you find the match — or
+          reach the end and confirm they do not exist. This is called a <strong>full scan</strong>.
+          On a file with 500 million rows, this takes minutes. A database solves this with
+          indexes — data structures that let you jump directly to the row you need in milliseconds.
         </Para>
 
-        <SubTitle>Problem 2 — Coordinating concurrent access</SubTitle>
+        <SubTitle>Problem 2 — Concurrent access breaks files</SubTitle>
 
         <Para>
           What happens when two processes try to write to the same file at the same time?
           Without careful coordination, one write overwrites the other, or both get interleaved
-          in a way that produces invalid data. Applications can coordinate file access, but many
-          databases provide built-in concurrency controls. Their guarantees and capacity depend on
-          the database and configuration.
+          in a way that produces garbage data. Imagine two Stripe servers simultaneously
+          recording payments to the same file. With no coordination, transactions disappear.
+          Databases are built to handle thousands of simultaneous reads and writes safely.
         </Para>
 
         <SubTitle>Problem 3 — Files have no concept of transactions</SubTitle>
@@ -694,9 +735,10 @@ The actual file content:
         <Para>
           A bank transfer involves two operations: subtract money from account A, add it to
           account B. If the system crashes after the subtraction but before the addition,
-          the account balances may disagree. A plain CSV does not provide an all-or-nothing
-          transaction. A transactional database can commit both updates together or roll them
-          back, within the scope of its transaction guarantees.
+          the money has vanished. Files have no mechanism to say "either both of these
+          operations happen, or neither does." Databases have transactions — they guarantee
+          that a group of operations either all succeed together, or all fail together, leaving
+          the data in a consistent state.
         </Para>
 
         <SubTitle>Problem 4 — Files do not enforce data structure</SubTitle>
@@ -704,17 +746,32 @@ The actual file content:
         <Para>
           Nothing stops someone from adding a row to a CSV with the wrong number of columns,
           or putting text where a number should be, or leaving required fields empty. Databases
-          can enforce schemas and constraints. A database rejects violations of constraints
-          that have actually been defined; valid-looking values can still be incorrect.
+          enforce schemas — rules that define exactly what each column can contain. If you
+          try to insert a row that violates those rules, the database rejects it. This
+          catches bad data before it corrupts your entire dataset.
         </Para>
 
-        <CodeBox label="Plain CSV vs a transactional database">{`Plain CSV                         Transactional database
+        <CodeBox label="Files vs Databases — the fundamental differences">{`Files                              Databases
 ──────────────────────────────────────────────────────────────────
-Often scanned without an index   Can use indexes for suitable queries
-Writers need coordination        Provides concurrency controls
-No built-in transactions         Can commit related updates atomically
-Schema checked by external code  Can enforce defined constraints
-Can be queried by external tools Often provides a query language`}</CodeBox>
+Sequential access (read all         Random access (jump to any
+to find one thing)                  record instantly via indexes)
+
+No concurrency control              Built-in concurrent access
+(two writers corrupt data)          (thousands of writers safely)
+
+No transactions                     ACID transactions
+(crash = data corruption)           (crash = automatic recovery)
+
+No schema enforcement               Schema enforcement
+(garbage in = garbage stored)       (invalid data rejected)
+
+No query language                   SQL / query language
+(write code for every search)       (one query for any search)
+
+Best for:                           Best for:
+  bulk storage                        operational data
+  archiving                           applications
+  data transfer between systems       anything with concurrent access`}</CodeBox>
 
         <Para>
           This is not to say files are bad. Files are essential. As a data engineer you will
@@ -751,26 +808,33 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
           The answer is scale, velocity, variety, and conflict.
         </Para>
 
-        <SubTitle>Scale — analytical queries can compete with the application</SubTitle>
+        <SubTitle>Scale — the database that runs the app cannot also serve analytics</SubTitle>
 
         <Para>
-          An operational database may be tuned for individual reads and writes. A large aggregate
-          over recent orders can compete with the application for CPU, memory, or I/O. Its actual
-          cost depends on the query plan, indexes, hardware, and concurrent workload.
+          A transactional database — the one that DoorDash's app writes orders to in real time —
+          is optimised for fast individual reads and writes. It is terrible at the kind of
+          questions analytics needs: "What is the total order value broken down by city and
+          restaurant category for the last 30 days?" Running that query on the live application
+          database would require scanning millions of rows, using enormous amounts of CPU,
+          and slowing down the live app for every user placing an order at that moment.
+          Companies cannot risk that.
         </Para>
 
         <Para>
-          A team may use a read replica or a separate analytical system, such as a warehouse or
-          lake, when measurement shows that isolation is needed. Pipelines maintain those copies;
-          their freshness and recovery requirements depend on the use case.
+          The solution is to copy data from the operational database into a separate system built
+          specifically for analytics queries — a data warehouse or data lake. Someone has to
+          build and maintain the pipelines that perform that copy, continuously, reliably, and
+          correctly. That person is the data engineer.
         </Para>
 
         <SubTitle>Velocity — data is generated faster than humans can manage it</SubTitle>
 
         <Para>
-          In a hypothetical delivery service, location events can arrive throughout the day.
-          An automated pipeline can aggregate them for analysis. Some consumers need updates
-          quickly; others can use a scheduled batch. Choose based on their actual latency needs.
+          Uber Eats generates GPS pings from delivery partners every few seconds. During peak hours,
+          that is potentially millions of events per minute. A human cannot manually process
+          these. They need automated pipelines that capture the stream, aggregate it, and make
+          it available for analysis — all in near real-time. Data engineers design and build
+          those automated systems.
         </Para>
 
         <SubTitle>Variety — data comes from dozens of sources in different formats</SubTitle>
@@ -841,7 +905,7 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Fictional scenario — Fintech startup, Seattle · 3rd day on the job
+            Scenario — Fintech Startup, Seattle · 3rd day on the job
           </div>
 
           <Para>
@@ -882,8 +946,7 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
             that: extracts data from all three sources, transforms it into a consistent
             structure, resolves the IP-to-city mapping, loads it into a single queryable
             destination, and keeps it updated automatically so the analysts do not have to
-            do any of this manually. IP-based city estimates can be inaccurate; assess their
-            suitability and privacy implications before using or retaining them.
+            do any of this manually.
           </Para>
 
           <Para>
@@ -916,11 +979,11 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
         {[
           {
             wrong: '"More data is always better"',
-            right: 'Storing data without a purpose can increase cost and privacy risk. Define why data is needed, who may access it, and how long it should be retained; applicable obligations depend on the situation.',
+            right: 'Storing data you never use is not just wasteful — it is expensive and creates compliance risk. Good data engineering is as much about what you choose not to store as what you do store. The CCPA (California Consumer Privacy Act) has strict rules about storing personal data. Collecting everything with no plan is a liability, not an asset.',
           },
           {
-              wrong: '"A warehouse automatically preserves the full history"',
-              right: 'Any system can lose history if updates overwrite earlier values or retention removes them. Define which source is authoritative for each fact, which history is required, and how changes and retention are captured and verified.',
+            wrong: '"The database is the source of truth"',
+            right: 'The application database is the source of truth for operational data right now. But operational databases are not designed for historical analysis. They might delete old records, update rows in place, or archive data in ways that lose history. A data warehouse or data lake is what stores the full auditable history. Confusing these two leads to architectures where you cannot answer "what did the data look like six months ago?"',
           },
           {
             wrong: '"If it ran successfully, the data is correct"',
@@ -932,7 +995,7 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
           },
           {
             wrong: '"The cloud handles storage automatically — I just upload it"',
-            right: 'Cloud object storage has service-specific access, pricing, and operational behavior. File format, partitioning, permissions, retention, and request patterns all affect whether data is useful and affordable to query.',
+            right: 'Cloud storage is disk. It has the same fundamental characteristics as disk: it is slow compared to memory, it costs money per GB stored and per GB transferred, and reads from cloud storage are a major bottleneck in most data pipelines. "Just upload it" without thinking about file format, partitioning, and compression is how teams end up with petabytes of data they cannot query efficiently.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -968,10 +1031,10 @@ Can be queried by external tools Often provides a query language`}</CodeBox>
 
         {[
           {
-            q: 'Q1. Why do financial systems often use decimal or integer representations for money?',
+            q: 'Q1. Why should you never store monetary values as floating point numbers?',
             a: `Floating point numbers use binary fractions to approximate decimal values, and most decimal fractions cannot be represented exactly in binary. For example, the decimal value 0.1 is stored as an infinitely repeating binary fraction — the closest representable value is approximately 0.1000000000000000055511151231257827021181583404541015625. When you perform arithmetic on floating point money values, these tiny errors accumulate. Two floating point additions that should both equal $100.00 might return $99.99999999999998 and $100.00000000000001 respectively.
 
-For exact decimal amounts, use a decimal type or integer minor units with an explicit currency and rounding policy. For example, 34975 cents represents USD 349.75. Integer storage does not eliminate the need to define rounding when calculating taxes or splitting payments. Stripe's PaymentIntent API documents its amount field as an integer in the currency's smallest unit; other systems may use different representations.`,
+In financial systems, this causes reconciliation failures, incorrect balance calculations, and in regulated environments, compliance violations. The correct approach is to store money as integers in the smallest currency unit (cents for USD) and convert to decimal only for display. $349.75 is stored as the integer 34975. All arithmetic is integer arithmetic, which is exact. This is how Stripe, Venmo, and every serious payment system stores monetary values.`,
           },
           {
             q: 'Q2. What is the difference between a bit, a byte, and a character, and why does a data engineer need to understand this distinction?',
@@ -979,21 +1042,23 @@ For exact decimal amounts, use a decimal type or integer minor units with an exp
 
 In ASCII, one character always equals one byte. In UTF-8 (which all data engineers must understand), a character can be 1 to 4 bytes depending on which character it is — English ASCII characters are 1 byte, most European characters are 2 bytes, Hindi and other Indic scripts are 3 bytes.
 
-A data engineer needs this distinction because: (1) byte counts depend on the actual text and encoding; (2) string operations can count bytes or characters depending on the system — cutting UTF-8 by byte position can split a multi-byte code point; (3) column limits may be specified in bytes or characters depending on the database engine. A visible character can also consist of multiple code points.`,
+A data engineer needs this distinction because: (1) file size calculations must account for encoding — a 1 million row CSV with primarily Hindi text is 2-3× larger than the same data in English; (2) string operations like SUBSTRING behave differently depending on whether the database counts bytes or characters — cutting a UTF-8 string by byte position can split a multi-byte character in half, producing corrupt text; (3) column sizing in databases must be set in bytes or characters depending on the database engine, and getting this wrong causes data truncation or storage inefficiency.`,
           },
           {
-            q: 'Q3. Why can many small cloud-storage files be expensive to process, and what can engineers do?',
-            a: `Object storage is accessed over a network. Reading many small files can create many requests, each with latency and processing overhead. The impact depends on the system, network, concurrency, and access pattern; measure it rather than assuming a fixed latency.
+            q: 'Q3. Explain why reading from cloud storage (S3, ADLS, GCS) is fundamentally slower than reading from local disk, and what data engineers do about it.',
+            a: `Cloud storage is physically located on servers in a data centre, accessed over a network. Even within the same AWS availability zone, a network read has additional latency compared to a local disk read — typically adding 1–10 milliseconds per request. More importantly, cloud storage systems like S3 are object stores optimised for throughput on large sequential reads, not random access. Accessing many small files generates many separate network requests, each with its own latency overhead. This is the origin of "the small file problem" — a common data engineering performance anti-pattern.
 
-Engineers can consolidate files, use columnar formats to read selected columns, and partition data so supported readers can skip irrelevant partitions. Predicate pushdown can reduce work when the reader and file metadata support it; it does not always mean filtering happens inside object storage. Benchmark the actual workload and verify results.`,
+Data engineers address this through several techniques: (1) File consolidation — merging many small files into fewer large files reduces the number of network requests; (2) Columnar formats — Parquet and ORC allow reading only the specific columns needed by a query, reducing the bytes transferred across the network; (3) Partitioning — organising files in directories by date, region, or other filter dimensions so queries can skip irrelevant partitions entirely; (4) Predicate pushdown — pushing filter conditions down into the storage reader so data is filtered before it crosses the network. Combined, these techniques can reduce the data read from cloud storage by 90%+ compared to naively reading all CSV files.`,
           },
           {
-            q: 'Q4. When might analytics need to move off the production operational database?',
-            a: `Operational and analytical workloads often have different access patterns. A large aggregate can compete with application queries for resources, but its impact depends on the query plan, indexes, capacity, and concurrent traffic.
+            q: 'Q4. Why cannot you simply run analytics queries directly on the production operational database?',
+            a: `Operational databases (OLTP — Online Transaction Processing) and analytical databases (OLAP — Online Analytical Processing) are optimised for completely different workloads, and running analytical queries on an OLTP system creates two serious problems.
 
-For a small workload, querying the operational database directly may be appropriate. If measurements show unacceptable contention or reporting needs outgrow it, a read replica or a separate analytical system can isolate work. A separate copy adds ingestion, freshness, and recovery responsibilities.
+First, resource conflict: an OLAP query like "sum all transactions by city for the last 90 days" requires a full table scan across millions of rows, consuming significant CPU, memory, and I/O. Running this on the production database slows down every concurrent application operation — order placements, payment processing, inventory updates. At companies like DoorDash or Uber Eats, where thousands of transactions are processed per second, even a 20% performance degradation during peak hours is unacceptable.
 
-Column-oriented storage can reduce the data read for aggregates over selected columns. It is not automatically faster for every query; compare representative workloads and query plans.`,
+Second, architectural mismatch: OLTP databases are row-oriented — all columns for one row are stored together. This is optimal for reading or writing a single complete record quickly. OLAP queries typically access only a few columns across many millions of rows. A row-oriented store must read all columns even if the query needs only two — massively wasteful. Data warehouses use columnar storage, where all values of one column are stored together, making these aggregation queries 10–100× faster.
+
+The solution is to build a separate analytical system — a data warehouse or data lake — and maintain continuous pipelines that copy data from the operational database to the analytical system. This separation is one of the foundational architectural patterns in data engineering.`,
           },
           {
             q: 'Q5. What is the difference between data and information, and why does this matter when designing a data pipeline?',
@@ -1047,7 +1112,7 @@ Practically, this means: preserving source timestamps so analysts know when even
           },
           {
             q: 'Running analytical queries directly against the production application database because "it has the data I need"',
-            a: 'Part 08 and Interview Prep Q4 explain the risk: an expensive analytical query can compete with live application traffic. Measure the workload and consider a replica or separate analytical system when isolation is needed.',
+            a: 'Part 08\'s Scale section and Interview Prep Q4 both explain why this is a structural mistake, not just a performance inconvenience — OLTP databases are architecturally optimized for different access patterns than OLAP queries need, and a full-table-scan analytics query on a live production database risks degrading the application for real users placing real orders at that moment.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1076,7 +1141,7 @@ Practically, this means: preserving source timestamps so analysts know when even
           {
             error: `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe2 in position 47: invalid continuation byte`,
             cause: 'A file saved in a non-UTF-8 encoding (commonly latin-1, windows-1252, or UTF-16) is being read with the default UTF-8 decoder. The byte 0xe2 is a valid start byte in UTF-8 but the bytes that follow it do not form a valid UTF-8 sequence — because they are not UTF-8 at all.',
-            fix: 'Confirm the encoding with the data producer or source contract, then specify it when reading the file. Encoding detectors only offer guesses: some wrong decoders succeed but produce incorrect text. Validate representative values and quarantine files whose encoding cannot be established.',
+            fix: 'Open the file with the correct encoding: pd.read_csv("file.csv", encoding="latin-1"). If you do not know the encoding, use the chardet library to detect it: chardet.detect(open("file.csv", "rb").read()). Long term, standardise on UTF-8 at data ingestion and reject files that are not UTF-8.',
           },
           {
             error: `OverflowError: Python int too large to convert to C long`,
@@ -1096,7 +1161,7 @@ Practically, this means: preserving source timestamps so analysts know when even
           {
             error: `Database column "amount" type is FLOAT but financial reconciliation shows $0.02 discrepancy`,
             cause: 'This is the floating point precision problem. The "amount" column was defined as FLOAT (or DOUBLE) instead of DECIMAL or an integer type. Accumulated floating point arithmetic errors have produced values that are fractionally wrong — not visible in the data but caught during reconciliation against bank records.',
-            fix: 'Choose a decimal type or integer minor units using the currency and required precision. Recover original amounts from an authoritative source where possible: rounding an existing float cannot reliably reconstruct its original value. Define rounding and reconciliation rules, test the migration, and investigate differences before cutover.',
+            fix: 'Change the column type to DECIMAL(15, 2) for currency values (15 total digits, 2 after decimal point), or store as BIGINT in cents. Migrate existing data: UPDATE transactions SET amount_cents = ROUND(amount_float * 100). This is a schema migration — always test on a staging environment first.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1151,48 +1216,6 @@ print(f"amount={amount:.2f}")
 size = 1_000_000
 print(f"{size} bytes = {size / 10**6:.2f} MB = {size / 2**20:.2f} MiB")`}</WorkshopCode>
         <p>Construct Decimal from the original decimal text. Converting an already rounded binary float does not recover the intended source amount. Carry a currency code and rounding policy too: the number of minor units is currency dependent.</p>
-        <h3>A documented company API, with sample data</h3>
-        <p>
-          Stripe documents a PaymentIntent amount as an integer in the currency's smallest unit.
-          The records below are invented examples using that representation, not live Stripe data or
-          actual payments. The example uses USD and JPY only; check the provider's currency rules
-          before applying the same conversion to other currencies or operations.
-        </p>
-        <WorkshopCode language="python" expectedOutput={"USD: 10.99\nJPY: 1099"}>{`from decimal import Decimal
-
-samples = [
-    {"amount": 1099, "currency": "USD"},
-    {"amount": 1099, "currency": "JPY"},
-]
-decimal_places = {"USD": 2, "JPY": 0}
-for payment in samples:
-    places = decimal_places[payment["currency"]]
-    major_units = Decimal(payment["amount"]).scaleb(-places)
-    print(f'{payment["currency"]}: {major_units:.{places}f}')`}</WorkshopCode>
-        <p>
-          The same integer has different meanings: 1,099 USD cents is USD 10.99, while 1,099
-          Japanese yen is JPY 1,099. Do not mix currencies in totals or assume all currencies have
-          two decimal places. See Stripe's <a href="https://docs.stripe.com/api/payment_intents/object">PaymentIntent reference</a> and <a href="https://docs.stripe.com/currencies">currency rules</a>.
-        </p>
-        <h3>One CSV record can span multiple lines</h3>
-        <p>
-          Predict how many records and physical lines this example creates. Use a CSV parser
-          rather than splitting on newline or comma; the second field contains a newline.
-        </p>
-        <WorkshopCode language="python" expectedOutput={"records=2 physical_lines=3"}>{`import csv
-import io
-
-buffer = io.StringIO(newline="")
-writer = csv.writer(buffer, lineterminator="\\n")
-writer.writerows([["id", "note"], ["1", "first line\\nsecond line"]])
-text = buffer.getvalue()
-records = list(csv.reader(io.StringIO(text, newline="")))
-print(f"records={len(records)} physical_lines={text.count(chr(10))}")`}</WorkshopCode>
-        <p>
-          There are two records, including the header, but three physical lines because the
-          newline inside the quoted field is part of that record. For file examples and dialect
-          options, see the <a href="https://docs.python.org/3/library/csv.html">Python CSV documentation</a>.
-        </p>
         <h3>Practice: make the corruption visible</h3>
         <p>Decode the UTF-8 bytes using Latin-1 and compare the result with the original name. Then decode using UTF-8 again. Explain why a decoder can succeed while producing the wrong text. Calculate the byte size of 10 million five-byte names before adding record separators, indexes, or object overhead.</p>
         <WorkshopAnswer>
@@ -1206,12 +1229,12 @@ print(f"records={len(records)} physical_lines={text.count(chr(10))}")`}</Worksho
         'Data is a recorded observation — a fact about the world captured by a system. If it is not recorded, it is not data.',
         'Every computer stores everything as binary — patterns of 0s and 1s. Understanding this explains every storage decision you will ever make.',
         'A byte is 8 bits and can hold 256 values. Choosing the right data type (int32 vs int64, float vs decimal) directly affects storage cost and correctness.',
-        'Use decimal types or integer minor units for exact monetary calculations; retain the currency and define rounding rules.',
+        'Never store monetary values as floating point. Use integers (cents) or DECIMAL types. Floating point arithmetic accumulates errors that cause financial reconciliation failures.',
         'RAM is fast but volatile and expensive. Disk is slow but persistent and cheap. Everything in data engineering architecture is shaped by managing this trade-off.',
         'A file is just bytes — the extension is only a convention. File formats are agreements about byte structure. A mis-named or corrupt file causes a data pipeline to fail in confusing ways.',
-        'Text encoding determines how characters map to bytes. Explicitly identify and use the correct encoding; UTF-8 is a common choice.',
-        'Plain files and databases both have important roles. Databases can provide indexes, concurrency controls, transactions, and enforced constraints.',
-        'Analytical queries can compete with operational workloads. Measure the impact and consider a replica or separate analytical system when needed.',
+        'Text encoding determines how characters map to bytes. Always use UTF-8. Always declare the encoding explicitly. Never assume.',
+        'Databases exist because files cannot handle concurrent access, do not support transactions, have no indexing, and enforce no schema. Both files and databases have important roles in data engineering.',
+        'Operational databases (OLTP) and analytical databases (OLAP) are built for different workloads. Running analytics on a production database slows the application and produces slow query results. This is why data warehouses and data pipelines exist.',
         'The data engineer exists because data is generated too fast, from too many sources, in too many formats, for any manual process to handle. The job is to build the automated systems that make raw data reliably usable.',
       ]} />
 

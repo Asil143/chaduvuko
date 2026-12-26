@@ -439,15 +439,15 @@ No step guarantees an interview, offer, salary, or completion date.`}</CodeBox>
         {[
           {
             q: 'How would you design a pipeline to ingest 10 million events per day from a third-party API into a data warehouse?',
-            a: 'Clarify latency, peak rate, API quotas, pagination, retention, update and deletion semantics, and downstream requirements. Ten million events per day averages about 116 events per second, but peak traffic can be much higher. Check whether the provider can actually deliver that volume. For polling, persist raw responses and source identifiers, handle pagination and rate limits, and advance a durable checkpoint only after the corresponding data is safely processed. Make retries idempotent and monitor lag, failures, and reconciliation. Webhooks or a stream may reduce polling but have their own delivery, ordering, and recovery constraints.',
+            a: 'Start by clarifying requirements: latency needs (batch vs. near-real-time), data volume growth expectations, and downstream consumers. For a batch approach: use an orchestrator (Airflow) to poll the API on a schedule, land raw data in object storage (S3) as the source of truth, then load into the warehouse via a managed loader. For near-real-time: consider a message queue (Kafka/Kinesis) if the API supports webhooks or streaming, with a stream processor writing to the warehouse in micro-batches. Always discuss idempotency (handling retries without duplicating data), schema evolution (the API will change), and monitoring (alerting on ingestion lag or failure).',
           },
           {
             q: 'Explain the difference between a data lake and a data warehouse, and when you\'d use each.',
-            a: 'A warehouse typically provides managed analytical tables and query capabilities. A data lake commonly stores files in diverse formats, including structured tables as well as raw data; query engines can apply schemas when reading them. A lakehouse combines lake storage with table-management and analytical capabilities, often using an open table format. These are patterns with overlapping features, not strict rules: warehouses can support semi-structured data, lakes can contain curated data, and a lakehouse does not require loading every dataset into a separate warehouse.',
+            a: 'A data warehouse stores structured, schema-on-write data optimized for fast analytical queries — used when you know your query patterns in advance and need strong performance and governance (BI dashboards, reporting). A data lake stores raw, often unstructured or semi-structured data with schema-on-read — used when you need flexibility to store diverse data types cheaply and figure out the schema later (ML training data, exploratory analysis, archival). Most modern architectures use both together (a "lakehouse" pattern, e.g. Databricks or a lake feeding a warehouse) — raw data lands in the lake, gets cleaned and modeled, then loads into the warehouse for consumption.',
           },
           {
             q: 'How do you handle schema changes in a production pipeline without breaking downstream consumers?',
-            a: 'Identify affected producers and consumers, then test changes against their actual contracts and historical data. Even an added field can break a strict consumer. A schema registry can enforce configured schema-compatibility rules for registered versions, but that does not prove semantic compatibility or protect clients that bypass the registry. Version and validate batch schemas, communicate changes, and use a migration or deprecation window where needed.',
+            a: 'Prefer additive, backward-compatible changes (new nullable columns) over breaking changes (renaming or removing columns, changing types). Use a schema registry if working with streaming data (Kafka + Avro/Protobuf) to enforce compatibility rules automatically. For batch pipelines, version your schemas and use tools like dbt\'s contracts or Great Expectations to validate incoming data against an expected schema before it propagates downstream. Communicate breaking changes to consumers in advance with a deprecation window, and maintain both old and new schema versions during the transition if the consumer base is large.',
           },
           {
             q: 'A daily batch job that used to take 20 minutes now takes 3 hours. How do you debug it?',
@@ -455,7 +455,7 @@ No step guarantees an interview, offer, salary, or completion date.`}</CodeBox>
           },
           {
             q: 'How do you ensure data quality in a pipeline that multiple teams depend on?',
-            a: 'Agree on dataset contracts and owners, then check schema, completeness, validity, freshness, and reconciliation at appropriate boundaries. Define severity and an incident response for failed checks. For critical datasets, validate a staged version before atomic promotion where the storage system supports it; monitor after publication too, because checks cannot detect every defect.',
+            a: 'Implement automated checks at ingestion (schema validation, null checks, range checks) and post-transformation (row count reconciliation, referential integrity, freshness checks) using a framework like Great Expectations or dbt tests. Set up alerting so failures page someone before bad data reaches dashboards, not after. Maintain a data catalog with clear ownership so consumers know who to contact. For critical pipelines, consider a staging layer where data is validated before being promoted to production tables, so a bad run never silently corrupts the tables everyone queries.',
           },
         ].map((item, i) => (
           <div key={i} style={{ marginBottom: 24 }}>
@@ -536,39 +536,13 @@ employment_type | required_skills | preferred_skills
 salary_currency | base_min | base_max | bonus | equity
 remote_policy | work_authorization_notes | missing_fields`}</WorkshopCode>
         <p>Keep required and preferred skills separate. Preserve missing compensation as missing instead of inventing a value. An advertised salary band, an accepted offer and a self-reported total-compensation record measure different things. Do not pool them into one “national median.” Broad occupational statistics are context, not a direct salary estimate for every role named Data Engineer.</p>
-        <h3>Worked example: count postings, not copies</h3>
-        <p>These records are fictional, not live vacancies. Run the Python example to deduplicate exact reposts and calculate sample-specific denominators. Conflicting copies raise an error for review rather than silently replacing a record.</p>
-        <WorkshopCode language="python" expectedOutput={`Unique postings: 3
-SQL required: 2/3 (66.7%)
-Base pay disclosed: 2/3`}>{`rows = [
-    ("North", "101", "required", 100000),
-    ("North", "101", "required", 100000),  # exact repost
-    ("West", "203", "required", None),
-    ("South", "305", "preferred", 90000),
-]
-
-unique = {}
-for employer, requisition, sql_status, base_min in rows:
-    key = (employer, requisition)
-    record = (sql_status, base_min)
-    if key in unique and unique[key] != record:
-        raise ValueError(f"Conflicting repost: {key}")
-    unique[key] = record
-
-total = len(unique)
-required = sum(status == "required" for status, _ in unique.values())
-disclosed = sum(base is not None for _, base in unique.values())
-print(f"Unique postings: {total}")
-print(f"SQL required: {required}/{total} ({required / total:.1%})")
-print(f"Base pay disclosed: {disclosed}/{total}")`}</WorkshopCode>
-        <p>Here, one missing salary stays missing and the preferred mention is not counted as required. Three selected postings cannot establish market-wide demand or compensation. For real research, capture the complete pay range, currency, pay period, collection date, and source, and resolve conflicting reposts against the employer.</p>
         <h3>Practice: turn evidence into a learning plan</h3>
         <p>If SQL appears in 9 of your 10 postings, orchestration in 6 and a particular warehouse in 3, propose a four-week study plan. State what the sample cannot tell you about the whole US market.</p>
         <WorkshopAnswer>
           <p>Prioritize a tested SQL pipeline and an orchestrated replayable project, then study the warehouse used by your strongest target roles. Produce a README, data model, failure demonstration and reconciliation query. The sample describes your chosen employers and dates; it cannot establish national demand, a salary growth rate, a hiring probability or a guaranteed time to employment.</p>
           <p>Completion evidence: share the source URLs, deduplication rule, missing-data policy and the project artifact supporting each claimed skill. Review credential status on the issuer’s site before paying for preparation.</p>
         </WorkshopAnswer>
-        <p>Official references: <a href="https://www.bls.gov/ooh/computer-and-information-technology/database-administrators.htm">BLS database occupations</a>, <a href="https://learn.microsoft.com/en-us/credentials/certifications/azure-data-engineer/">retired Azure Data Engineer credential</a>, <a href="https://learn.microsoft.com/en-us/credentials/certifications/fabric-data-engineer-associate/">Fabric Data Engineer credential</a>, <a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">Confluent schema compatibility</a>, and <a href="https://learn.microsoft.com/en-us/azure/databricks/lakehouse/">Azure Databricks lakehouse overview</a>.</p>
+        <p>Official references: <a href="https://www.bls.gov/ooh/computer-and-information-technology/database-administrators.htm">BLS database occupations</a>, <a href="https://learn.microsoft.com/en-us/credentials/certifications/azure-data-engineer/">retired Azure Data Engineer credential</a> and <a href="https://learn.microsoft.com/en-us/credentials/certifications/fabric-data-engineer-associate/">Fabric Data Engineer credential</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
