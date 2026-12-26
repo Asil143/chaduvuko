@@ -23,7 +23,7 @@ export default function WarehouseLakeLakehouseModule() {
       title="Data Warehouse vs Data Lake vs Lakehouse"
       description="Compare analytical architectures by workload, reliability, governance, and cost."
       section="Data Engineering — Lesson 11"
-      readTime="25 min"
+      readTime="45 min"
     >
       <section style={sectionStyle}>
         <h2 style={headingStyle}>One reporting problem, several architectures</h2>
@@ -85,6 +85,32 @@ ORDER BY 1;`}</WorkshopCode>
           a warehouse is always faster or that a transactional database cannot
           perform analytics.
         </p>
+        <h3 style={subheadingStyle}>Why columnar storage helps analytical scans</h3>
+        <p style={paragraphStyle}>
+          An order might contain a customer ID, delivery address, status, timestamp,
+          and amount. A revenue report needs only the status, timestamp, and amount.
+          A column-oriented layout can read the relevant columns without reading
+          every other column in full. Compression, partition pruning, and parallel
+          execution can reduce or distribute work further, depending on the engine
+          and data layout. A selective indexed lookup may favor a different layout.
+        </p>
+        <WorkshopCode>{`Operational question: "Show order 101 and its delivery details"
+  → point lookup, usually a few rows, frequently updated
+Analytical question: "Revenue by day for 90 days"
+  → aggregate many orders, read a few columns, filter by time
+
+These are workload tendencies, not exclusive database capabilities.
+Compare plans and concurrency under representative load.`}</WorkshopCode>
+        <h3 style={subheadingStyle}>Strengths and limits to evaluate</h3>
+        <p style={paragraphStyle}>
+          Warehouses can centralize reporting, use managed compute, offer SQL access
+          to BI tools, and provide role-based controls. Costs include ingestion,
+          retained data, query compute, and optional services. Check access to raw
+          files and ML tools, concurrency limits, service-specific SQL, data export,
+          and how quickly upstream changes reach the report. Separating compute
+          from storage is also available in many modern warehouses; it is not unique
+          to lakehouses.
+        </p>
       </section>
 
       <section style={sectionStyle}>
@@ -119,6 +145,21 @@ Do not silently treat it as zero.`}</WorkshopCode>
           Parquet and partitioning can improve particular analytical workloads, but
           neither replaces governance. Choose file sizes and partitions based on
           measured queries, not a universal rule.
+        </p>
+        <h3 style={subheadingStyle}>A lake ingestion contract</h3>
+        <WorkshopCode>{`Dataset: marketplace orders                  Owner: orders team
+Input:   JSON batches; event_id and shop_id  Frequency: hourly
+Landing: restricted original files            Retention: policy-defined
+Checks:  parseability, required fields, valid currency, duplicate IDs
+Invalid: quarantine with batch ID and reason; alert owner
+Publish: record batch identity and completeness before consumers read
+Monitor: freshness, counts, source totals, retries, and access`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          This is a fictional example contract, not a guarantee of any storage
+          service. Object storage can replace and delete objects; changing one
+          record in a plain file usually requires producing a replacement file or
+          using an additional table mechanism. Schema inference on one batch does
+          not prove that earlier or later batches use compatible types.
         </p>
       </section>
 
@@ -169,6 +210,64 @@ Governance       → permissions, ownership, monitoring, retention, and audit`}<
           feature support and physical implementation differ by engine and version.
           Iceberg can evolve supported schemas and partition layouts without rewriting
           existing data; not every change or reader works identically everywhere.
+        </p>
+        <h3 style={subheadingStyle}>Delta Lake, Apache Iceberg, and Apache Hudi</h3>
+        <div style={{ overflowX: 'auto', marginBottom: 20 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14, lineHeight: 1.7 }}>
+            <thead>
+              <tr>
+                {['Format', 'Table management', 'Evaluate before choosing'].map((heading) => (
+                  <th key={heading} style={{ textAlign: 'left', padding: 12, borderBottom: '1px solid var(--border)', minWidth: 160 }}>{heading}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ['Delta Lake', 'A transaction log records table changes; compatible readers select a snapshot.', 'Writer and storage coordination, supported table features, conflict handling and retention.'],
+                ['Apache Iceberg', 'Table metadata and manifests describe snapshots and their files.', 'Catalog configuration, engine support, schema and partition evolution, snapshot expiration.'],
+                ['Apache Hudi', 'A timeline tracks table actions; copy-on-write and merge-on-read have different read/write trade-offs.', 'Query mode, writer concurrency configuration, compaction, and engine compatibility.'],
+              ].map((row) => (
+                <tr key={row[0]}>
+                  {row.map((cell, index) => <td key={index} style={{ padding: 12, verticalAlign: 'top', borderBottom: '1px solid var(--border)' }}>{cell}</td>)}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p style={paragraphStyle}>
+          For example, Hudi copy-on-write updates create new base files, whereas
+          merge-on-read can combine updates from logs with base files and requires
+          compaction. These choices shift work between writes, reads, and maintenance.
+          Do not read the data files directly as if every file represented the
+          current table: the table-aware reader must honor metadata and delete handling.
+        </p>
+        <h3 style={subheadingStyle}>Optional hands-on: read two Delta snapshots</h3>
+        <p style={paragraphStyle}>
+          In a separately configured PySpark session with a compatible Delta Lake
+          version, run this local-only example. It writes a new temporary table,
+          appends another order, and compares version 0 with the current version.
+          Follow the <a href="https://docs.delta.io/latest/quick-start.html">official setup guide</a>;
+          this site does not provide Spark or execute this integration.
+        </p>
+        <WorkshopCode language="python">{`from pathlib import Path
+from tempfile import TemporaryDirectory
+
+# Requires an existing Spark session configured with Delta Lake.
+with TemporaryDirectory() as workdir:
+    path = str(Path(workdir) / "orders")
+    spark.createDataFrame([(1, 1200)], ["order_id", "amount_cents"]) \\
+        .write.format("delta").save(path)
+    spark.createDataFrame([(2, 2000)], ["order_id", "amount_cents"]) \\
+        .write.format("delta").mode("append").save(path)
+
+    before = spark.read.format("delta").option("versionAsOf", 0).load(path)
+    current = spark.read.format("delta").load(path)
+    print("version 0:", before.count())  # 1
+    print("current:", current.count())   # 2`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          This illustrates snapshots, not concurrent writers or production recovery.
+          Historical reads require retained metadata and files. The temporary
+          directory is removed at the end; never run cleanup against a production table.
         </p>
       </section>
 
@@ -243,6 +342,24 @@ Product images → restricted object storage
           order can cancel out. Compare stable keys, totals, and relevant partitions
           as well as counts.
         </p>
+        <h3 style={subheadingStyle}>One staged migration, without replacing everything</h3>
+        <p style={paragraphStyle}>
+          Suppose reporting already works in a warehouse, but the marketplace needs
+          reproducible ML training and raw event replay. First establish a retention
+          policy and baseline report totals. Next land a restricted event copy and
+          build a table-format proof of concept for one dataset. Run the existing
+          and new paths in parallel at the same cutoff, compare keys and totals,
+          and test a failed run and replay. Only switch a consumer after it meets
+          its agreed freshness, quality, cost, and recovery targets; retain a rollback
+          plan. The warehouse can continue serving analysts throughout.
+        </p>
+        <h3 style={subheadingStyle}>Choosing between starting points</h3>
+        <ul style={{ ...paragraphStyle, paddingLeft: 24 }}>
+          <li><strong>Mostly SQL reports, limited operations capacity:</strong> evaluate a managed warehouse first; establish ingestion and restore.</li>
+          <li><strong>Raw files and multiple consumers:</strong> evaluate governed object storage plus compatible query and processing engines.</li>
+          <li><strong>Frequent updates and multiple table readers:</strong> test a table format and catalog with the exact engines and failure scenarios.</li>
+          <li><strong>Sensitive data:</strong> choose based on required controls, documented ownership, deletion, audit, and independent verification—not the architecture label.</li>
+        </ul>
       </section>
 
       <section style={sectionStyle}>
@@ -278,6 +395,71 @@ Product images → restricted object storage
           compaction, transfer, backup, and engineering time. Prices vary by region,
           service, compression, and usage. Moving cold data can save money or increase
           retrieval and operational costs; measure before migrating.
+        </p>
+        <h3 style={subheadingStyle}>Illustrative monthly comparison</h3>
+        <WorkshopCode>{`Fictional assumptions — NOT provider prices:
+Option A: storage $120 + compute $180 + operations $50 = $350/month
+Option B: storage  $80 + compute $160 + operations $90 = $330/month
+
+Before deciding: does B meet the same freshness and recovery targets?
+Include migration cost, backup, transfer, requests, maintenance,
+and any change in analyst or engineering time.`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          The $20 difference is only as useful as the assumptions behind it. Use
+          current pricing for your region, measured consumption, and a representative
+          observation period. Do not copy fictional numbers into a budget.
+        </p>
+      </section>
+
+      <section style={sectionStyle}>
+        <h2 style={headingStyle}>7. Troubleshooting: symptoms, causes, and next steps</h2>
+        {[
+          {
+            q: 'A report shows only part of a newly loaded batch',
+            a: 'A writer may have failed before the complete batch was published, or the consumer may be reading a file listing rather than the committed snapshot. Pause publication, inspect run status and commit metadata, compare against the source control totals, and replay using the documented idempotent procedure.',
+          },
+          {
+            q: 'A concurrent table write reports a conflict',
+            a: 'Another writer may have changed data the operation read or intended to modify. Inspect the specific error and conflicting operations; retry only with an idempotent operation and current state. Partitioning or scheduling can reduce conflicts but does not guarantee their absence.',
+          },
+          {
+            q: 'A historical version or file is unavailable',
+            a: 'The required snapshot, log, or data file may have expired or been cleaned up. Check retention settings, active reader duration, streaming lag, and maintenance history. Use a tested backup or resnapshot procedure; do not assume the old version can be recreated.',
+          },
+          {
+            q: 'A query is slower or more expensive than expected',
+            a: 'Inspect the execution profile, scanned data, filter selectivity, file sizes, joins, and compute configuration. Benchmark a targeted change and include its maintenance cost; adding a partition or clustering rule is not automatically beneficial.',
+          },
+        ].map((item) => (
+          <div key={item.q} style={cardStyle}>
+            <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>{item.q}</h3>
+            <p style={{ ...paragraphStyle, marginBottom: 0 }}>{item.a}</p>
+          </div>
+        ))}
+      </section>
+
+      <section style={sectionStyle}>
+        <h2 style={headingStyle}>8. Explore actual public sample data</h2>
+        <p style={paragraphStyle}>
+          Snowflake publishes the TPC-H sample dataset for analytical practice.
+          This is benchmark-generated data, not a live company feed. If you have
+          access to the shared sample database and a running Snowflake warehouse,
+          try this small aggregation and inspect the query profile:
+        </p>
+        <WorkshopCode language="sql">{`-- Snowflake SQL; requires access to SNOWFLAKE_SAMPLE_DATA
+-- and a running virtual warehouse. Compute charges may apply.
+SELECT l_returnflag, COUNT(*) AS line_count
+FROM SNOWFLAKE_SAMPLE_DATA.TPCH_SF1.LINEITEM
+WHERE l_shipdate >= '1998-01-01'::DATE
+  AND l_shipdate < '1999-01-01'::DATE
+GROUP BY l_returnflag
+ORDER BY l_returnflag;`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          Check the profile for partitions and bytes scanned, then compare a different
+          date range. Results are not a warehouse-versus-lake benchmark: workload,
+          compute, caching, and layout must be controlled for a fair comparison.
+          Review <a href="https://docs.snowflake.com/en/user-guide/sample-data-tpch">Snowflake's sample-data documentation</a> and pricing before running.
+          Google also provides <a href="https://cloud.google.com/bigquery/public-data">BigQuery public datasets</a>; access, billing, and query charges depend on the account and usage.
         </p>
       </section>
 

@@ -22,7 +22,7 @@ export default function SchemasTablesKeysModule() {
       title="Schemas, Tables, Keys and Indexes"
       description="Model data at the right grain, protect relationships, and understand index trade-offs."
       section="Data Engineering — Lesson 12"
-      readTime="25 min"
+      readTime="40 min"
     >
       <section style={sectionStyle}>
         <h2 style={headingStyle}>Start with the meaning of a row</h2>
@@ -90,6 +90,22 @@ WHERE shop_id = 10;`}</WorkshopCode>
           currency, scale, and rounding rules. A decimal type cannot recover precision
           already lost in an earlier floating-point calculation.
         </p>
+        <WorkshopCode>{`PostgreSQL examples:
+SMALLINT       -32,768 to 32,767
+INTEGER        -2,147,483,648 to 2,147,483,647
+BIGINT         -9,223,372,036,854,775,808 to 9,223,372,036,854,775,807
+NUMERIC(10,2)  up to 8 digits before and 2 after the decimal point
+REAL / DOUBLE PRECISION  approximate binary floating-point
+
+Example: 1250 minor units at scale 2 represents 12.50.
+Store the currency and agree how rounding and refunds work.`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          PostgreSQL identity columns and SERIAL use sequences to generate values.
+          Generated values need a unique or primary-key constraint when uniqueness
+          must be enforced; sequence values are not a gapless count of business
+          events. For externally supplied identifiers, preserve the source's type
+          and scope instead of assuming every identifier is a number.
+        </p>
         <h3 style={subheadingStyle}>Dates and times</h3>
         <p style={paragraphStyle}>
           A date is a calendar date. A timestamp without time zone represents a
@@ -119,6 +135,20 @@ ORDER BY 1;`}</WorkshopCode>
           An index is not created merely by choosing JSONB. NULL means a value is
           absent or unknown in context, not zero or an empty string. SQL comparisons
           with NULL use three-valued logic: use <code>IS NULL</code> to test it.
+        </p>
+        <WorkshopCode>{`TEXT / VARCHAR(n)  variable-length text; n is a character limit
+CHAR(n)            fixed-length, blank-padded text in PostgreSQL
+BOOLEAN            TRUE, FALSE, or NULL if the column is nullable
+UUID               128-bit identifier; choose a generation strategy
+DATE               calendar date without a time zone
+INTERVAL           duration or calendar-relative interval
+ARRAY / ENUM        useful for some domains; consider constraints and evolution`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          A UUID can be generated without a shared sequence, but its version and
+          generation method affect ordering, index behavior, and collision risk.
+          Arrays and JSON can represent useful structured values; separate related
+          tables can be preferable when elements need their own constraints,
+          lifecycle, or frequent joins. Choose from access patterns and integrity needs.
         </p>
       </section>
 
@@ -168,6 +198,18 @@ JOIN sales.order_lines AS l
           permits multiple NULLs in a unique column; supported versions also provide
           <code> NULLS NOT DISTINCT</code> for a different rule. Composite and
           nullable foreign keys also have match rules worth checking.
+        </p>
+        <h3 style={subheadingStyle}>Delete actions are business decisions</h3>
+        <WorkshopCode>{`RESTRICT   Reject a parent deletion when dependent rows exist.
+CASCADE    Delete dependent rows with the parent.
+SET NULL   Clear referencing columns; they must permit NULL.
+SET DEFAULT Apply column defaults; the resulting reference must be valid.
+NO ACTION  Check referential integrity; PostgreSQL can defer the check
+           when the constraint is declared deferrable.`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          For example, retaining an order after a customer is removed may require a
+          distinct anonymization or archival workflow. Test the chosen action and
+          data-retention policy; do not assume CASCADE is appropriate for financial records.
         </p>
       </section>
 
@@ -241,6 +283,35 @@ WHERE shop_id = 10
           Joining multiple one-to-many tables can multiply rows and inflate sums;
           aggregate at the intended grain before combining them.
         </p>
+        <h3 style={subheadingStyle}>Normalization through an order example</h3>
+        <WorkshopCode>{`Starting point: order_id, shop_id, shop_name, product_id,
+                product_name, quantity, unit_price
+One row represents one product line on an order.
+
+Separate stable entities and relationships:
+shops        (shop_id, shop_name)
+products     (product_id, product_name)
+orders       (shop_id, order_id, created_at)
+order_lines  (shop_id, order_id, line_number, product_id,
+              quantity, unit_price_at_order)
+
+The price at the time of purchase is a historical fact. It need not
+change when the current product price changes.`}</WorkshopCode>
+        <p style={paragraphStyle}>
+          Informally, first normal form uses values appropriate to each attribute's
+          domain rather than repeating groups; second normal form avoids partial
+          dependencies of non-key attributes on a composite candidate key; third
+          normal form addresses inappropriate transitive dependencies. These are
+          design principles, not an instruction to remove useful historical facts.
+          Record the grain and candidate keys before judging a particular design.
+        </p>
+        <p style={paragraphStyle}>
+          For a frequently used dashboard, a daily summary can pre-aggregate order
+          totals by shop and day. Specify whether the shop name reflects the order
+          date or the current name, how late orders and refunds are handled, and
+          how the summary is rebuilt. A fast query with an undefined grain can be
+          wrong even if its underlying tables are normalized.
+        </p>
         <p style={paragraphStyle}>
           Traceability may include source identifiers, source event time, ingestion
           time, and run ID. Define what each timestamp means and how it is populated;
@@ -248,6 +319,20 @@ WHERE shop_id = 10
           Not every table needs the same audit fields, and a soft-delete flag does
           not physically remove data from backups or downstream copies.
         </p>
+        <h3 style={subheadingStyle}>Versioned source records</h3>
+        <p style={paragraphStyle}>
+          When an upstream system changes field names, retain a schema-version
+          identifier and a link to the original batch where policy permits. Map
+          known versions explicitly, validate the resulting types, and quarantine
+          unknown versions. Do not silently map an unrecognized version to NULL
+          and publish the result as valid.
+        </p>
+        <WorkshopCode>{`Source v1: {"orderId": 101, "total_cents": 1250}
+Source v2: {"order_id": 101, "total_cents": 1250}
+Canonical:  order_id = 101, amount_cents = 1250
+
+Unknown v3 → quarantine batch or records, alert owner, review contract.
+After a mapping is approved → replay and reconcile affected records.`}</WorkshopCode>
         <h3 style={subheadingStyle}>A cautious migration</h3>
         <ol style={{ ...paragraphStyle, paddingLeft: 24 }}>
           <li>Document the business key, current quality, null handling, and expected consumers.</li>
@@ -256,6 +341,37 @@ WHERE shop_id = 10
           <li>Apply the change using the engine's supported migration method and verify constraints.</li>
           <li>Reconcile counts and business totals, monitor failures, and retain a tested recovery plan.</li>
         </ol>
+      </section>
+
+      <section style={sectionStyle}>
+        <h2 style={headingStyle}>Common failures and how to investigate</h2>
+        {[
+          {
+            q: 'A unique constraint rejects an order during a replay',
+            a: 'Check the complete source key and compare payloads. An exact replay may be safely ignored or upserted under a documented policy; a different event with an incorrectly chosen key must not be discarded. Protect newer versions from out-of-order updates.',
+          },
+          {
+            q: 'A foreign-key insert fails',
+            a: 'The referenced parent may not have arrived, the key may be wrong, or the source may contain an orphan. Check the full composite key and load order, quarantine or retry where appropriate, and reconcile. Do not disable the constraint simply to make the load appear successful.',
+          },
+          {
+            q: 'A numeric field overflows',
+            a: 'Inspect the incoming value, currency and units, then compare them with the declared precision and scale. Correct a unit or source error if present; if the domain genuinely needs a wider type, plan a tested migration and validate consumers.',
+          },
+          {
+            q: 'Two analysts report different daily counts',
+            a: 'Check the reporting time zone, cutoff, daylight-saving transition, source timestamp meaning, filters, and data freshness. Agree on the business-day definition before changing timestamp types.',
+          },
+          {
+            q: 'SUM differs from the expected total',
+            a: 'Check NULL counts, currency and units, filters, missing source rows, duplicates, and join fan-out. COUNT(*) and COUNT(amount) reveal different things; neither alone establishes the correct financial total.',
+          },
+        ].map((item) => (
+          <div key={item.q} style={cardStyle}>
+            <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 10 }}>{item.q}</h3>
+            <p style={{ ...paragraphStyle, marginBottom: 0 }}>{item.a}</p>
+          </div>
+        ))}
       </section>
 
       <section style={sectionStyle} data-toc-kind="prep">
@@ -317,6 +433,31 @@ except sqlite3.IntegrityError:
 else:
     raise AssertionError("foreign key was not enforced")
 db.close()`}</WorkshopCode>
+        <h3>Practice: see join fan-out</h3>
+        <p>This separate in-memory example joins one order with two lines and three payment attempts. Count the resulting rows and compare the incorrect order-total sum with the independent order total.</p>
+        <WorkshopCode language="python" expectedOutput={"joined_rows=6\nincorrect_sum=6000\norder_total=1000"}>{`import sqlite3
+
+db = sqlite3.connect(":memory:")
+db.executescript("""
+CREATE TABLE orders (id INTEGER PRIMARY KEY, amount_cents INTEGER);
+CREATE TABLE lines (order_id INTEGER, line_id INTEGER);
+CREATE TABLE attempts (order_id INTEGER, attempt_id INTEGER);
+INSERT INTO orders VALUES (1, 1000);
+INSERT INTO lines VALUES (1, 1), (1, 2);
+INSERT INTO attempts VALUES (1, 1), (1, 2), (1, 3);
+""")
+rows, inflated = db.execute("""
+SELECT COUNT(*), SUM(o.amount_cents)
+FROM orders o
+JOIN lines l ON l.order_id = o.id
+JOIN attempts a ON a.order_id = o.id
+""").fetchone()
+total = db.execute("SELECT SUM(amount_cents) FROM orders").fetchone()[0]
+print(f"joined_rows={rows}")
+print(f"incorrect_sum={inflated}")
+print(f"order_total={total}")
+db.close()`}</WorkshopCode>
+        <p>Aggregate each child at the order grain before joining, and define which payment attempts count as completed. Do not repair fan-out by blindly applying DISTINCT to a monetary amount: different orders can have the same amount.</p>
         <h3>Practice: identity and retries</h3>
         <p>A retry inserts the same shop order twice, each time with a different generated row ID. Will the surrogate key prevent double-counting? How should the pipeline respond?</p>
         <WorkshopAnswer>
