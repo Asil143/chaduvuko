@@ -216,8 +216,8 @@ export default function BatchVsStreamingModule() {
                 latency: 'Minutes to hours',
                 complexity: 'Low',
                 cost: 'Low (run occasionally)',
-                correctness: 'High (all data available)',
-                tagline: 'Simple, correct, cheap. Slow.',
+                correctness: 'Depends on data completeness and reruns',
+                tagline: 'Bounded work; freshness depends on schedule.',
               },
               {
                 model: 'Micro-Batch',
@@ -225,17 +225,17 @@ export default function BatchVsStreamingModule() {
                 latency: 'Seconds to minutes',
                 complexity: 'Medium',
                 cost: 'Medium (runs frequently)',
-                correctness: 'High (windowed)',
-                tagline: 'Better latency, similar correctness.',
+                correctness: 'Depends on state, replay and late-data policy',
+                tagline: 'Frequent bounded work with ongoing state.',
               },
               {
                 model: 'Streaming',
                 color: '#f97316',
                 latency: 'Milliseconds to seconds',
                 complexity: 'High',
-                cost: 'High (always running)',
-                correctness: 'Harder (out-of-order, late data)',
-                tagline: 'Near-real-time, complex, expensive.',
+                cost: 'Depends on workload and deployment',
+                correctness: 'Requires explicit ordering and recovery policies',
+                tagline: 'Low-latency potential with operational trade-offs.',
               },
             ].map((item) => (
               <div key={item.model} style={{
@@ -271,6 +271,13 @@ export default function BatchVsStreamingModule() {
           </div>
         </HighlightBox>
 
+        <Para>
+          These ranges describe examples, not guarantees. A schedule or trigger is
+          not an end-to-end freshness SLA: ingestion delay, queueing, processing,
+          retries and serving refresh all contribute. Cost and operational burden
+          depend on utilization, workload and the services already in place.
+        </Para>
+
         <TryThis>
           Name a dashboard or report you use regularly and ask: how stale could
           its data be before anyone would actually notice or act differently?
@@ -278,6 +285,11 @@ export default function BatchVsStreamingModule() {
           need streaming — Part 07&rsquo;s decision framework is built to make that
           call precisely.
         </TryThis>
+        <Para>
+          FreshCart is a fictional teaching scenario. References to companies
+          illustrate possible use cases, not verified claims about their current
+          internal architectures or live data.
+        </Para>
       </section>
 
       <Divider />
@@ -327,7 +339,7 @@ T=06:01  Extract phase:
 
 T=06:08  Transform phase (dbt):
          dbt run --select models/silver/orders.sql
-         → 48,234 rows cleaned and typed, 47 rows rejected (to DLQ)
+         → 48,187 rows cleaned and typed, 47 rows rejected (to DLQ)
          → Written to silver.orders partition date=2026-03-17
 
 T=06:14  Aggregate phase (dbt Gold):
@@ -351,7 +363,7 @@ THIS IS NOT FINE when the question is "is there fraud happening RIGHT NOW?"`}</O
         {[
           {
             reason: 'Correctness is easier',
-            detail: 'In batch processing, all data for a time window is available when the pipeline runs. You can compute exact aggregates, correct late-arriving data, and produce deterministic results. In streaming, late-arriving events complicate correctness — an order timestamped 11:55 PM might arrive at 12:15 AM after the midnight batch has already run.',
+            detail: 'A bounded snapshot makes it easier to inspect inputs and calculate aggregates, but it does not ensure every event has arrived. An order timestamped 11:55 PM might arrive after the midnight batch has run. Define a completeness cutoff, reconcile late data and make corrections reproducible.',
           },
           {
             reason: 'Simplicity reduces operational burden',
@@ -359,7 +371,7 @@ THIS IS NOT FINE when the question is "is there fraud happening RIGHT NOW?"`}</O
           },
           {
             reason: 'Cost is proportional to work done',
-            detail: 'Batch compute runs for 17 minutes per day. A streaming system runs 24 hours per day. For a Spark cluster that costs $4/hour, the annual cost difference is 17min/day × $4/hr × 365 = $414/year for batch versus $4/hr × 24hr × 365 = $35,040/year for always-on streaming. Most analytical use cases do not justify this cost difference.',
+            detail: 'Illustrative compute-only comparison: at $4/hour, 17 minutes/day costs about $414/year; 24 hours/day costs $35,040/year. This assumes identical rates and perfect minute-level billing. It excludes startup, storage, broker, network, minimum charges and operational costs; an always-on service might also serve multiple workloads. Measure actual utilization and total cost before deciding.',
           },
           {
             reason: 'Reprocessing is natural',
@@ -383,11 +395,11 @@ THIS IS NOT FINE when the question is "is there fraud happening RIGHT NOW?"`}</O
 
         <Callout type="tip">
           <strong>The batch latency threshold:</strong> if the business can tolerate
-          data being up to 1 hour old, batch processing is almost always the right
-          choice. Streaming should be chosen when the latency requirement is
-          measurably below the minimum batch interval that serves the use case.
-          "Real-time" dashboards in most companies are actually refreshed every
-          5–15 minutes and are better served by fast micro-batch than true streaming.
+          data being up to 1 hour old, consider an hourly or more frequent batch,
+          allowing time for processing and serving. Streaming can also be a good
+          fit for integration or existing infrastructure. Compare measured
+          end-to-end freshness, recovery, volume, team capability and total cost;
+          a 5-minute trigger alone cannot guarantee a 5-minute dashboard SLA.
         </Callout>
       </section>
 
@@ -411,17 +423,17 @@ THIS IS NOT FINE when the question is "is there fraud happening RIGHT NOW?"`}</O
         </div>
 
         <Para>
-          Streaming processes each event as it arrives, with no concept of a run
-          boundary. The pipeline is always running, continuously consuming events
-          from a source (usually Kafka) and producing outputs with latency measured
-          in milliseconds to seconds. There is no &ldquo;start of batch&rdquo; and no &ldquo;end of
-          batch&rdquo; — just an infinite sequence of events flowing through the system.
+          Streaming processes an ongoing, potentially unbounded sequence of events.
+          A record-at-a-time engine can process each event without a micro-batch
+          boundary; it can still buffer, checkpoint and use windows. Sources include
+          Kafka and other logs. Millisecond-to-second latency is possible, not
+          guaranteed: load, network, state, failures and the sink affect the result.
         </Para>
 
         <SubTitle>The streaming data model — events, windows, and watermarks</SubTitle>
 
         <Para>
-          Streaming introduces concepts that do not exist in batch processing. Every
+          Streaming emphasizes concepts that also matter in batch processing. Every
           data engineer who works with streaming must understand these three concepts
           precisely before writing a single line of streaming code.
         </Para>
@@ -439,14 +451,16 @@ EXAMPLE:
   A FreshCart delivery agent marks an order "delivered" at 11:58 PM on a
   bad network connection. The event reaches Kafka at 12:03 AM.
     Event time:      2026-03-17 23:58:00  (when the tap happened)
-    Processing time: 2026-03-18 00:03:00  (when Kafka received it)
+    Broker arrival:  2026-03-18 00:03:00
+    Processing time: when the processor actually handles it (possibly later)
 
   If your pipeline counts "deliveries on 2026-03-17":
     Using event time:      counts this delivery correctly for March 17
     Using processing time: counts this delivery for March 18 — WRONG
 
-  ALWAYS use event time for business metrics. Only use processing time
-  for system metrics (consumer lag, throughput).`}</CodeBox>
+  Choose event time when the business question is when the delivery occurred.
+  Processing time is appropriate for some operational questions; document the
+  chosen clock, time zone and how missing or untrusted timestamps are handled.`}</CodeBox>
 
         <SubSubTitle>Windows — tumbling, sliding, and session</SubSubTitle>
 
@@ -467,24 +481,27 @@ SESSION WINDOWS (variable size, bounded by inactivity gap):
 
         <SubSubTitle>Watermarks — when it&rsquo;s safe to close a window</SubSubTitle>
 
-        <CodeBox label="The formula, and the trade-off it controls">{`A watermark is the streaming system's current estimate of the maximum
-event time it has seen, minus an allowed lateness:
+        <CodeBox label="The formula, and the trade-off it controls">{`A watermark is an estimate of event-time progress, not proof that all
+earlier events have arrived. In a simplified single-input Spark example:
 
-  watermark = max_event_time_seen - allowed_lateness
+  watermark ≈ max_event_time_seen - delay_threshold
 
-Purpose: tell the system when it is safe to close a window and produce a
-result, even if late events might still arrive.
+Spark's actual watermark may lag further because progress is coordinated
+across partitions. Other engines and multi-input policies can differ.
+It helps decide when eligible state can be cleaned up or output finalized.
 
 Example:
-  allowed_lateness = 5 minutes
+  delay_threshold = 5 minutes
   max event time seen = 23:58:00 → watermark = 23:53:00
 
-  Window [23:00–24:00] is not closed yet — events up to 5 min late may
-  still arrive. Window [22:00–23:00] IS closed — no events older than
-  23:53 can legitimately arrive.
+  Window [23:00–24:00] has not passed the watermark.
+  Window [22:00–23:00] is eligible for finalization and state cleanup.
+  An older event can still arrive; its treatment depends on the engine,
+  operation and whether state remains. Final does not mean complete.
 
-  Too small watermark → windows close early → late events dropped
-  Too large watermark → windows close late → higher latency, more memory`}</CodeBox>
+  Shorter delay → earlier cleanup, potentially more excluded late events.
+  Longer delay → later cleanup, potentially more state and output delay.
+  If event time stops advancing, windows may remain open even as wall time passes.`}</CodeBox>
 
         <SubTitle>Streaming architecture — the components</SubTitle>
 
@@ -498,24 +515,31 @@ Payment service  →    Kafka topic:    →   Flink/Spark      →  Cassandra
 
 KAFKA CONSUMER GROUP MECHANICS:
   - Multiple consumer instances in a group share the topic partitions
-  - Each partition is consumed by exactly one consumer at a time
-  - Offset tracks position: which events have been processed
+  - Under normal group assignment, each partition has at most one owner
+  - A committed offset records the next position to resume, not proof of sink delivery
   - Auto-commit offset vs manual commit after successful processing`}</CodeBox>
 
         <SubSubTitle>Manual offset commit — the safe pattern</SubSubTitle>
 
-        <CodeBox label="Committing only after a successful write">{`# Manual offset commit (recommended for correctness):
-consumer.poll(timeout_ms=1000)
-for message in records:
-    process(message.value)
-    write_to_sink(message.value)   # write BEFORE committing offset
-consumer.commit()                  # commit AFTER successful write
-# If write fails: do not commit → message reprocessed on next poll → at-least-once
+        <CodeBox label="Committing only after a successful write">{`# Pseudocode: configure the Kafka consumer with auto-commit disabled.
+# The poll result is grouped by topic/partition; process the entire poll
+# synchronously and commit only after every sink write succeeds.
+records_by_partition = consumer.poll(timeout_ms=1000)
+for partition_records in records_by_partition.values():
+    for message in partition_records:
+        result = process(message.value)
+        write_to_sink(result)
+if records_by_partition:
+    consumer.commit()  # commits the next position for each partition
 
-# Auto-commit (default, simpler, less safe):
-# Offset committed on a timer regardless of whether processing succeeded.
-# Risk: offset committed before write completes → message lost on crash.
-consumer.enable_auto_commit = True  # do NOT use for financial data`}</CodeBox>
+# If a write fails, stop and restart from committed offsets, or explicitly
+# seek to the failed position before polling again. Simply polling again
+# does not rewind the consumer's in-memory position.
+# A crash after a sink write but before commit can replay the write: use
+# idempotency keys or an atomic offset/sink transaction where supported.
+# Handle rebalances and max.poll.interval.ms; never commit unfinished records.
+# Auto-commit can also be at-least-once if all polled work finishes before
+# the next poll or close, but asynchronous processing needs extra care.`}</CodeBox>
 
         <SubSubTitle>Spark Structured Streaming — reading and parsing</SubSubTitle>
 
@@ -551,28 +575,37 @@ hourly_revenue = payments \\
     .agg(spark_sum('amount').alias('hourly_revenue'))
 
 query = hourly_revenue.writeStream \\
-    .outputMode('update') \\
+    .outputMode('append') \\
     .format('delta') \\
     .option('checkpointLocation', 's3://freshcart-lake/checkpoints/hourly_revenue') \\
     .trigger(processingTime='30 seconds') \\
     .start('s3://freshcart-lake/silver/hourly_revenue')`}</CodeBox>
+
+        <Para>
+          This Delta sink appends finalized windows after the watermark passes,
+          not live intermediate totals. For update-mode results, use a supported
+          sink or <code>foreachBatch</code> with a replay-safe Delta MERGE keyed
+          by store and window boundaries. A direct Delta streaming sink does not
+          implement update mode. Configure compatible Spark, Kafka and Delta
+          packages and durable checkpoints before running the examples.
+        </Para>
 
         <SubTitle>When streaming is actually required</SubTitle>
 
         {[
           {
             usecase: 'Real-time fraud detection',
-            why: 'A fraudulent transaction detected 2 seconds after it occurs can be blocked. A fraudulent transaction detected 6 hours later in the next morning\'s batch is already processed — money is gone. The latency requirement is measured in seconds, not hours. Batch cannot serve this.',
-            companies: 'Stripe, Venmo — detect unusual velocity patterns (5 transactions in 10 seconds from same card) in real time',
+            why: 'A risk signal arriving before authorization completes can help block a suspicious transaction; a signal hours later cannot block that completed authorization. End-to-end decision latency, payment-service integration and a timeout/failure policy are essential.',
+            companies: 'Example use case: a payment platform detects unusual velocity, such as 5 transactions in 10 seconds from one card.',
           },
           {
             usecase: 'Live delivery tracking',
-            why: 'A Uber Eats customer watching their delivery progress on a map needs GPS updates every 10–30 seconds. A batch pipeline that runs hourly is useless for this use case. The data must flow from driver\'s phone → Kafka → stream processor → API → customer\'s map in under a second.',
+            why: 'A customer watching delivery progress may need GPS updates every 10–30 seconds. An hourly batch would not satisfy that requirement. Measure the complete path from driver phone to customer map against the actual freshness target.',
             companies: 'Uber Eats, DoorDash, Porter — real-time driver location tracking and ETA updates',
           },
           {
             usecase: 'Real-time inventory management',
-            why: 'A flash sale that sells a product that has already gone out of stock needs to block new orders within seconds. If inventory updates arrive in batch every 15 minutes, the system oversells during the batch window.',
+            why: 'A flash sale needs timely inventory updates. A delayed analytical view can lag behind orders; preventing overselling also requires a transactional reservation or equivalent authoritative inventory control in the order path.',
             companies: 'Shopify, Amazon during Prime Day/Black Friday — prevent overselling during high-velocity sale events',
           },
           {
@@ -624,15 +657,15 @@ query = hourly_revenue.writeStream \\
           typically 30 seconds to 15 minutes. Instead of processing a full day's
           data once per day, a micro-batch pipeline processes the last N minutes
           of data every N minutes. The result is much lower latency than daily
-          batch while retaining most of the simplicity of batch processing.
+          batch, although state, recovery and operations still need design.
         </Para>
 
         <Para>
-          This is how Spark Structured Streaming actually works internally: it is
-          not true record-by-record streaming. It collects micro-batches of records
-          from Kafka, processes each batch as a bounded Spark job, and outputs results
-          at the configured trigger interval. Apache Flink and Kafka Streams are the
-          main mainstream tools that do true record-by-record processing.
+          Spark Structured Streaming uses micro-batches by default: it processes
+          bounded ranges of source data in successive batches while maintaining
+          state across them. Spark also offers an experimental continuous mode with
+          different guarantees and supported operations. Flink and Kafka Streams
+          are examples of record-oriented stream processors.
         </Para>
 
         <SubTitle>Micro-batch vs true streaming — the important distinction</SubTitle>
@@ -640,24 +673,25 @@ query = hourly_revenue.writeStream \\
         <CodeBox label="Two internal execution models, and how to choose between them">{`MICRO-BATCH (Spark Structured Streaming, default):
   t=0s:   Collect all Kafka messages arrived in last 30 seconds
   t=0.5s: Process as one Spark batch job (bounded)
-  t=2.3s: Write results to sink, commit Kafka offsets
+  t=2.3s: Write results to sink and record progress in the checkpoint
   t=30s:  Collect next batch... repeat
 
-  Latency: ~30 seconds. Throughput: very high. State: per-batch checkpoint.
-  Weakness: minimum latency = trigger interval (can't go below ~1s practically)
+  A 30-second trigger is a scheduling target, not a latency guarantee.
+  State persists across batches; source progress is kept in Spark's checkpoint,
+  not committed to Kafka by Spark's Kafka source. Processing can overrun.
 
 TRUE STREAMING (Apache Flink):
   Event arrives → Immediately processed → Output emitted. No batch boundary.
 
-  Latency: milliseconds (10–200ms typical end-to-end).
-  State: maintained continuously in a distributed state store (RocksDB).
-  Weakness: more complex to operate, more expensive, harder to debug.
+  Low latency is possible but depends on the entire deployment and sink.
+  Stateful operators use a configured state backend and checkpoints.
+  Complexity and cost depend on the workload and operating model.
 
 CHOOSING:
-  Need < 1 second latency?       → True streaming (Flink)
-  1 second – 15 minutes latency? → Micro-batch (Spark Structured Streaming)
-  > 15 minutes latency?          → Batch (standard Spark or dbt)
-  Most "real-time" dashboards?   → Micro-batch with 5-minute trigger`}</CodeBox>
+  Sub-second target?          → Evaluate record-at-a-time processing and benchmark.
+  Seconds to minutes?         → Compare micro-batch and streaming against the SLA.
+  Longer freshness tolerance? → Consider scheduled batch or an existing stream.
+  Dashboard every 5 minutes?  → Budget ingestion, trigger, processing and refresh.`}</CodeBox>
 
         <SubTitle>Micro-batch implementation patterns</SubTitle>
 
@@ -670,47 +704,52 @@ stream = spark.readStream.format('kafka') \\
     .option('kafka.bootstrap.servers', 'kafka:9092') \\
     .option('subscribe', 'orders.v1').load()
 
-# Fixed interval micro-batch (most common):
+# Choose ONE trigger for this query, not three concurrent writers.
+trigger_options = {'processingTime': '5 minutes'}  # recurring micro-batches
+# Alternatives:
+# trigger_options = {'once': True}       # deprecated since Spark 3.4
+# trigger_options = {'availableNow': True}  # Spark 3.3+, bounded catch-up
+
 query = stream.writeStream \\
-    .trigger(processingTime='5 minutes') \\
+    .trigger(**trigger_options) \\
     .format('delta') \\
     .option('checkpointLocation', 's3://freshcart-lake/checkpoints/orders_stream') \\
     .start('s3://freshcart-lake/bronze/orders_stream')
 
-# Once trigger — process all available data right now, then stop
-# (useful for backfill or scheduled runs that want streaming semantics):
-query = stream.writeStream.trigger(once=True).format('delta') \\
-    .start('s3://freshcart-lake/bronze/orders_stream')
-
-# Available-now trigger (Spark 3.3+) — process all available data in batches:
-query = stream.writeStream.trigger(availableNow=True).format('delta') \\
-    .start('s3://freshcart-lake/bronze/orders_stream')
-
-# Continuous processing (experimental — approaches true streaming):
-query = stream.writeStream.trigger(continuous='1 second') \\
-    .format('console').start()`}</CodeBox>
+# Separate experimental continuous-mode example, for a compatible query:
+# stream.writeStream.trigger(continuous='1 second').format('console').start()
+# Continuous mode supports a restricted set of operations and at-least-once
+# fault tolerance, unlike the usual micro-batch checkpointing guarantees.`}</CodeBox>
 
         <SubSubTitle>Micro-batch without Spark — a plain Python loop</SubSubTitle>
 
         <CodeBox label="For simpler cases where Spark is more than the workload needs">{`import time
 from datetime import datetime, timedelta, timezone
 
-def run_micro_batch(interval_seconds: int = 300) -> None:
-    """Run a micro-batch loop that processes N minutes of data repeatedly."""
+def run_micro_batch(initial_start, interval_seconds=300):
+    """Illustrative adapters below must be implemented for the deployment."""
+    if interval_seconds <= 0 or initial_start.utcoffset() is None:
+        raise ValueError('Use a positive interval and timezone-aware start')
+    step = timedelta(seconds=interval_seconds)
+    batch_start = load_checkpoint() or initial_start
     while True:
-        batch_end   = datetime.now(timezone.utc)
-        batch_start = batch_end - timedelta(seconds=interval_seconds)
+        batch_end = batch_start + step
+        if datetime.now(timezone.utc) < batch_end:
+            time.sleep(max(0.0, min(interval_seconds, (batch_end - datetime.now(timezone.utc)).total_seconds())))
+            continue
 
-        try:
-            rows = extract_from_source(batch_start, batch_end)
-            transformed = transform(rows)
-            upsert_to_destination(transformed)   # upsert is critical here
-            print(f'Batch [{batch_start.isoformat()} - {batch_end.isoformat()}]: {len(rows)} rows')
-        except Exception as e:
-            print(f'Batch failed: {e}')
-            # Do NOT advance the time window — retry same window next loop
+        # Half-open window; exceptions stop the process without advancing.
+        rows = extract_from_source(batch_start, batch_end)
+        transformed = transform(rows)
+        upsert_to_destination(transformed)
+        save_checkpoint(batch_end)  # persist only after a successful sink write
+        print(f'Batch [{batch_start.isoformat()} - {batch_end.isoformat()}): {len(rows)} rows')
+        batch_start = batch_end
 
-        time.sleep(interval_seconds)   # wait before next batch`}</CodeBox>
+# After a crash between sink write and checkpoint, the window is replayed.
+# Upserts must be idempotent and version-aware; use one transaction for sink
+# and checkpoint where possible. Timestamp windows alone cannot capture every
+# late commit: add source-position tracking or overlap and reconciliation.`}</CodeBox>
       </section>
 
       <Divider />
@@ -733,12 +772,12 @@ def run_micro_batch(interval_seconds: int = 300) -> None:
             { dim: 'Trigger', batch: 'Schedule (cron/Airflow)', micro: 'Time interval (every N minutes)', stream: 'Each event arrival' },
             { dim: 'Data model', batch: 'Bounded dataset', micro: 'Bounded micro-dataset', stream: 'Unbounded event sequence' },
             { dim: 'Execution', batch: 'Run, complete, exit', micro: 'Run, complete, wait, repeat', stream: 'Always running' },
-            { dim: 'State management', batch: 'Stateless (checkpoint only)', micro: 'Micro-state per trigger', stream: 'Full stateful processing' },
-            { dim: 'Late data handling', batch: 'Natural — rerun the batch', micro: 'Overlap windows + upsert', stream: 'Watermarks + allowed lateness' },
-            { dim: 'Reprocessing', batch: 'Trivial — rerun with date param', micro: 'Replay from Kafka offset', stream: 'Replay from Kafka offset' },
+            { dim: 'State management', batch: 'May use state or snapshots', micro: 'State can persist across triggers', stream: 'Stateless or stateful operators' },
+            { dim: 'Late data handling', batch: 'Cutoff and correction runs', micro: 'Overlap or watermark plus correction', stream: 'Watermark policy and correction' },
+            { dim: 'Reprocessing', batch: 'Rerun with fixed inputs and parameters', micro: 'Replay retained source and checkpoint policy', stream: 'Replay retained source and checkpoint policy' },
             { dim: 'Debugging', batch: 'Simple — fixed snapshot in time', micro: 'Moderate', stream: 'Complex — state, order, watermarks' },
-            { dim: 'Infrastructure', batch: 'Ephemeral (start/stop per run)', micro: 'Always-on (lower cost)', stream: 'Always-on (higher cost)' },
-            { dim: 'Correctness', batch: 'Easiest — all data available', micro: 'Good with upsert + overlap', stream: 'Hardest — requires watermarks' },
+            { dim: 'Infrastructure', batch: 'Ephemeral or shared compute', micro: 'Scheduled or long-running compute', stream: 'Long-running or managed compute' },
+            { dim: 'Correctness', batch: 'Requires complete inputs and safe reruns', micro: 'Requires replay and late-data policies', stream: 'Requires replay and late-data policies' },
             { dim: 'Best tools', batch: 'Spark, dbt, Python, SQL', micro: 'Spark Structured Streaming', stream: 'Apache Flink, Kafka Streams' },
             { dim: 'Best for', batch: 'Finance reports, daily aggregates, warehouse loads', micro: 'Near-realtime dashboards, hourly metrics, CDC', stream: 'Fraud detection, live tracking, operational alerts' },
           ]}
@@ -750,27 +789,26 @@ def run_micro_batch(interval_seconds: int = 300) -> None:
       {/* ── Part 06 — Late-Arriving Data ─────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 06 — Late-Arriving Data" />
-        <SectionTitle>Late-Arriving Data — The Correctness Challenge Unique to Streaming</SectionTitle>
+        <SectionTitle>Late-Arriving Data — A Correctness Challenge Across Models</SectionTitle>
 
         <Para>
-          Late-arriving data is the defining correctness challenge of stream processing.
-          In batch processing, you simply run the pipeline after the data settles and
-          everything is available. In streaming, events arrive out of order and delayed —
-          and the system must decide when it is safe to close a window and produce a
-          result, trading latency for completeness.
+          Events can arrive late in every model. A batch delay can accommodate
+          expected lateness, but cannot prove completeness. Streaming systems use
+          event-time progress and policies for retaining state; both need
+          reconciliation and correction when data arrives beyond the chosen cutoff.
         </Para>
 
-        <SubSubTitle>Batch — the trivial solution</SubSubTitle>
+        <SubSubTitle>Batch — delayed runs and corrections</SubSubTitle>
 
         <CodeBox label="A delay, and a correction run for the rare very-late arrivals">{`# Run with a delay to let late data arrive.
 # The March 17 batch runs at 6 AM March 18 — 6+ hours after midnight.
 # Any order timestamped March 17 but arriving late has 6 hours to arrive.
-# Simple. Correct. No special logic needed.
+# Events arriving later still require reconciliation and correction.
 
 # For very late data (hours or days late), run a correction batch:
 # 0 10 * * * python3 pipeline.py --date yesterday --mode correction
 # This reprocesses yesterday with all data that has arrived since the
-# daily run. Upsert semantics make this safe.`}</CodeBox>
+# daily run. Stable keys, version handling and replay-safe writes are needed.`}</CodeBox>
 
         <SubSubTitle>Micro-batch — overlap windows plus upsert</SubSubTitle>
 
@@ -778,12 +816,13 @@ def run_micro_batch(interval_seconds: int = 300) -> None:
 def extract_with_overlap(batch_end, overlap_minutes=10):
     batch_start = batch_end - timedelta(minutes=5 + overlap_minutes)
     return db.query(
-        "SELECT * FROM events WHERE event_time BETWEEN %s AND %s",
+        "SELECT * FROM events WHERE event_time >= %s AND event_time < %s",
         (batch_start, batch_end),
     )
 # This reads events from 15 minutes ago to now. Events that arrived late
-# (up to 10 minutes late) are included. Upsert at destination handles the
-# re-processing of already-seen events.`}</CodeBox>
+# within the overlap may be included if visible at query time. Stable,
+# version-aware upserts handle replay; older or late-committing records still
+# need reconciliation. An event timestamp is not a commit position.`}</CodeBox>
 
         <SubSubTitle>Streaming — watermarks and output mode</SubSubTitle>
 
@@ -791,7 +830,8 @@ def extract_with_overlap(batch_end, overlap_minutes=10):
 
 # Define allowed lateness of 10 minutes:
 payments_with_watermark = payments.withWatermark('event_time', '10 minutes')
-#   ↑ Any event more than 10 minutes behind the watermark is considered late
+#   ↑ Watermark is derived from observed event time and this delay threshold.
+# Events beyond the threshold may or may not be processed; see engine guarantees.
 
 hourly_revenue = payments_with_watermark \\
     .groupBy(window('event_time', '1 hour'), 'store_id') \\
@@ -799,32 +839,32 @@ hourly_revenue = payments_with_watermark \\
 
 # Output mode matters for late data:
 # 'append':   Output only when window is finalised (after watermark passes)
-#              → Lowest memory, highest latency, correct
+#              → Waits for watermark; completeness still depends on lateness policy
 # 'update':   Output whenever window data changes (including late updates)
 #              → Lower latency, more updates to downstream
-# 'complete': Output all windows on every trigger — only for small datasets
+# 'complete': Output the entire result table; state is not evicted by watermark
 
 query = hourly_revenue.writeStream \\
-    .outputMode('update') \\
+    .outputMode('append') \\
     .format('delta') \\
     .option('checkpointLocation', 's3://checkpoints/hourly_revenue') \\
     .trigger(processingTime='1 minute') \\
     .start('s3://freshcart-lake/silver/hourly_revenue_stream')`}</CodeBox>
 
-        <Output>{`With update mode and upsert at destination (Delta MERGE): window results
-are updated as late events arrive, and the final result is correct after
-the watermark passes. Downstream consumers see intermediate updates and
-must handle them.
+        <Output>{`This append-mode Delta example publishes finalized windows after the
+watermark. For intermediate results, choose a supported update sink or
+implement foreachBatch + idempotent Delta MERGE; the direct Delta sink does
+not accept update mode. Downstream must handle updates and correction policy.
 
 THE LATE DATA DECISION TREE:
-  99th percentile latency < 5 min:  allowed_lateness = 10 min
-  99th percentile latency < 30 min: allowed_lateness = 60 min
-  Data can be hours late (mobile app offline): use batch with correction run
+  99th percentile lateness < 5 min:  consider a 10-min threshold, then test
+  99th percentile lateness < 30 min: consider a 60-min threshold, then test
+  Hours-late mobile events: assess state cost and an explicit correction path
 
-Rule: if you cannot bound your data lateness to < 1 hour, streaming with
-watermarks becomes very expensive — a 1-hour watermark on 1-minute windows
-means holding 60 windows open in memory simultaneously. Use batch or
-micro-batch + correction instead.`}</Output>
+An hour of delay on one-minute tumbling windows can mean roughly 60 windows
+per key remain eligible, plus overhead and watermark lag. Actual state size
+depends on key cardinality, aggregation, engine and traffic. Measure it; a
+correction path can complement streaming instead of replacing it.`}</Output>
       </section>
 
       <Divider />
@@ -835,19 +875,18 @@ micro-batch + correction instead.`}</Output>
         <SectionTitle>How to Choose the Right Processing Model</SectionTitle>
 
         <Para>
-          The wrong choice is almost always defaulting to streaming because it sounds
-          more advanced or modern. Streaming adds significant operational complexity,
-          infrastructure cost, and correctness challenges. Choose it only when the
-          latency requirement genuinely requires it.
+          Avoid choosing streaming solely because it sounds modern. Compare the
+          required freshness with operational complexity, existing infrastructure,
+          recovery, data volume, correctness and measured cost for each option.
         </Para>
 
         <SubSubTitle>Questions 1-2 — latency tolerance and transformation complexity</SubSubTitle>
 
-        <CodeBox label="The two questions that eliminate streaming for most workloads">{`QUESTION 1: What is the maximum acceptable data latency for this use case?
-  < 1 second:  True streaming only (Flink / Kafka Streams)
-  1s – 5 min:  Micro-batch (Spark Structured Streaming, 30s trigger)
-  5 – 60 min:  Micro-batch (5–15 minute trigger) or fast batch
-  > 1 hour:    Batch (daily, hourly, or whatever interval fits)
+        <CodeBox label="Two questions for choosing a processing model">{`QUESTION 1: What is the maximum acceptable data latency for this use case?
+  < 1 second:  Evaluate record-oriented processing; benchmark end-to-end.
+  1s – 5 min:  Compare record-oriented and micro-batch processing.
+  5 – 60 min:  Compare a frequent batch, micro-batch and an existing stream.
+  > 1 hour:    Batch may fit; schedule early enough to meet the deadline.
 
   COMMON MISTAKE: picking streaming because "real-time" sounds better.
   Ask: what decision or action requires this latency? If the answer is "a
@@ -857,31 +896,32 @@ micro-batch + correction instead.`}</Output>
 QUESTION 2: How complex is the transformation logic?
   Simple filtering/typing, no joins:       All three work fine
   Joins to slowly-changing dimensions:     Batch or micro-batch (easier state)
-  Aggregations over large time windows:    Batch (all data available at once)
+  Aggregations over large time windows:    Compare batch with streaming state cost
   Pattern detection across event sequence: Streaming (Flink CEP)
   ML model inference per event:            Streaming (low-latency requirement)
 
   RULE: if the transformation requires data from multiple time periods or
   large lookups, streaming state management becomes complex and expensive.
-  Batch makes this trivial.`}</CodeBox>
+  Batch can simplify some workloads, but still needs complete inputs and testing.`}</CodeBox>
 
         <SubSubTitle>Questions 3-5, and the practical routing table</SubSubTitle>
 
         <CodeBox label="Late-arrival tolerance, team readiness, data volume, and worked examples">{`QUESTION 3: How late can source events arrive?
   < 5 minutes late:   Micro-batch with 10-min lookback overlap
   5–60 minutes late:  Streaming with 60-min watermark OR micro-batch + correction
-  Hours late (mobile offline data, delayed batch feeds): Batch only
+  Hours late (mobile offline data, delayed batch feeds): Plan corrections;
+  compare streaming state cost with a separate batch reconciliation path.
 
 QUESTION 4: How complex can the operations model be?
-  Small team, no streaming expertise: Batch (always)
+  Small team, no streaming expertise: Consider batch or managed services
   Team familiar with Spark Streaming: Micro-batch
   Dedicated streaming engineers:       True streaming if latency requires it
 
 QUESTION 5: What is the data volume?
   < 1 GB/day:       Batch on a single machine (Pandas, not even Spark needed)
   1 GB – 1 TB/day:  Batch Spark or micro-batch Spark
-  > 1 TB/day:       Micro-batch or streaming depending on latency needs
-  > 10 TB/day:      Almost certainly micro-batch or streaming
+  > 1 TB/day:       Benchmark partitioning, processing time and cost
+  > 10 TB/day:      Distributed batch can also fit; capacity-plan the deadline
 
 PRACTICAL ROUTING TABLE:
   Finance report (daily revenue, costs):    BATCH
@@ -895,15 +935,14 @@ PRACTICAL ROUTING TABLE:
         <SubTitle>The Kappa architecture — why Lambda is falling out of favour</SubTitle>
 
         <Para>
-          The Lambda architecture (separate batch and streaming layers, merged
-          at serving) was the dominant pattern in 2015–2020. It has fallen out
-          of favour because maintaining two codebases for the same logic —
-          one in batch SQL and one in streaming Java/Scala — doubles the
-          engineering burden and introduces subtle correctness differences
-          between the two paths.
+          Lambda architecture uses separate batch and streaming paths merged at
+          serving. Maintaining two implementations of the same business logic can
+          increase engineering burden and create correctness differences. Kappa
+          and hybrid designs make different trade-offs; no one pattern is a
+          universal current standard.
         </Para>
 
-        <CodeBox label="Lambda vs Kappa vs the modern hybrid">{`LAMBDA ARCHITECTURE (2012–2020, now declining):
+        <CodeBox label="Lambda vs Kappa vs the modern hybrid">{`LAMBDA ARCHITECTURE:
   Source → Batch Layer (Spark, nightly) → Batch views (accurate, slow)
          → Speed Layer (Storm/Flink)    → Real-time views (fast, approximate)
                                          ↓
@@ -911,21 +950,22 @@ PRACTICAL ROUTING TABLE:
   Problems: two codebases doing the same logic, subtle batch/stream result
   differences, operational complexity of maintaining two stacks.
 
-KAPPA ARCHITECTURE (2014–present, now dominant):
+KAPPA ARCHITECTURE:
   Source → Kafka (persistent event log, replayed for reprocessing)
          → Single streaming pipeline (Flink or Spark Streaming)
          → Serving layer (no separate batch layer)
-  Reprocessing: replay Kafka from the beginning with a new consumer group.
-  Benefits: single codebase, one source of truth, natural reprocessing.
-  Limitation: requires Kafka to retain data long enough for full
-  reprocessing (expensive at high data volumes).
+  Reprocessing: replay retained history into an isolated destination, then
+  reconcile and publish. A new consumer group alone does not reset sink state.
+  Benefits: one main processing path; source-log replay can aid recovery.
+  Limitations: retention, schema evolution, state rebuild and replay cost.
 
-MODERN HYBRID (2022–present, most practical):
+HYBRID:
   Source → Kafka (days of retention for streaming)
          → S3/ADLS (years of retention as Parquet, Delta Lake)
   Streaming path: Kafka → Flink/Spark Streaming → real-time sink (low latency)
   Batch path:     S3 → Spark batch → warehouse (historical accuracy, bulk)
-  Both write to the same Delta Lake tables (upserts reconcile any differences)`}</CodeBox>
+  Shared tables are possible, but require compatible transactions, stable keys,
+  explicit conflict/version rules and reconciliation; upsert alone is not enough.`}</CodeBox>
       </section>
 
       <Divider />
@@ -938,23 +978,23 @@ MODERN HYBRID (2022–present, most practical):
         {[
           {
             wrong: '"Spark Structured Streaming is true streaming, the same way Flink is"',
-            right: 'Part 04 is explicit that Spark Structured Streaming is micro-batch under the hood — it collects records per trigger interval and processes each interval as a bounded Spark job. Only Apache Flink (and Kafka Streams) does genuine record-by-record processing with no batch boundary at all.',
+            right: 'Spark Structured Streaming uses micro-batches by default, with persistent state across triggers. Its experimental continuous mode has different limitations and guarantees. Flink and Kafka Streams are examples of record-oriented processors; buffering, checkpoints and windows still exist.',
           },
           {
             wrong: '"A more real-time architecture is always a better architecture"',
-            right: 'Part 01 and Part 07 both push back on this directly — streaming adds real operational complexity, cost, and correctness challenges (watermarks, out-of-order events, state management) that only pay for themselves when a genuine business action depends on sub-minute latency. Otherwise it\'s pure overhead over a simpler batch or micro-batch pipeline.',
+            right: 'Part 01 and Part 07 compare operational complexity, cost and correctness challenges such as watermarks, ordering and state. A genuine business need, integration requirement or existing platform can justify streaming; benchmark rather than assuming it is always better.',
           },
           {
             wrong: '"If data can arrive a few hours late, a large enough watermark solves it"',
-            right: 'Part 06\'s decision tree is specific about where watermarks stop being the right tool — holding windows open for hours to accommodate late data is expensive in memory and state, and batch with a correction run handles genuinely late data (mobile-offline, partner delays) far more cheaply than an oversized watermark would.',
+            right: 'A watermark is a policy for event-time progress, not proof of completeness. Longer thresholds can increase state, whose cost depends on the number of keys and windows. Measure the workload and plan a correction path for events beyond the policy.',
           },
           {
             wrong: '"Using processing time instead of event time for windowing is a minor implementation detail"',
-            right: 'Part 03\'s event-time section and this lesson\'s Error Library both treat this as a correctness bug, not a style choice — windowing on processing time silently miscounts events that arrived late relative to when they actually happened, which is exactly the kind of error that goes unnoticed until someone reconciles against a known-correct total.',
+            right: 'If a metric is defined by when the event occurred, using processing time can assign a late event to the wrong window. Compare against a reconciled total and validate timestamps. Processing time can still be the right choice for a metric explicitly defined by processing activity.',
           },
           {
             wrong: '"The Lambda architecture (separate batch and streaming layers) is still the standard way to get both speed and accuracy"',
-            right: 'Part 07 is explicit that Lambda has fallen out of favor specifically because it requires maintaining the same business logic twice, in two different languages, with subtle correctness drift between them — the Kappa architecture and the modern hybrid (both writing to the same Delta Lake tables) are what most platforms use today instead.',
+            right: 'Separate paths can increase duplicated logic and reconciliation work. Kappa and hybrid designs are alternatives, but their replay, retention, state and shared-table conflicts also need design. Choose based on requirements rather than assuming one pattern is universal.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1008,10 +1048,10 @@ MODERN HYBRID (2022–present, most practical):
           <Para>
             Decision: <strong>Batch, daily at 4 AM.</strong> Exact financial data
             requires all transactions to have settled before processing. A 4 AM run
-            gives 4 hours for any late-arriving transactions to appear in the source
-            before the report is needed at 7 AM. Streaming would add complexity
-            without helping — finance does not act on real-time P&amp;L, only on
-            the final daily figure.
+            gives up to 4 hours after midnight for transactions to appear before
+            extraction. It does not ensure bank settlement is complete: verify
+            source cutoffs and reconciliation, alert if inputs are missing and
+            publish a provisional report or agreed correction when necessary.
           </Para>
 
           <Para>
@@ -1022,12 +1062,13 @@ MODERN HYBRID (2022–present, most practical):
           </Para>
 
           <Para>
-            Decision: <strong>Micro-batch, 5-minute trigger.</strong> 5-minute latency
-            is perfectly adequate for a manager responding to operational issues.
+            Decision: <strong>Consider micro-batch.</strong> A 5-minute trigger
+            alone does not guarantee a 5-minute refresh or event-to-visible SLA.
             A Spark Structured Streaming job reads from Kafka (where order events
             are published as they occur), aggregates the last 30 minutes of data
             every 5 minutes, and writes to a Delta table that the dashboard queries.
-            This is far simpler than true streaming and adequate for the use case.
+            Measure ingestion, processing and dashboard refresh; shorten the trigger
+            or use another model if the total misses the target.
           </Para>
 
           <Para>
@@ -1039,12 +1080,13 @@ MODERN HYBRID (2022–present, most practical):
 
           <Para>
             Decision: <strong>True streaming, Apache Flink.</strong> The 2-second
-            latency requirement eliminates both batch and micro-batch. Flink is chosen
-            over Spark Streaming because Flink's native event time processing and
-            sub-second latency per record meet the requirement. The Flink job consumes
+            latency requirement makes a record-oriented processor worth evaluating.
+            Flink is a candidate, but it does not guarantee a two-second decision.
+            The Flink job consumes
             from Kafka, computes a velocity score (transactions per card in last
             60 seconds), and publishes a fraud signal back to Kafka where the payment
-            service reads it before completing the transaction.
+            service reads it before completing the transaction. Test the complete
+            authorization path under peak load, including failure and timeout behavior.
           </Para>
 
           <Para>
@@ -1067,61 +1109,61 @@ MODERN HYBRID (2022–present, most practical):
         {[
           {
             q: 'Q1. What is the difference between batch processing and stream processing? When would you choose each?',
-            a: `Batch processing collects a bounded set of data and processes it all in one pipeline execution on a schedule. The pipeline starts, processes all data in scope, writes results, and exits. It runs daily, hourly, or at some fixed interval. All data for a time window is available when the pipeline runs, making aggregations exact and reprocessing trivial.
+            a: `Batch processing collects a bounded set of data and processes it in one execution, often on a schedule. The pipeline starts, processes its defined scope, writes results, and exits. Boundedness makes input inspection easier, but data may still arrive late; exact reports need reconciliation, and reruns need reproducible inputs and safe writes.
 
-Stream processing processes each event continuously as it arrives, with no concept of a run boundary. The pipeline is always running, consuming events from a stream source like Kafka and producing outputs with latency measured in milliseconds to seconds.
+Stream processing handles an ongoing sequence of events, often using a long-running job and a source like Kafka. Record-oriented engines can process events without a micro-batch boundary, while streaming APIs can also use micro-batches. Latency can be milliseconds or seconds but must be measured.
 
-I choose batch when the latency requirement can be measured in minutes to hours, the transformation involves complex multi-pass logic or large lookups, correctness is more important than recency, or the team does not have streaming expertise. The vast majority of analytical workloads — finance reports, daily aggregates, warehouse loads, customer segmentation — are best served by batch.
+I consider batch when the freshness requirement permits it, transformations are naturally bounded, or the team can operate it more reliably. Finance reports, daily aggregates, warehouse loads and customer segmentation are common candidates; a streaming result can also be correct with an appropriate policy.
 
-I choose streaming only when the latency requirement is genuinely below what batch can provide — typically when the latency must be under a few minutes and a business action depends on it. Real-time fraud detection, live delivery tracking, and operational alerts that must fire within seconds are use cases that require streaming. The higher operational complexity, infrastructure cost, and correctness challenges of streaming are only justified when the latency requirement is real.
+I consider streaming for low-latency fraud signals, live tracking and operational alerts, or when an existing event-driven platform fits the integration. Evaluate end-to-end delay, reliability, expertise and actual costs; an event processor alone cannot guarantee an authorization decision.
 
-A common mistake is choosing streaming because it sounds more technically impressive. Always ask: what decision or action requires low latency? If the answer is a dashboard that humans look at once every few minutes, micro-batch with a 5-minute interval serves the need at a fraction of the complexity.`,
+A common mistake is choosing streaming merely because it sounds impressive. Ask what decision needs fresh data. For a dashboard viewed every few minutes, compare a frequent batch, micro-batch and existing stream, including ingestion, processing and refresh time.`,
           },
           {
             q: 'Q2. What is micro-batch and how does Spark Structured Streaming implement it?',
-            a: `Micro-batch is batch processing applied to very short time intervals — typically 30 seconds to 15 minutes. Instead of running once per day, the pipeline runs every N minutes, processing only the data that arrived since the last run. The result is lower latency than daily batch while retaining most of the operational simplicity of batch processing.
+            a: `Micro-batch repeatedly processes bounded ranges, often at intervals such as 30 seconds to 15 minutes. Compared with a daily batch, more frequent triggers can improve freshness, but backlog, rate limits, scheduling and persistent state still matter.
 
-Spark Structured Streaming uses micro-batch execution by default. At each trigger interval, Spark checks for new data in the source (typically Kafka offsets or new files in S3), collects all records that arrived since the last trigger, processes them as a single bounded Spark batch job, writes results to the sink, commits offsets, and waits for the next trigger.
+Spark Structured Streaming uses micro-batch execution by default. At each trigger it plans a bounded range of available source data, processes the range, writes results and records progress in its checkpoint. Source rate limits can leave records for later batches; Spark's Kafka source does not commit offsets to Kafka.
 
 This means Spark Structured Streaming is not true record-by-record streaming even though it uses streaming APIs. It is effectively a very frequent batch job with persistent state managed across triggers via checkpointing. The checkpointLocation option tells Spark where to store this state — it records the last committed offset, intermediate aggregation state, and metadata needed to resume if the job restarts.
 
-The trigger interval controls the latency. A 30-second trigger gives roughly 30–60 seconds of latency (trigger interval plus processing time). A 5-minute trigger gives 5–10 minutes of latency. The minimum practical trigger interval for Spark is about 1 second — below that, the overhead of starting and finishing a Spark job exceeds the processing time.
+The trigger interval influences scheduling but does not guarantee end-to-end latency. For example, a 30-second interval adds a variable wait up to the next trigger under ideal conditions, plus ingestion, processing and serving delays; backlog, retries or an overrun can add more. Benchmark the actual workload.
 
-True record-by-record streaming with sub-second latency requires Apache Flink, which processes each event independently without waiting for a batch boundary. Flink is more complex to operate but achieves latencies of 10–200 milliseconds end-to-end.`,
+Flink and Kafka Streams are examples of record-oriented processing. Spark also offers experimental continuous processing with restricted operations and at-least-once guarantees. None of these guarantees a particular end-to-end latency without a measured deployment.`,
           },
           {
             q: 'Q3. What is a watermark in stream processing and why is it needed?',
-            a: `A watermark is a mechanism that tells a streaming system when it is safe to close a time window and produce a final result, even though late events might theoretically still arrive.
+            a: `A watermark represents an engine's estimate or policy for event-time progress. It can determine when eligible state is cleaned up or results are finalized, but it does not prove that earlier events can no longer arrive.
 
 The need for watermarks arises from the gap between event time and processing time. Events do not always arrive at the stream processor in the order they occurred. A GPS event timestamped at 11:58 PM might arrive at the Kafka consumer at 12:03 AM due to network delays, mobile app buffering, or system load. If a streaming pipeline is computing hourly revenue and the 11:00 PM to 12:00 AM window receives this event 3 minutes after midnight, should the window reopen and produce an updated result? Or should it have already been finalised?
 
-A watermark answers this question by specifying the maximum expected data lateness. With a 5-minute watermark, the streaming system tracks the maximum event time it has seen, subtracts 5 minutes, and uses that as the watermark. A window is safe to finalise when the watermark has advanced past the window's end time — meaning the system believes it has seen all events up to the watermark time.
+A Spark query with a 5-minute delay threshold derives a watermark from observed event-time progress. Once it passes a window's end, the window can be eligible for final output and state cleanup, subject to the query and output mode. The event can still arrive afterward, so finality is relative to the policy.
 
-Mathematically: watermark = max(event_time_seen) - allowed_lateness. Any event that arrives with an event time older than the current watermark is considered "too late" and is either dropped or handled by a separate late data mechanism depending on the framework configuration.
+For a simplified single-input Spark example: watermark ≈ max(event_time_seen) - delay_threshold. The actual watermark may lag further because progress is coordinated. Spark guarantees records less late than the threshold are not dropped for supported watermark operations; more-delayed records may or may not be processed. Other engines and multiple-input policies differ.
 
-The watermark involves a fundamental trade-off: a smaller allowed lateness means windows close sooner and produce results faster, but late events beyond the watermark are dropped, making results less complete. A larger allowed lateness produces more complete results but adds latency because windows stay open longer. The correct watermark depends on empirically measuring the 99th percentile data lateness for the specific data source.`,
+The trade-off: a shorter delay can reduce retained state but increase excluded late events; a longer delay can retain more state and delay final output. Measure lateness distribution and state, choose a business policy and reconcile arrivals beyond it. If event time stops advancing, wall-clock waiting alone may not advance the watermark.`,
           },
           {
             q: 'Q4. How do you handle late-arriving data differently in batch vs streaming pipelines?',
             a: `The approaches are fundamentally different because the two models have different mechanisms available.
 
-In batch processing, late-arriving data is handled by running the pipeline with a delay and optionally running correction batches. The daily pipeline for March 17 runs at 6 AM on March 18, giving 6 hours for any late transactions to arrive in the source before the pipeline reads them. Events that were genuinely delayed by minutes or hours after midnight are included naturally because the batch window has not closed yet. For data that might arrive even later — a partner sending a reconciliation file 48 hours after the fact — you run a correction batch that reprocesses the date range with all newly arrived data. Because the pipeline uses upsert semantics, re-running it produces the correct final result without creating duplicates.
+In batch processing, late-arriving data can be handled by running with a delay and running correction batches. The March 17 pipeline starting at 6 AM on March 18 allows up to 6 hours after midnight for arrivals before extraction. A partner file arriving 48 hours later requires a correction or reconciliation. Stable keys, appropriate version ordering and safe writes are necessary for replay; upsert alone does not prove completeness.
 
-In streaming processing, late-arriving data is handled with watermarks and allowed lateness configuration. You specify how long the streaming system will wait before closing a window — if the allowed lateness is 10 minutes, the system will accept events timestamped up to 10 minutes before the current watermark. Events that arrive later than the watermark threshold are handled differently depending on configuration: in Spark Structured Streaming's append output mode they are silently dropped, in update mode the window result is updated when late data arrives, and in complete mode all windows are always recomputed.
+In Spark Structured Streaming, a 10-minute delay threshold is subtracted from observed event-time progress; it is not another 10 minutes behind the watermark. Append mode emits eligible final window rows, update mode emits changed rows while state is retained, and complete mode emits the whole result table and does not evict aggregate state using the watermark. Late-event behavior depends on the operation, progress and state; a direct Delta streaming sink requires append or complete, not update.
 
-The practical recommendation: if your data can be significantly late (hours or days late due to offline mobile apps, partner delays, or manual uploads), do not try to handle this with streaming watermarks. The memory cost of keeping windows open for hours is prohibitive and the operational complexity is high. Use micro-batch with overlap windows for lateness under 30 minutes, and batch with correction runs for lateness measured in hours or days.`,
+For data delayed by hours or days, assess state size and the business correction policy. Streaming and micro-batch can be combined with a batch reconciliation path. An overlap is bounded, and replay-safe upserts need stable keys and version rules; neither makes arbitrarily late records automatically complete.`,
           },
           {
             q: 'Q5. Your team is building a new feature: the operations dashboard should show the last 15 minutes of delivery cancellation rates per store, updated every 2 minutes. What processing model would you use and why?',
-            a: `This use case calls for micro-batch processing, not true streaming.
+            a: `Micro-batch is a candidate for this use case; compare it with a suitable existing stream or frequent scheduled batch.
 
-The latency requirement is 2-minute refresh, which is well within micro-batch's capabilities. A Spark Structured Streaming job with a 2-minute trigger interval would process all delivery events that arrived in the last 2 minutes, aggregate cancellation rates per store over a 15-minute sliding window, and write the results to a Delta table that the dashboard queries. The end-to-end latency from a cancellation event to it appearing on the dashboard would be approximately 2–3 minutes, well within the 2-minute refresh target.
+The dashboard refresh target is every 2 minutes; that is not necessarily a 2-minute event-to-visible SLA. A Spark Structured Streaming job can aggregate 15-minute windows per store, but a 2-minute trigger alone cannot ensure the target after ingestion, processing and dashboard refresh. Measure and budget each component; select a shorter trigger or another design if required.
 
-I would specifically not use true streaming (Flink) for this use case because: 2-minute latency does not require record-by-record processing, Spark Structured Streaming is more familiar to most data engineering teams and much simpler to operate, and the cost of an always-on Flink cluster for a dashboard refresh is harder to justify than a Spark cluster that runs light micro-batch jobs.
+I would compare team experience and total costs rather than assuming either Spark or Flink is always simpler or cheaper. A shared, already-running streaming service might be economical; a lightweight scheduled batch may also meet the requirement.
 
-The implementation would use a 15-minute sliding window with event time: groupBy window("event_time", "15 minutes", "2 minutes") to get overlapping windows that slide every 2 minutes. A watermark of 3 minutes handles late events. The output mode would be update so the dashboard gets fresh results on every trigger without recomputing the complete history.
+One implementation uses window("event_time", "15 minutes", "2 minutes") for overlapping event-time windows. Choose a watermark from measured lateness and correction requirements. Update mode emits changed aggregates; writing them to Delta requires a replay-safe foreachBatch MERGE keyed by store and window, not a direct update-mode Delta sink. A direct append sink instead waits for final windows.
 
-The one thing I would add is a data quality check: alert if the number of delivery events in the last 2-minute batch falls below a threshold — say, fewer than 10 events per active store — which would indicate the source pipeline (delivery events flowing into Kafka) has stalled rather than genuinely having a quiet period.`,
+Add freshness, source heartbeat, lag and volume monitoring. A low event count alone cannot distinguish a stalled source from a genuinely quiet period; calibrate alerts to historical activity and confirm with a heartbeat.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1148,15 +1190,15 @@ The one thing I would add is a data quality check: alert if the number of delive
         {[
           {
             q: 'Defaulting to Kafka + Flink for a dashboard that only needs to refresh every few minutes',
-            a: 'Part 07\'s Question 1 and this lesson\'s Real World scenario both make the same point with FreshCart\'s operations dashboard: a 5-minute micro-batch trigger meets the actual latency need at a fraction of the operational complexity and cost of an always-on streaming cluster.',
+            a: 'Part 07 and the FreshCart scenario ask for the actual freshness target first. Compare a frequent batch or micro-batch with existing streaming infrastructure; a 5-minute trigger alone does not establish a 5-minute SLA or prove lower cost.',
           },
           {
             q: 'Windowing a streaming aggregation on Kafka\'s message arrival timestamp instead of the event\'s own timestamp field',
-            a: 'Part 03\'s event-time section and this lesson\'s Error Library are explicit that this silently double-counts or misattributes events that arrived late relative to when they actually happened — always window on event_time from the payload, never on processing time.',
+            a: 'For a metric defined by when the event occurred, using arrival or processing time can place a late event in the wrong window. Select the timestamp for the business question; processing time may be appropriate for operational metrics.',
           },
           {
             q: 'Using a very large watermark to "solve" data that can be hours late',
-            a: 'Part 06\'s decision tree draws the line precisely: a 1-hour watermark on 1-minute windows means holding 60 windows open in memory at once. Data that\'s genuinely hours late belongs to batch with a correction run, not an oversized streaming watermark.',
+            a: 'Part 06 explains that retained windows and keys drive state costs. An hour of delay on one-minute tumbling windows may retain roughly 60 windows per key plus overhead; measure the workload and plan a correction path for later arrivals.',
           },
           {
             q: 'Using NOW() or CURRENT_TIMESTAMP inside a batch pipeline\'s extraction query instead of a fixed run_date parameter',
@@ -1184,8 +1226,8 @@ The one thing I would add is a data quality check: alert if the number of delive
         {[
           {
             error: `Spark Structured Streaming job: StreamingQueryException — query failed on batch 47 due to checkpoint incompatibility after upgrading Spark version`,
-            cause: 'Spark Structured Streaming checkpoints are tied to the Spark version and query plan. Upgrading Spark or changing the streaming query (adding a column, changing a filter) can make the existing checkpoint incompatible. Spark detects the schema mismatch between the saved checkpoint state and the new query plan and fails the stream rather than silently producing wrong results.',
-            fix: 'Delete the checkpoint directory and restart the stream from scratch: remove the checkpointLocation directory in S3/ADLS and restart the job with the new Spark version. The stream will begin consuming from the latest Kafka offsets (or from the beginning if you set startingOffsets to earliest for a backfill). Accept that you will miss events between the last checkpoint and now, or replay those events from Kafka by setting the consumer offset manually. After any Spark upgrade, always test streaming job restarts in a staging environment before production.',
+            cause: 'Some Spark upgrades and query changes are incompatible with existing state or checkpoint metadata; other changes are supported. Compatibility depends on Spark version, source, sink and the specific stateful operation. Check the actual exception and the version-specific recovery documentation.',
+            fix: 'Do not delete the checkpoint as a first step. Preserve it and the destination, inspect the exception, and test the supported upgrade or rollback path in staging. If a new checkpoint is genuinely required, plan explicit source offsets, retention, state rebuild, isolated or replay-safe output, reconciliation and cutover before starting. startingOffsets applies to a new query, not one resuming from an existing checkpoint.',
           },
           {
             error: `Kafka consumer lag grows continuously — streaming pipeline cannot keep up with the incoming event rate`,
@@ -1194,18 +1236,18 @@ The one thing I would add is a data quality check: alert if the number of delive
           },
           {
             error: `Streaming aggregation produces incorrect counts — the same event is counted in two different time windows`,
-            cause: 'Events are being double-counted because event time and processing time differ and the window boundary is being evaluated against processing time instead of event time. This happens when the streaming pipeline uses the wrong timestamp column for windowing — for example, using Kafka\'s message arrival timestamp (processing time) instead of the event\'s own timestamp field (event time).',
-            fix: 'Ensure windowing always uses event time, not processing time. In Spark Structured Streaming: .withWatermark("event_time", "5 minutes").groupBy(window("event_time", "1 hour"), "store_id"). The event_time column must be the timestamp from the event payload, not the Kafka record timestamp (which is when Kafka received it, not when the event occurred). Verify by logging both timestamps for a sample of events and confirming they match your expectations.',
+            cause: 'A timestamp that does not match the metric definition can place an event in the wrong window. Duplicate inputs or replay can cause double-counting; sliding windows can intentionally include one event in multiple windows. Kafka record timestamps may be producer or broker assigned depending on topic configuration, and are not necessarily processing time.',
+            fix: 'For a metric defined by occurrence time, validate the payload event_time and time zone, then use .withWatermark("event_time", "5 minutes").groupBy(window("event_time", "1 hour"), "store_id"). Check stable event IDs and replay policy separately, and inspect the configured window type and source timestamp semantics.',
           },
           {
             error: `Batch pipeline reprocessing a historical date range produces different results than the original run for the same date`,
             cause: 'The pipeline uses a relative time window ("last 24 hours") or calls NOW() or CURRENT_TIMESTAMP at runtime, making the extraction window different depending on when the pipeline runs. A rerun on March 20 for "March 17 data" using WHERE created_at >= NOW() - INTERVAL \'3 days\' actually captures a different time range than the original run on March 18 using the same expression.',
-            fix: 'Always parameterise pipelines with a fixed run_date: python pipeline.py --date 2026-03-17. Compute all time boundaries from this fixed parameter: start_ts = datetime(2026, 3, 17, 0, 0, 0, tzinfo=UTC), end_ts = start_ts + timedelta(days=1). Never use NOW() or CURRENT_DATE in the extraction query — these make the pipeline non-idempotent. This ensures that running the pipeline for 2026-03-17 on any date always produces the same result.',
+            fix: 'Parameterise reproducible historical windows with a fixed run_date: python pipeline.py --date 2026-03-17. Compute half-open time boundaries from the parameter and explicit time zone. Fixed boundaries do not freeze mutable source data or transformation versions: retain snapshots/version information and define how late data and corrections affect reruns.',
           },
           {
             error: `StreamingQueryException: Detected a data loss condition — Kafka offsets are no longer available (offsets have been deleted from Kafka)`,
             cause: 'The streaming job was paused or stopped for longer than Kafka\'s configured log retention period. Kafka deleted the old log segments to free disk space. When the job restarted, it tried to resume from the saved checkpoint offset, but those messages no longer exist in Kafka.',
-            fix: 'Immediate: delete the checkpoint and restart from the latest offset (accepting that events during the downtime are lost) or from scratch (triggering a backfill from S3 if available). Long-term: increase Kafka topic retention to accommodate your longest expected downtime. Configure retention.bytes and retention.ms: a log.retention.hours=168 (7 days) gives a week to recover a stopped job. Also set consumer group offset monitoring to alert when a group is inactive for more than N hours — catching this before Kafka deletes the offsets.',
+            fix: 'Preserve the checkpoint and determine the exact missing offset ranges. Recover from an authoritative archive if available, then plan an isolated replay, deduplication and reconciliation; starting at latest intentionally skips data and needs explicit approval. Retention time, size limits and compaction can all affect availability. Monitor source offsets, checkpoint progress, lag and retention headroom; Spark tracks Kafka progress in its checkpoint, not a committed Kafka consumer-group offset.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1257,19 +1299,56 @@ print(f"event_window_after_replay={len(window)}")`}</WorkshopCode>
         <WorkshopAnswer>
           <p>The worst-case sum is 37 seconds. Reduce a measured component or revise the target with the consumer. Observe event-to-visible delay, not just task duration. A batch or micro-batch schedule is not a latency guarantee, and one fast average does not establish a percentile target under load.</p>
         </WorkshopAnswer>
+        <h3>Practice: follow a checkpoint through a crash</h3>
+        <p>A five-minute micro-batch reads the half-open interval [10:00, 10:05).
+          It successfully writes 100 orders, but the worker crashes before saving
+          the 10:05 checkpoint. On restart, the stored checkpoint is still 10:00.
+          What interval must run again? What must happen if one order has been
+          corrected since the original write? What happens to an order whose event
+          time was 10:02 but whose source transaction became visible at 10:15?</p>
+        <WorkshopAnswer>
+          <p>Retry [10:00, 10:05); do not advance to [10:05, 10:10) just because
+            wall-clock time moved on. The first 100 writes may already be visible,
+            so use stable identities and replay-safe destination writes. Define
+            ordering with a source version or another reliable change position so
+            an older replay cannot overwrite a newer correction. If the checkpoint
+            and output are in the same transactional system, commit them together
+            where supported; otherwise account for the crash gap explicitly.</p>
+          <p>The late-committing 10:02 order can be absent from the first source
+            read. Replaying only after a failure does not guarantee its discovery;
+            a bounded overlap can help but has limits. Use source change positions
+            where appropriate, plus reconciliation and a defined correction path.
+            Monitor both processing progress and the age of data visible to users.</p>
+        </WorkshopAnswer>
+        <h3>Practice: commit a Kafka poll safely</h3>
+        <p>A poll returns offsets 10 and 11 for one partition. The sink accepts
+          offset 10, but writing offset 11 fails. The application previously
+          committed offset 10, meaning 10 is the next record to consume. What
+          may be replayed, and why is calling poll again without a seek unsafe?</p>
+        <WorkshopAnswer>
+          <p>Do not commit the polled position past 11 after the failed write.
+            Restart from the committed position, or explicitly seek to the
+            appropriate unprocessed offset, while handling partition ownership.
+            Offset 10 may be delivered again even though its write succeeded, so
+            the destination must handle the duplicate. A consumer's in-memory
+            position has already advanced after poll; a new poll does not
+            automatically return the failed record. Real consumers must also
+            handle rebalances and processing that exceeds the poll interval.</p>
+        </WorkshopAnswer>
+        <p>Official references: <a href="https://spark.apache.org/docs/3.5.8/structured-streaming-programming-guide.html">Spark Structured Streaming programming guide</a>, <a href="https://spark.apache.org/docs/3.5.8/structured-streaming-kafka-integration.html">Spark Kafka integration</a>, <a href="https://docs.delta.io/latest/delta-streaming.html">Delta streaming reads and writes</a>, and <a href="https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html">Kafka consumer offset management</a>. Verify the documentation for your deployed versions and connector.</p>
         <p>Further study: <a href="/learn/data-engineering/streaming-data">state, event time and streaming recovery</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Batch processing runs on a schedule, processes bounded data, exits, and waits for the next scheduled interval. It is simple, correct, cheap, and the right default for the majority of data engineering workloads. Choose batch unless there is a specific latency requirement that batch cannot meet.',
-        'Streaming processing handles each event continuously as it arrives with no run boundary. It is always running, has millisecond-to-second latency, but is significantly more complex and expensive to operate. Choose streaming only when the latency requirement is genuinely below what micro-batch can provide.',
-        'Micro-batch is batch processing at short intervals (30 seconds to 15 minutes). Spark Structured Streaming is micro-batch under the hood — it collects records per trigger interval and processes them as bounded Spark jobs. Most "real-time" dashboard use cases are best served by micro-batch.',
-        'Event time is when the event happened (the timestamp in the event payload). Processing time is when the pipeline processed it. Always use event time for business metrics — processing time produces wrong results when events arrive late or out of order.',
-        'Watermarks tell a streaming system when to close a time window despite possible late arrivals. watermark = max_event_time_seen - allowed_lateness. Smaller allowed lateness = lower latency but late events are dropped. Larger allowed lateness = more complete results but higher latency.',
-        'Late data handling: in batch, run the pipeline with a delay and optionally run correction batches (upserts handle re-processing cleanly). In micro-batch, use overlapping windows plus upserts. In streaming, use watermarks and allowed lateness. If data can be hours late, do not use streaming — use batch with correction.',
-        'The decision framework: latency < 1s → true streaming (Flink); 1s–15min → micro-batch (Spark Structured Streaming); > 15min → batch. Always ask what business decision requires this latency before choosing streaming.',
-        'Spark Structured Streaming is micro-batch, not true streaming. Apache Flink is true record-by-record streaming. For sub-second latency requirements, only Flink (or Kafka Streams) qualifies. For 1-minute or slower latency, Spark Structured Streaming is simpler and adequate.',
-        'Lambda architecture (separate batch and streaming layers merged at serving) is declining because it requires two codebases for the same logic. The Kappa architecture (single streaming pipeline, replay Kafka for reprocessing) and the modern hybrid (streaming + batch writing to the same Delta Lake tables) are the current standards.',
+        'Batch processes bounded data, often on a schedule. It can simplify inspection and reruns, but completeness, input versions and replay safety still need explicit design.',
+        'Streaming processes an ongoing event sequence; record-oriented processing can have low latency, but actual delay, cost and complexity depend on the complete deployment.',
+        'Micro-batch processes bounded ranges repeatedly. Spark Structured Streaming uses it by default and maintains progress and state across triggers; a trigger interval is not a freshness guarantee.',
+        'Event time describes when an event happened; processing time describes when the processor handled it. Choose the clock that matches the metric, and validate timestamps and time zones.',
+        'A watermark estimates event-time progress rather than proving completeness. A simplified Spark watermark is approximately maximum observed event time minus a delay threshold; late-record and state behavior depend on the operation.',
+        'Batch, micro-batch and streaming all need late-data and correction policies. Overlap and version-aware upserts can support replay, but cannot capture arbitrarily late commits without reconciliation.',
+        'Choose processing models by measured end-to-end freshness, recovery, workload, expertise and cost; there is no universal latency threshold that selects an engine.',
+        'Spark Structured Streaming normally uses micro-batches and also has an experimental continuous mode. Flink and Kafka Streams are record-oriented alternatives; benchmark any candidate against the actual SLA.',
+        'Lambda, Kappa and hybrid architectures offer different trade-offs. Replay needs retained inputs, state recovery, safe output and reconciliation; shared tables need explicit conflict rules.',
         'Mature data platforms use all three models simultaneously: batch for finance reports, micro-batch for operations dashboards, streaming for fraud detection. The skill is matching the model to the latency requirement — not picking one model for everything.',
       ]} />
 
@@ -1280,7 +1359,8 @@ print(f"event_window_after_replay={len(window)}")`}</WorkshopCode>
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 25 covers ETL and ELT — why ETL dominated for 30 years, why modern lakehouses shifted to ELT, and the specific situations where transforming before loading is still the right answer.
+          Lesson 22 explores streaming data, producers, consumers, offsets and
+          consumer groups before later lessons examine ETL and ELT.
         </p>
         <Link href="/learn/data-engineering/streaming-data" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>Lesson 22 → Streaming Data — What It Is and How It Works</Link>
       </div>
