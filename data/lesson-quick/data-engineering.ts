@@ -610,28 +610,28 @@ print("loaded ids", sorted(destination), "| next checkpoint", next_watermark)
   },
 
   [`${E}/change-data-capture`]: {
-    answer: 'Change data capture reads a database\'s write-ahead log to stream every committed insert, update and delete as an event. In PostgreSQL that means logical decoding (wal_level=logical) with a replication slot; Debezium reads it and publishes events to Kafka.',
+    answer: 'Configured change data capture (CDC) turns supported committed source changes into events. PostgreSQL logical decoding and Debezium can publish selected row changes to Kafka; available operations and before/after values depend on publications, table filters, source identity, connector settings, and snapshot mode.',
     points: [
-      'A replication slot keeps WAL until the consumer confirms it; a stalled consumer fills the disk.',
-      'Each event carries before and after images of the row.',
-      'The outbox pattern publishes domain events reliably alongside a transaction.',
+      'A logical slot can retain WAL and consume source disk; configured limits can invalidate the slot and require resynchronization.',
+      'Events carry an operation and key; full before/after values are not guaranteed and depend on source identity and connector settings.',
+      'The outbox pattern atomically stores business state and an event row; relays and consumers still need replay-safe handling.',
     ],
     example: {
-      label: 'A Debezium change event for an update (simplified)',
+      label: 'A simplified update event; before values depend on source settings',
       lang: 'json',
       code: `{
   "op": "u",
-  "before": { "order_id": 1003, "order_status": "Processing" },
+  "before": { "order_id": 1003 },
   "after":  { "order_id": 1003, "order_status": "Delivered" },
   "source": { "table": "orders", "lsn": 24023128 }
 }`,
       static: true,
     },
     check: {
-      question: 'What happens if a CDC consumer stops reading from a PostgreSQL replication slot?',
-      options: ['Nothing', 'The database keeps WAL for it, and disk usage grows', 'The slot is deleted automatically', 'Writes stop immediately'],
+      question: 'What can happen if a PostgreSQL logical replication slot stops advancing?',
+      options: ['Nothing; slots do not retain WAL', 'Required WAL can consume disk, or a configured limit can invalidate the slot', 'PostgreSQL always deletes the slot immediately', 'All source writes stop immediately'],
       answer: 1,
-      explanation: 'The slot pins WAL until it is consumed, so an abandoned slot can fill the disk.',
+      explanation: 'A logical slot retains WAL/resources needed for decoding, subject to server/provider limits. Monitor disk headroom and slot health; a limit can invalidate the slot and require a recovery plan.',
     },
   },
 
