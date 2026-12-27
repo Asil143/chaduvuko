@@ -561,7 +561,7 @@
  },
  "/learn/data-engineering/data-vault": {
   "kind": "text",
-  "text": "hub_customer: 9d5b3647a1be3490c275642d1f76a016\nsame key, messy input: True\nlink_order_customer: 9d46957e7cccf0a3ce2a06448415ec25"
+  "text": "same_source_same_key: True\ndifferent_sources_differ: True\nnull_differs_from_empty: True"
  },
  "/learn/data-engineering/databases-internals": {
   "kind": "table",

@@ -86,24 +86,28 @@ export default function DataVaultModule() {
       {/* ── Part 01 ───────────────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 01 — What Data Vault Is and Why It Exists" />
-        <SectionTitle>Data Vault 2.0 — Built for Auditability and Multi-Source Integration</SectionTitle>
+        <SectionTitle>Data Vault 2.0 — Designed for Multi-Source Integration and Traceability</SectionTitle>
 
         <Para>
           Data Vault is a data modelling methodology invented by Dan Linstedt in
           the early 2000s and formalised as version 2.0 in 2013. It was designed
-          for enterprise integration — loading data from multiple heterogeneous
-          source systems, adapting to frequent source schema changes without
-          remodelling, and producing a fully auditable historical record of every
-          fact ever loaded from every source.
+          for           enterprise integration — loading data from multiple heterogeneous
+          source systems, adapting the integration model to source change, and
+          retaining traceable history under explicit capture, correction,
+          access, and retention policies. A Data Vault design can support
+          auditability; it cannot prove that every source event was captured,
+          retained, or legally available.
         </Para>
 
         <Para>
           Data Vault is not a replacement for dimensional modelling. It occupies
-          a separate layer: the Raw Vault stores everything that arrived from
-          sources in a highly normalised, INSERT-only form. The Business Vault
-          applies business rules. The Information Mart (dimensional model) serves
-          analytical consumers. Data Vault is the integration layer between raw
-          ingestion and analytical delivery.
+          an integration approach commonly arranged in layers: a Raw Vault
+          records source-aligned keys, relationships, and descriptive payload;
+          a Business Vault may apply governed derivations; and information marts
+          shape data for consumers, often using dimensional models. The exact
+          layers, persistence choices, and append-only guarantees are design
+          decisions. Staging coverage, source retention, privacy controls, and
+          replayability determine what history can actually be reconstructed.
         </Para>
 
         <HighlightBox>
@@ -125,10 +129,13 @@ export default function DataVaultModule() {
         </HighlightBox>
 
         <Callout type="info">
-          Data Vault is dominant in financial services, insurance, government, and
-          regulated industries. It is rarely the right choice for a startup or
-          single-source analytical platform. Understanding it is essential for
-          interviews at banks, telecoms, and large enterprises.
+          Data Vault is used in some large, multi-source and governance-heavy
+          environments, but adoption varies by organization and implementation.
+          It is not a regulatory-compliance control by itself, and a startup or
+          single-source platform is not automatically a poor fit if its
+          requirements justify the model. Compare integration, query, delivery,
+          team, retention, and audit needs rather than assuming industry or
+          company size determines the answer.
         </Callout>
       </section>
 
@@ -140,39 +147,44 @@ export default function DataVaultModule() {
         <SectionTitle>Hubs, Links, and Satellites — The Building Blocks</SectionTitle>
 
         <Para>
-          Every table in a Raw Vault is exactly one of three types. Each has a
-          specific purpose, required columns, and strict rules. Violating these
-          rules breaks auditability and parallelism.
+          The core Raw Vault structures are Hubs, Links, and Satellites. Each
+          has a distinct modeling role, while specialized satellite patterns
+          (including effectivity and multi-active designs) add key and time
+          semantics for particular data shapes. Physical columns, constraints,
+          and loading behavior vary by platform and chosen standard.
         </Para>
 
         <Para>
           The three-way split is not arbitrary — it follows directly from the
           fact that a business entity has three parts that change at
-          completely different rates. The identifier itself (a customer ID,
-          an order ID) is essentially permanent: once a source system assigns
-          it, it doesn't change. Which other entities that identifier is
-          connected to changes occasionally, as business rules evolve — an
-          order gets reassigned to a different store, an employee moves
-          department. The descriptive detail attached to that identifier — a
-          customer's city, tier, or phone number — changes constantly, and
-          needs a full version history rather than a single current value.
+          different rates. The identifier itself (a customer ID,
+          an order ID) is usually treated as stable within its declared
+          source/business-key contract, but source corrections, reuse, and
+          namespace changes must be considered. Which other entities that identifier is
+          connected to may change as business rules evolve — an order can be
+          reassigned to a different store, or an employee can move department.
+          Descriptive detail attached to that identifier — a customer's city,
+          tier, or phone number — can change too. Whether to retain every
+          captured version, and for how long, is a history and governance
+          policy rather than an automatic guarantee of the model.
           Data Vault gives each of those three change rates its own table
-          type, so a change to one never forces a rewrite of the other two.
+          type, so an attribute change need not rewrite the key or relationship
+          structures; correction, deletion, and identity-resolution workflows
+          still need explicit treatment.
         </Para>
 
         <Para>
           Hubs isolate the identifier: a hub row records only that a business
           key exists, when it was first seen, and which source reported it —
           nothing about the entity itself. Links record the relationships
-          between business keys, kept separate specifically because those
-          relationships are what shifts as the business changes, without the
-          underlying keys themselves ever changing. Satellites absorb
-          everything else — the descriptive, contextual attributes that
-          genuinely do change over time. The three tables below spell out the
-          exact rules for each, but every rule traces back to this one idea:
-          keep what's permanent, what's relational, and what's descriptive in
-          three separate places, so each can be loaded and changed
-          independently of the other two.
+          between business keys, kept separate because relationships can
+          change while declared key identity remains stable under its
+          contract. Source corrections, reuse, and identity resolution can
+          still require explicit handling. Satellites commonly absorb
+          descriptive, contextual attributes that change over time. The three
+          structures below describe common roles; implementations vary. Each
+          structure should be designed to load independently where possible,
+          with shared keys, checks, and operational constraints made explicit.
         </Para>
 
         <SubSubTitle>Hub — records that a business key exists, nothing more</SubSubTitle>
@@ -180,49 +192,51 @@ export default function DataVaultModule() {
         <Para>
           The hub below is deliberately sparse, and that sparseness is the
           entire point. It shows two rows that might represent the very same
-          real customer, arriving under two different keys from two different
-          source systems — the hub doesn't try to resolve that here. Its only
-          job is recording that each key exists, when it was first seen, and
-          which source reported it; reconciling '4201938' with 'USR-42019'
-          happens two layers away, in the Business Vault (Part 05).
+          real customer, arriving under two different identifiers. Whether
+          those identifiers are source-local or enterprise-wide is an identity
+          contract, not something the hash can decide. The hub doesn't resolve
+          that identity by itself: it records the declared business key and
+          metadata; a governed mapping or same-as relationship can reconcile
+          '4201938' with 'USR-42019' later (Part 05).
         </Para>
 
-        <CodeBox label="Table type 1: HUB — rules and structure">{`Purpose:  Records the existence of a business concept.
-          Stores the unique business key from source systems.
-Rule:     ONLY contains the business key and metadata. No descriptive attributes.
-Columns:  hub_[entity]_hk   CHAR(32) PK   ← MD5 hash of business key
-          [entity]_bk       VARCHAR       ← the business key from source
-          load_dts          TIMESTAMPTZ   ← when first loaded (INSERT ONLY)
-          record_source     VARCHAR       ← which source system
+        <CodeBox label="Table type 1: HUB — rules and structure">{`        Purpose:  Records the existence of a declared business-key identity.
+        Rule:     Commonly stores a hash key, business key and load metadata; no
+                  descriptive payload belongs in the Hub.
+        Columns:  hub_[entity]_hk   BINARY or text  ← deterministic hash per contract
+                  [entity]_bk       VARCHAR         ← declared business key
+                  load_dts          TIMESTAMPTZ     ← when first loaded
+                  record_source     VARCHAR         ← source/capture provenance
 
 HUB_CUSTOMER:
-  hub_customer_hk         customer_bk  load_dts                  record_source
-  MD5('4201938')          '4201938'    2026-03-17 06:00 UTC      freshcart_orders_db
-  MD5('USR-42019')        'USR-42019'  2026-03-17 07:00 UTC      loyalty_app
-Note: these two may be the same real customer — resolved in Business Vault via SAL.
-The hub just records that each key was seen from its source.`}</CodeBox>
+  hub_customer_hk       customer_bk  load_dts                  record_source
+  SHA256(encode(...))   '4201938'    2026-03-17 06:00 UTC      freshcart_orders_db
+  SHA256(encode(...))   'USR-42019'  2026-03-17 07:00 UTC      loyalty_app
+
+The encoded input must follow one documented contract. For source-local keys,
+include the source namespace; for a governed enterprise key, use that key and
+reconcile source identifiers explicitly. Hashing alone cannot tell whether
+these rows identify one real customer.`}</CodeBox>
 
         <Para>
           Notice what's missing: no name, no email, no city. That absence is
-          the rule, not an oversight — the moment a hub carries a descriptive
-          attribute, loading it independently of whatever process supplies
-          that attribute is no longer possible, and the whole reason for
-          isolating identity falls apart.
+          those are payload attributes, normally placed in Satellites so they
+          can be captured and governed independently from identity. A
+          particular implementation may add technical metadata or specialized
+          structures, but putting mutable descriptive payload in a Hub changes
+          its purpose and update contract.
         </Para>
 
         <SubSubTitle>Link — records a relationship between two or more hubs</SubSubTitle>
 
         <Para>
-          A link exists because a relationship between two business keys is
-          not a permanent fact about either key — it's its own kind of
-          history. An order belongs to one customer today, but it's the
-          relationship itself, not the customer's identity, that a business
-          reorganisation or a same-as-link resolution might need to revise
-          later. If that relationship lived inside the hub or the satellite
-          instead, every change to it would mean rewriting rows that are
-          supposed to be immutable. The link below records the relationship
-          as its own fact, timestamped and sourced, independent of both hubs
-          it connects.
+          A link models a relationship between two or more business keys as
+          its own concept, distinct from either key. If a relationship ends
+          or is replaced, an effectivity satellite or another explicit
+          lifecycle model can record that fact without pretending the link
+          hash itself carries a business-valid interval. The link below records
+          a source-observed relationship and its load metadata, independent
+          of payload satellites attached to its hubs.
         </Para>
 
         <CodeBox label="Table type 2: LINK — rules and structure">{`Purpose:  Records the relationship between two or more entities.
@@ -234,58 +248,69 @@ Columns:  lnk_[rel]_hk       CHAR(32) PK   ← hash of combined hub HKs
           record_source      VARCHAR
 
 LNK_ORDER_CUSTOMER:
-  lnk_hk            hub_order_hk      hub_customer_hk    load_dts
-  MD5(hk1||hk2)     MD5('9284751')    MD5('4201938')     2026-03-17 ...`}</CodeBox>
+  lnk_hk              hub_order_hk        hub_customer_hk      load_dts
+  HASH(encode(...))   HK_freshcart_order HK_freshcart_customer 2026-03-17 ...`}</CodeBox>
 
         <Para>
-          Structurally a link looks almost like a hub — the same INSERT-only
-          discipline, the same absence of descriptive attributes — but its
+          Structurally a link resembles a hub in its separation from descriptive
+          payload, but its
           hash key is a composite, built from the hub keys it connects rather
           than a single business key. That composite is computable the
           instant both business keys are known, which is exactly what lets a
           link load in parallel with the hubs it references instead of
-          waiting on either one.
+          waiting for sequence allocation. This does not remove the need for
+          referential checks, uniqueness/concurrency controls, source
+          deduplication, or a load order where the chosen platform requires it.
         </Para>
 
-        <SubSubTitle>Satellite — descriptive attributes, one per source, full history</SubSubTitle>
+        <SubSubTitle>Satellite — payload history under a defined capture contract</SubSubTitle>
 
         <Para>
           Everything left over — everything that actually describes an
           entity rather than merely identifying it or connecting it to
-          something else — lives in a satellite, and it's deliberately the
-          only one of the three table types built to change. The example
-          below also shows the second satellite rule: one source, one
-          satellite, never merged, so that when two sources genuinely
-          disagree, both raw versions are still there to reconcile later
-          instead of one silently overwriting the other.
+          something else — is commonly modeled in a satellite. A common
+          pattern keeps source-specific payloads separate so each source's
+          captured changes remain distinguishable. Other splits may follow
+          rate of change, security, ownership, or payload shape. Simultaneous
+          valid values require a multi-active pattern with child-dependent
+          key columns.
         </Para>
 
-        <CodeBox label="Table type 3: SATELLITE — rules and structure">{`Purpose:  Stores descriptive attributes + full history of changes.
-Rule:     ONLY attributes from ONE source. If two sources describe the same
-          customer differently: TWO separate satellites, one per source.
-Columns:  hub_[entity]_hk   CHAR(32)      ← FK to parent hub (part of PK)
-          load_dts           TIMESTAMPTZ   ← when this version loaded (part of PK)
-          load_end_dts       TIMESTAMPTZ   ← when superseded (NULL = current)
-          hash_diff          CHAR(32)      ← hash of all attributes (change detect)
-          record_source      VARCHAR
-          [descriptive attributes]
+        <CodeBox label="Table type 3: SATELLITE — rules and structure">{`        Purpose:  Stores payload related to a Hub or Link under a defined history contract.
+        Pattern:  Often source-aligned; may also split payload by rate, security,
+                  ownership or other modeling needs. Use a child-dependent key for
+                  multi-active records.
+        Columns:  parent_hk          BINARY/text    ← parent Hub or Link key
+                  load_dts           TIMESTAMPTZ    ← when this version was loaded
+                  effective_from     TIMESTAMPTZ    ← optional business-effective time
+                  hashdiff           BINARY/text    ← deterministic payload fingerprint
+                  record_source      VARCHAR        ← source/capture provenance
+                  [payload attributes]
+                  end/current state may be stored or derived by the implementation
 
-SAT_CUSTOMER_ORDERS_DB (from orders database):
-  hub_customer_hk  load_dts          load_end_dts      city       tier
-  MD5('4201938')   2024-01-15 06:00  2026-02-01 06:00  Seattle  silver  ← expired
-  MD5('4201938')   2026-02-01 06:00  NULL              Austin  silver  ← current
+        SAT_CUSTOMER_ORDERS_DB (source-aligned illustrative satellite):
+          parent_hk  load_dts           effective_from  city     tier  record_source
+          HK...      2024-01-15 06:00   2024-01-15      Seattle  silver orders_db
+          HK...      2026-02-02 06:00   2026-02-01      Austin   silver orders_db
 
 SAT_CUSTOMER_LOYALTY_APP (from loyalty app — separate satellite):
-  hub_customer_hk  load_dts          city       loyalty_points
-  MD5('4201938')   2024-03-01 09:00  Seattle  4200`}</CodeBox>
-        <Output>{`TWO satellites for the same customer: both raw versions preserved for audit.`}</Output>
+          parent_hk  load_dts           effective_from  city     loyalty_points record_source
+          HK...      2024-03-01 09:00   NULL            Seattle  4200           loyalty_app
+
+        Load time and optional business-effective time answer different questions.
+        This sample does not imply the warehouse observed each source state on its
+        business-effective date.`}</CodeBox>
+                <Output>{`Source-aligned satellites can preserve captured source states.
+        They do not automatically reconcile identity, resolve conflicts, or guarantee
+        complete history unless capture and retention contracts provide it.`}</Output>
 
         <Para>
-          That last point is easy to underrate until it actually happens: two
-          sources reporting different values for the same customer is common,
-          and having preserved both independently — rather than merging them
-          at load time — is what makes an auditable reconciliation possible
-          at all in the Business Vault, instead of a guess.
+          Keeping competing source payloads distinct can make later comparison
+          and lineage clearer. It does not by itself establish which source is
+          authoritative, prove that the two keys describe the same entity, or
+          preserve a value the ingestion process never captured. Define
+          reconciliation, source ownership, correction, and retention rules
+          explicitly in downstream models and governance.
         </Para>
       </section>
 
@@ -294,74 +319,125 @@ SAT_CUSTOMER_LOYALTY_APP (from loyalty app — separate satellite):
       {/* ── Part 03 ───────────────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 03 — Hash Keys" />
-        <SectionTitle>Hash Keys — The Standard That Enables Parallel Loading</SectionTitle>
+        <SectionTitle>Hash Keys — Deterministic Identity and Parallel-Load Trade-offs</SectionTitle>
 
         <Para>
-          Hash keys are deterministic — computed entirely from the business key
-          string with no shared state, no sequence generator, no locks. Any
-          process that has the source business key can independently compute
-          the identical hash. This enables all hub, link, and satellite tables
-          to load in complete parallel from the same source data.
+          Hash keys are deterministic when every load uses the same canonical
+          inputs, encoding, algorithm, and output representation. They remove
+          sequence allocation as a dependency between processes, but do not
+          make every table load independent: source deduplication, uniqueness
+          enforcement, parent-key validation, transaction isolation, and
+          platform constraints still matter. A hash is a compact identifier,
+          not proof of identity, uniqueness, privacy, or collision impossibility.
         </Para>
 
         <SubSubTitle>The algorithm, normalisation, and NULL-handling rules</SubSubTitle>
-        <CodeBox label="Hash key standard — algorithm, normalisation, NULL handling">{`ALGORITHM: MD5 (128-bit) or SHA-256 (256-bit)
-  Choose one algorithm per vault — never mix within a vault.
-  Enterprise/regulated: SHA-256. General purpose: MD5.
+        <CodeBox label="Hash key standard — algorithm, normalisation, NULL handling">{`        ALGORITHM AND OUTPUT:
+          MD5 (128-bit), SHA-1 (160-bit), and SHA-256 (256-bit) are supported
+          by common implementations. Choose an algorithm and byte/text encoding
+          as part of the vault contract; changing them is a migration.
+          MD5/SHA-1 are not cryptographically collision-resistant. SHA-256 lowers
+          collision risk, but no hash proves that two inputs are the same entity.
+          A hash of a predictable ID is not anonymization; low-entropy values can
+          be guessed. Apply access, retention, and privacy controls to source keys.
 
-NORMALISATION (mandatory before hashing):
-  ALWAYS uppercase and trim: hash_key = MD5(UPPER(TRIM(business_key)))
-  'ST001', 'st001', ' ST001 ' must all produce the SAME hash.
-  Different source systems may deliver the same key with different casing.
+        CANONICALIZATION (business decision, not a universal rule):
+          Do not uppercase or trim by default. Apply only transformations the source
+          key contract says preserve identity. If case or whitespace is meaningful,
+          normalizing it merges distinct keys. Document Unicode normalization,
+          locale/case rules, type conversion, whitespace, and null semantics.
 
-COMPOSITE KEY (for links — hash of multiple hub HKs):
-  link_hk = MD5(hub_customer_hk || '||' || hub_order_hk)
-  Use '||' separator to prevent collision: ('abc','def') vs ('ab','cdef').
+        UNAMBIGUOUS COMPOSITE ENCODING:
+          Naive concatenation can collide before hashing:
+            ('ab', 'c') and ('a', 'bc') both become 'abc'.
+          A delimiter alone is unsafe if it can occur in values or NULL is ambiguous.
+          Use a specified length-prefix, escaped encoding, or canonical typed format.
+          Hash only after the tuple has an unambiguous canonical representation.
 
-NULL HANDLING:
-  Replace NULL with sentinel: COALESCE(UPPER(TRIM(customer_id)), 'N/A')
-  Ensures NULL from different sources produces the same hash.
+        IDENTITY SCOPE:
+          Source-local key: encode both source namespace and business key.
+          Enterprise-wide key: encode the governed enterprise key consistently.
+          Do not assume two sources' equal-looking values represent the same entity.
+          Hashing cannot perform entity resolution; model mappings/same-as relations.
 
-HASH DIFF (for satellites — change detection):
-  hash_diff = MD5(UPPER(TRIM(city)) || '||' || UPPER(TRIM(tier)) || '||' ...)
-  If hash_diff changes between loads: insert new satellite row.
-  If unchanged: skip (no new row needed).
-  NEVER include pipeline timestamps (ingested_at, load_dts) in hash_diff.`}</CodeBox>
+        NULL AND EMPTY:
+          Preserve distinctions required by the data contract. Do not silently map
+          NULL, empty string, 'N/A', or a literal sentinel to the same input.
+          Encode a presence/type marker or use a canonical typed serialization.
+
+        HASHDIFF (payload change detection):
+          Hash the ordered, versioned set of payload columns using the same safe
+          canonical encoding. NULL, empty, type, and normalization rules are explicit.
+          If the payload hash changes: load a new version according to the satellite
+          contract. If unchanged: a new version may be skipped.
+          Exclude load timestamps; include business-effective values only when they
+          are payload and the chosen change-detection semantics require them.
+          Version the hashdiff definition when columns or canonicalization change.`}</CodeBox>
 
         <SubSubTitle>The Python reference implementation</SubSubTitle>
-        <CodeBox label="Python implementation of hub, link, and satellite hashing">{`import hashlib
+        <CodeBox label="Python reference — typed canonical encoding and namespaced identity">{`import hashlib
+import json
 
-def hub_hk(business_key: str) -> str:
-    return hashlib.md5(
-        str(business_key).upper().strip().encode('utf-8')
-    ).hexdigest()
+def canonical_bytes(value):
+    # JSON distinguishes null from "", uses an explicit array order, and
+    # escapes embedded delimiters. Production contracts must also fix types,
+    # Unicode policy, numeric representation, and serializer compatibility.
+    return json.dumps(
+        value, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
 
-def link_hk(*hub_hks: str) -> str:
-    combined = '||'.join(hk.upper() for hk in hub_hks)
-    return hashlib.md5(combined.encode('utf-8')).hexdigest()
+def hub_hk(source_namespace, business_key):
+    # Source-local identity: equal IDs from different systems stay distinct.
+    payload = canonical_bytes(["hub-v1", source_namespace, business_key])
+    return hashlib.sha256(payload).hexdigest()
 
-def sat_hashdiff(**attrs) -> str:
-    parts = []
-    for k in sorted(attrs.keys()):   # sort for determinism
-        v = str(attrs[k]).upper().strip() if attrs[k] is not None else 'N/A'
-        parts.append(v)
-    return hashlib.md5('||'.join(parts).encode('utf-8')).hexdigest()`}</CodeBox>
+def link_hk(*hub_hks):
+    # Preserve endpoint order according to the relationship definition.
+    payload = canonical_bytes(["link-v1", *hub_hks])
+    return hashlib.sha256(payload).hexdigest()
 
-        <SubSubTitle>Why this makes hub, link, and satellite loads run in true parallel</SubSubTitle>
-        <CodeBox label="Why parallel loading works">{`Hub, link, and satellite all compute their hash keys from the SAME source columns.
-No table needs to wait for another. No lock, no sequence, no coordination.
+def sat_hashdiff(**attrs):
+    # Explicit field ordering makes a changed schema/contract reviewable.
+    payload = canonical_bytes(["sat-v1", [
+        [name, attrs[name]] for name in sorted(attrs)
+    ]])
+    return hashlib.sha256(payload).hexdigest()
+
+assert hub_hk("crm", "42") == hub_hk("crm", "42")
+assert hub_hk("crm", "42") != hub_hk("erp", "42")
+assert hub_hk("crm", None) != hub_hk("crm", "")`}</CodeBox>
+        <Para>
+          This is a teaching reference, not a universal Data Vault hashing
+          standard. Production implementations must pin serializer behavior,
+          supported value types, Unicode and numeric normalization, field
+          ordering, source namespace, and algorithm. Keep the original business
+          key and provenance where policy allows; the hash alone is not
+          reversible and cannot explain the identity decision.
+        </Para>
+
+        <SubSubTitle>How deterministic keys can reduce load dependencies</SubSubTitle>
+        <CodeBox label="Independent key computation and remaining load constraints">{`Hub, Link, and Satellite writers can compute keys from a shared,
+versioned canonicalization contract. No centralized sequence is required.
 
 Simultaneously (all from stg_orders):
-  hub_customer:      hub_hk = MD5(UPPER(TRIM(customer_id)))
-  lnk_order_cust:    lnk_hk = MD5(hub_order_hk || '||' || hub_customer_hk)
-  sat_order_details: hub_hk = MD5(UPPER(TRIM(order_id))), hash_diff computed
-All three can start and complete independently at the same instant.`}</CodeBox>
+  hub_customer:      hub_hk = HASH(encode(['hub-v1', source, customer_id]))
+  lnk_order_cust:    lnk_hk = HASH(encode(['link-v1', order_hk, customer_hk]))
+  sat_order_details: parent_hk = order_hk; hashdiff = HASH(encode(payload))
+Hashes remove sequence assignment as a dependency.
+Still coordinate or validate:
+  - duplicate source rows and retry/idempotency behavior
+  - unique-key races and transaction isolation
+  - hub/link/satellite referential integrity
+  - platform-specific FK enforcement and load constraints
+Independent computation enables parallelism; it does not guarantee
+unconstrained parallel writes or correct identity.`}</CodeBox>
 
         <TryThis>
-          Take a business key from data you work with and compute MD5(UPPER(TRIM(key)))
-          by hand for two differently-cased or whitespace-padded versions of it. If
-          they don't produce the same hash, your normalisation step is wrong — and in
-          a real vault that means the same entity silently splits into two hub rows.
+          Define whether case, whitespace, source namespace, NULL, and empty
+          string are meaningful for a business key before hashing it. Then test
+          representative pairs: values that must match should encode equally;
+          values that must remain distinct should produce different encodings.
+          Do not normalize merely to make hashes match.
         </TryThis>
       </section>
 
@@ -372,97 +448,155 @@ All three can start and complete independently at the same instant.`}</CodeBox>
         <SectionTag text="// Part 04 — Loading Patterns" />
         <SectionTitle>Loading Hubs, Links, and Satellites — The Exact Patterns</SectionTitle>
 
-        <SubSubTitle>Hub loading — insert if not exists, nothing else</SubSubTitle>
-        <CodeBox label="Hub loading — INSERT IF NOT EXISTS only">{`HUB LOADING RULES:
-  1. INSERT ONLY — never UPDATE, never DELETE.
-  2. If hub_hk already exists: skip (INSERT IF NOT EXISTS).
-  3. load_dts records FIRST SEEN date — never updated.
+        <SubSubTitle>Hub loading — idempotent insert under an explicit identity contract</SubSubTitle>
+        <Para>
+          The following examples use PostgreSQL syntax and JSONB array
+          serialization to make tuple boundaries and NULL explicit. Production
+          systems must pin their serializer and hash configuration across all
+          writers. This `md5(text)` is illustrative, not a recommendation for
+          security; hashing business identifiers does not anonymize them.
+        </Para>
+        <CodeBox label="PostgreSQL illustration — idempotent source-qualified Hub load">{`HUB LOADING (illustrative PostgreSQL):
+  1. Keep the declared identity and source namespace stable.
+  2. Enforce uniqueness for the chosen hash key in the database.
+  3. Keep first-observed load metadata; do not update it on a retry.
 
   INSERT INTO raw_vault.hub_customer
       (hub_customer_hk, customer_bk, load_dts, record_source)
   SELECT DISTINCT
-      MD5(UPPER(TRIM(customer_id::VARCHAR))),
+      MD5(jsonb_build_array(
+          'hub-v1', 'freshcart_orders_db', customer_id::text
+      )::text),
       customer_id::VARCHAR,
-      CURRENT_TIMESTAMP(),
+      CURRENT_TIMESTAMP,
       'freshcart_orders_db'
   FROM staging.stg_orders
-  ON CONFLICT (hub_customer_hk) DO NOTHING;  -- skip silently if exists ✓`}</CodeBox>
+  WHERE customer_id IS NOT NULL
+  ON CONFLICT (hub_customer_hk) DO NOTHING;
 
-        <SubSubTitle>Link loading — relationships, and how effectivity satellites end them without deleting</SubSubTitle>
-        <CodeBox label="Link loading — relationships, INSERT ONLY">{`LINK LOADING RULES:
-  1. INSERT ONLY — never UPDATE, never DELETE.
-  2. Compute hub hash keys from source data directly (not via join to hub table).
-  3. ON CONFLICT DO NOTHING if relationship already recorded.
+The conflict action is appropriate only after defining how to handle
+same-hash/different-business-key anomalies; monitor and report those instead
+of treating every conflict as harmless.`}</CodeBox>
+
+        <SubSubTitle>Link loading — relationship identity and separate lifecycle semantics</SubSubTitle>
+        <CodeBox label="PostgreSQL illustration — source-qualified Link identities">{`LINK LOADING (illustrative PostgreSQL):
+  1. Hash the relationship endpoints in their defined order.
+  2. Apply the same Hub-key contract used by Hub loads.
+  3. Validate parent existence as required by platform constraints.
 
   INSERT INTO raw_vault.lnk_order_customer
       (lnk_order_customer_hk, hub_order_hk, hub_customer_hk, load_dts, record_source)
   SELECT DISTINCT
-      MD5(MD5(UPPER(TRIM(order_id::VARCHAR))) || '||' || MD5(UPPER(TRIM(customer_id::VARCHAR)))),
-      MD5(UPPER(TRIM(order_id::VARCHAR))),
-      MD5(UPPER(TRIM(customer_id::VARCHAR))),
-      CURRENT_TIMESTAMP(),
+      MD5(jsonb_build_array(
+          'link-v1',
+          MD5(jsonb_build_array('hub-v1', 'freshcart_orders_db', order_id::text)::text),
+          MD5(jsonb_build_array('hub-v1', 'freshcart_orders_db', customer_id::text)::text)
+      )::text),
+      MD5(jsonb_build_array('hub-v1', 'freshcart_orders_db', order_id::text)::text),
+      MD5(jsonb_build_array('hub-v1', 'freshcart_orders_db', customer_id::text)::text),
+      CURRENT_TIMESTAMP,
       'freshcart_orders_db'
   FROM staging.stg_orders
+  WHERE order_id IS NOT NULL AND customer_id IS NOT NULL
   ON CONFLICT (lnk_order_customer_hk) DO NOTHING;
 
 EFFECTIVITY SATELLITE (for relationship end dates):
-  When a relationship ends (employee moves to a new department):
-  Do NOT delete the link row. Insert into an effectivity satellite:
+  A Link's hash identifies its endpoint combination; it does not encode when
+  the relationship is business-effective. When source evidence says an
+  assignment ended, capture that state with the selected effectivity design:
 
   SAT_EMP_DEPT_EFFECTIVITY:
-    lnk_hk   load_dts      load_end_dts   is_active
-    HK_1     2024-01-01    2026-02-28     FALSE    ← ended
-    HK_1     2026-03-01    NULL           TRUE     ← new assignment
-  Full history preserved — link never deleted.`}</CodeBox>
+    lnk_hk   load_dts      effective_from   is_active
+    HK_1     2024-01-01    2024-01-01       TRUE
+    HK_1     2026-03-02    2026-02-28       FALSE
 
-        <SubSubTitle>Satellite loading, step 1-2 — compute hash_diff and isolate changed rows</SubSubTitle>
-        <CodeBox label="Satellite loading — computing hash_diff and finding changes">{`-- Step 1: compute hash_diff in staging, identify changed rows
+  Load time and business-effective time are separate. A later source
+  correction may change the interpreted interval without deleting the Link.
+  Exact handling depends on the source's change/deletion signals and
+  correction policy.`}</CodeBox>
+
+        <SubSubTitle>Satellite loading, step 1-2 — compare a canonical payload fingerprint</SubSubTitle>
+        <CodeBox label="PostgreSQL illustration — begin transaction and stage changed payloads">{`-- Run this block and the following block on the SAME connection.
+-- Step 1: compute hashdiff from a fixed, typed payload tuple.
+-- jsonb_build_array preserves NULL vs empty and avoids delimiter ambiguity.
+BEGIN;
+CREATE TEMP TABLE changed_rows ON COMMIT DROP AS
 WITH staged AS (
     SELECT
-        MD5(UPPER(TRIM(customer_id::VARCHAR)))  AS hub_customer_hk,
+        MD5(jsonb_build_array(
+            'hub-v1', 'freshcart_orders_db', customer_id::text
+        )::text)                                AS hub_customer_hk,
         city, tier, phone_masked,
         MD5(
-            UPPER(TRIM(COALESCE(city,   'N/A'))) || '||' ||
-            UPPER(TRIM(COALESCE(tier,   'N/A'))) || '||' ||
-            UPPER(TRIM(COALESCE(phone_masked, 'N/A')))
-        )                                       AS hash_diff,
-        CURRENT_TIMESTAMP()                     AS load_dts,
+            jsonb_build_array(
+                'sat-customer-orders-v1', city, tier, phone_masked
+            )::text
+        )                                       AS hashdiff,
+        CURRENT_TIMESTAMP                       AS load_dts,
         'freshcart_orders_db'                   AS record_source
     FROM staging.stg_customers
+    WHERE customer_id IS NOT NULL
 ),
--- Step 2: only rows where hash_diff changed or entity is new
+-- Step 2: illustration assumes one serialized writer per parent key and
+-- an end-dated satellite. Production concurrency control is platform-specific.
 changed AS (
     SELECT s.*
     FROM staged s
     LEFT JOIN (
-        SELECT DISTINCT ON (hub_customer_hk) hub_customer_hk, hash_diff
+        SELECT DISTINCT ON (hub_customer_hk) hub_customer_hk, hashdiff
         FROM raw_vault.sat_customer_orders_db
         WHERE load_end_dts IS NULL
         ORDER BY hub_customer_hk, load_dts DESC
     ) cur ON s.hub_customer_hk = cur.hub_customer_hk
     WHERE cur.hub_customer_hk IS NULL      -- new entity
-       OR s.hash_diff != cur.hash_diff     -- attribute changed
-)`}</CodeBox>
+       OR s.hashdiff <> cur.hashdiff       -- payload changed
+)
+SELECT * FROM changed;`}</CodeBox>
 
-        <SubSubTitle>Satellite loading, step 3-4 — expire the old current row, insert the new one</SubSubTitle>
-        <CodeBox label="Satellite loading — expiring old rows and inserting new versions">{`-- Step 3: expire previous current rows
+        <SubSubTitle>Satellite loading, step 3-4 — choose append-only or end-dated history</SubSubTitle>
+        <Para>
+          These two choices must not be conflated. The next SQL demonstrates an
+          end-dated convenience design: it updates the prior row's
+          <code> load_end_dts</code> and inserts a successor. The payload
+          history is retained, but the table is not physically insert-only.
+          If strict append-only storage is required, insert observations only
+          and derive intervals/current rows in a view or downstream model.
+          Corrections, late arrivals, and concurrent loads need explicit,
+          tested policy in either design. The two SQL blocks below are one
+          illustrative transaction and must run on the same connection.
+        </Para>
+        <CodeBox label="End-dated satellite illustration — update interval metadata and insert successor">{`-- End-dated variant: perform steps atomically and serialize writes per
+-- parent key (or use an equivalent platform-safe concurrency strategy).
+-- Step 3: expire the prior current row for changed parent keys.
 UPDATE raw_vault.sat_customer_orders_db
-SET load_end_dts = NOW()
-WHERE hub_customer_hk IN (SELECT hub_customer_hk FROM changed)
+SET load_end_dts = CURRENT_TIMESTAMP
+WHERE hub_customer_hk IN (SELECT DISTINCT hub_customer_hk FROM changed_rows)
   AND load_end_dts IS NULL;
 
--- Step 4: insert new version rows
+-- Step 4: insert a new version. Business-effective time, if supplied,
+-- belongs in a separate column and is not inferred from load_dts.
 INSERT INTO raw_vault.sat_customer_orders_db
-    (hub_customer_hk, load_dts, load_end_dts, hash_diff, record_source,
+    (hub_customer_hk, load_dts, load_end_dts, hashdiff, record_source,
      city, tier, phone_masked)
-SELECT hub_customer_hk, load_dts, NULL, hash_diff, record_source,
+SELECT hub_customer_hk, load_dts, NULL, hashdiff, record_source,
        city, tier, phone_masked
-FROM changed;`}</CodeBox>
+FROM changed_rows;
+
+COMMIT;
+
+STRICT APPEND-ONLY ALTERNATIVE:
+  Insert each captured observation with load_dts and hashdiff.
+  Derive the next load timestamp with LEAD(load_dts) OVER
+    (PARTITION BY parent_hk ORDER BY load_dts) for as-loaded intervals.
+  A late-arriving correction changes the derived timeline; preserve its
+  arrival metadata and document whether consumers see corrected or as-known
+  history. Use a separate bitemporal model when both timelines are required.`}</CodeBox>
         <Output>{`SATELLITE LOADING RULES (recap):
-1. INSERT ONLY (except updating load_end_dts on the row being expired).
-2. New row inserted ONLY when hash_diff changes.
-3. Expire previous current row: UPDATE SET load_end_dts = NOW().
-4. One satellite per source system — never mix source attributes.`}</Output>
+1. Define source, parent key, payload columns and canonical hashdiff rules.
+2. Keep load time separate from optional business-effective time.
+3. Choose immutable append-only rows or an explicitly end-dated variant.
+4. Handle duplicate, late, corrected and concurrent input intentionally.
+5. Source-aligned satellites are common, not the only valid split.`}</Output>
       </section>
 
       <Divider />
@@ -470,65 +604,75 @@ FROM changed;`}</CodeBox>
       {/* ── Part 05 ───────────────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 05 — The Full Architecture" />
-        <SectionTitle>The Four Layers — Raw Vault, Business Vault, Information Mart</SectionTitle>
+        <SectionTitle>From Source to Information Mart — Integration and Delivery Layers</SectionTitle>
 
-        <SubSubTitle>Source through Raw Vault — the immutable, auditable source of truth</SubSubTitle>
+        <SubSubTitle>Source through Raw Vault — captured integration history with explicit limits</SubSubTitle>
         <CodeBox label="Source, Staging, and Raw Vault layers">{`SOURCE SYSTEMS
   FreshCart Orders DB    Loyalty App    Finance System    Logistics Partner
 
-▼ Extract → Stage (typed landing, hash keys pre-computed, record_source set)
+▼ Extract → Stage (typed landing, canonical keys, provenance and capture metadata)
 
-STAGING AREA (not persistent — rebuilt each load)
+STAGING AREA (persistence/replay policy is implementation-specific)
   stg_orders_db    stg_loyalty_app    stg_finance    stg_logistics
 
-▼ Parallel load (all tables simultaneously)
+▼ Load in parallel where constraints and orchestration permit
 
-RAW VAULT (persistent, immutable, auditable)
+RAW VAULT (persistent integration history)
   Hubs:        HUB_CUSTOMER, HUB_ORDER, HUB_STORE, HUB_PRODUCT
   Links:       LNK_ORDER_CUSTOMER, LNK_ORDER_STORE, LNK_ORDER_PRODUCT
   Satellites:  SAT_CUSTOMER_ORDERS_DB, SAT_CUSTOMER_LOYALTY_APP
                SAT_ORDER_ORDERS_DB, SAT_STORE_LOGISTICS
 
-  Rules: no business rules applied, INSERT ONLY, full audit trail.
-  THIS IS THE SOURCE OF TRUTH.`}</CodeBox>
+  Typical intent: preserve source-aligned observations and technical lineage.
+  Payload rows may be append-only, or interval metadata may be maintained by
+  updates, depending on the chosen standard and implementation.
+  Coverage depends on source capture, replay, correction, access and retention.
+  This is an integration record, not necessarily the legal or operational
+  source of truth for every business fact.`}</CodeBox>
 
         <SubSubTitle>Business Vault and Information Mart — where rules get applied and analysts get served</SubSubTitle>
         <CodeBox label="Business Vault and Information Mart layers">{`▼ Business rules applied
 
-BUSINESS VAULT (derived, still historical)
+BUSINESS VAULT (derived; persistence and history policy vary)
   Point-in-time (PIT) tables:   pre-join snapshots of satellites
   Bridge tables:                traversal helpers for complex paths
   Computed satellites (CSAT):   business-derived attributes
-  Same-as-links (SAL):          link two hub records = same real entity
+  Same-as-links (SAL):          governed mapping between related Hub identities
 
-  Rules: business rules applied (reconcile conflicting sources),
-         INSERT-only / history-preserving, not exposed directly to analysts.
+  Rules: governed derivations reconcile sources with explicit ownership,
+         precedence and temporal semantics. Persisted history is optional and
+         must be designed; not every Business Vault object is append-only.
 
 ▼ Dimensional transform
 
-INFORMATION MART (volatile, consumer-specific)
+INFORMATION MART (consumer-specific; refresh strategy varies)
   Standard dimensional model: fct_orders, dim_customer, dim_store, etc.
-  Rules: rebuilt from Business Vault / Raw Vault at any time.
-         NOT the source of truth. The Raw Vault is.`}</CodeBox>
+  Rules: built from governed integration history and delivered to consumers.
+         The system of record depends on the domain and governance contract;
+         no layer is automatically authoritative for every question.`}</CodeBox>
 
-        <SubTitle>Point-in-time (PIT) tables — the Business Vault query accelerator</SubTitle>
+        <SubTitle>Point-in-time (PIT) tables — an optional as-of query structure</SubTitle>
 
-        <SubSubTitle>The problem PIT tables solve, and the equality join they enable</SubSubTitle>
-        <CodeBox label="PIT tables — turning slow satellite range scans into fast equality joins">{`PROBLEM:
-  To get a customer's current attributes from the Raw Vault you need:
+        <SubSubTitle>Evaluating PIT structures for repeated as-of queries</SubSubTitle>
+        <CodeBox label="PIT tables — one option for simplifying repeated as-of row selection">{`QUERY PATTERN TO EVALUATE:
+  To select a customer's attributes from the Raw Vault you may need:
     JOIN hub → satellite with complex date range filters → repeat for each satellite
-  At scale (billions of satellite rows): slow and complex.
+  On large or highly historized models, repeated temporal selection can
+  add joins and range logic; measure the target query plan and workload.
 
-PIT TABLE SOLUTION:
-  Pre-computed snapshot: for each entity at each snapshot date,
-  records the load_dts of the relevant satellite row at that moment.
+OPTIONAL PIT STRUCTURE:
+  One possible query-assistant structure records, for each entity and
+  configured as-of date, the load timestamp of the relevant satellite
+  row under the chosen temporal rules. A PIT is optional; date table,
+  snapshot grain, late-arrival handling, and business-effective versus
+  load-time semantics determine what the result means.
 
   PIT_CUSTOMER (daily snapshots):
   hub_customer_hk   snapshot_dts          sat_ord_ldts           sat_loy_ldts
-  MD5('4201938')    2026-03-17 23:59:59   2026-02-01 06:00:00    2024-03-01 09:00:00
-  MD5('4201938')    2026-03-16 23:59:59   2024-01-15 06:00:00    2024-03-01 09:00:00
+  HK_freshcart_42  2026-03-17 23:59:59   2026-02-02 06:00:00    2024-03-01 09:00:00
+  HK_freshcart_42  2026-03-16 23:59:59   2024-01-15 06:00:00    2024-03-01 09:00:00
 
-  QUERY with PIT (equality join — fast):
+  QUERY with PIT (equality join; benchmark on the target platform):
   SELECT sc.city, sc.tier, sl.loyalty_points
   FROM pit_customer p
   JOIN sat_customer_orders_db sc
@@ -538,18 +682,31 @@ PIT TABLE SOLUTION:
        ON p.hub_customer_hk = sl.hub_customer_hk
       AND p.sat_loy_ldts    = sl.load_dts
   WHERE p.snapshot_dts = '2026-03-17 23:59:59'
-    AND p.hub_customer_hk = MD5('4201938');`}</CodeBox>
-        <Output>{`PIT eliminates the expensive date-range satellite scan.
-Fast indexed equality joins replace slow range queries.`}</Output>
+    AND p.hub_customer_hk = 'HK_freshcart_42';`}</CodeBox>
+        <Output>{`A PIT can replace repeated range selection with equality joins for
+workloads it was designed for. It adds storage and maintenance; benchmark the
+result against direct temporal joins on the target platform and data shape.`}</Output>
+
+        <Para>
+          PITs do not guarantee faster queries: performance depends on row
+          volume, snapshot frequency, clustering/indexing, the warehouse
+          optimizer, and the number of satellites. A PIT's date spine and
+          timestamp references must be rebuilt or corrected according to the
+          chosen late-arrival and restatement policy.
+        </Para>
 
         <SubSubTitle>Same-as-links — recording that two hub records are really one entity</SubSubTitle>
         <CodeBox label="Same-as-link (SAL) — identity resolution across sources">{`SAME-AS-LINK (SAL):
   Two hub records represent the same real entity:
     customer_bk='4201938' (orders_db) = customer_bk='USR-42019' (loyalty_app)
-  SAL_CUSTOMER records this equivalence:
-    hub_customer_hk_1   hub_customer_hk_2   confidence   load_dts
-    MD5('4201938')      MD5('USR-42019')    0.98         2026-01-01 ...
-  Business Vault resolves which key to use as "master" for reporting.`}</CodeBox>
+          A governed mapping or same-as relationship may record an approved match:
+            hub_customer_hk_1   hub_customer_hk_2   match_status   load_dts
+            HK_freshcart        HK_loyalty           reviewed       2026-01-01 ...
+          Confidence scores and approval workflows are organization-specific; a score
+          is not proof. Store match evidence, effective/recorded time, reviewer or
+          rule provenance, and reversal policy where the use case requires them.
+          The Business Vault can expose a chosen reporting identity without rewriting
+          either source's original key.`}</CodeBox>
       </section>
 
       <Divider />
@@ -567,24 +724,24 @@ Fast indexed equality joins replace slow range queries.`}</Output>
           ]}
           keys={['dim', 'dv', 'kimball']}
           rows={[
-            { dim: 'Primary use case', dv: 'Multi-source enterprise integration, regulated industries', kimball: 'Single/few sources, analytical reporting, BI dashboards' },
-            { dim: 'Schema change impact', dv: 'Low — new attribute = new satellite column, nothing else changes', kimball: 'High — may require ETL remodelling and pipeline changes' },
-            { dim: 'Source system count', dv: 'Designed for 10+ heterogeneous sources', kimball: 'Best with 1-5 well-understood sources' },
-            { dim: 'Auditability', dv: 'Complete — every row has load_dts + record_source, nothing ever deleted', kimball: 'Partial — SCD Type 2 preserves history, no per-row source audit' },
-            { dim: 'Analyst query complexity', dv: 'High — Raw Vault not queryable directly; needs information mart layer', kimball: 'Low — star schema queries are simple and predictable' },
-            { dim: 'Load performance', dv: 'Excellent — parallel loading, INSERT ONLY, no locks', kimball: 'Good — sequential SCD2 logic, dependency between tables' },
+            { dim: 'Primary use case', dv: 'Integration history when multi-source, change and lineage requirements justify it', kimball: 'Analytical reporting, BI dashboards, and consumer-facing dimensional models' },
+            { dim: 'Schema change impact', dv: 'Can isolate some source changes; downstream contracts and remodelling still require work', kimball: 'May require dimension/fact and pipeline changes, depending on the change' },
+            { dim: 'Source system count', dv: 'No universal minimum; fit depends on source heterogeneity and requirements', kimball: 'Works with few or many sources when dimensional integration fits the use case' },
+            { dim: 'Auditability', dv: 'Can retain lineage and captured history when capture, correction and retention are designed', kimball: 'Can retain history and source lineage when the model and ETL implement them' },
+            { dim: 'Analyst query complexity', dv: 'Raw Vault is SQL-queryable but often not consumer-ready; marts or semantic models may simplify access', kimball: 'A star schema can provide familiar analytical access; actual query complexity depends on model and workload' },
+            { dim: 'Load performance', dv: 'Deterministic keys can enable concurrent work; constraints and platform behavior still govern throughput', kimball: 'Depends on incremental strategy, dependencies, platform and workload' },
             { dim: 'Business rule handling', dv: 'Separated into Business Vault — raw vault contains no rules', kimball: 'Applied in ETL — mixed with transformation' },
-            { dim: 'Regulatory compliance', dv: 'Superior — immutable history, source tracking, zero-trust', kimball: 'Adequate — SCD2 provides history but not full auditability' },
+            { dim: 'Regulatory compliance', dv: 'Not a compliance control by itself; map design to applicable controls and evidence needs', kimball: 'Not inherently less compliant; implement required lineage, access, retention and audit controls' },
             { dim: 'Implementation complexity', dv: 'High — more table types, hash standards, PIT tables, SALs', kimball: 'Medium — widely understood, standard SQL' },
-            { dim: 'Best for', dv: 'Banks, insurance, telecom, government, healthcare', kimball: 'SaaS, e-commerce, startups, analytics-first companies' },
+            { dim: 'Best for', dv: 'Teams whose integration and history requirements justify its modeling and operating costs', kimball: 'Teams prioritizing direct analytical usability and an appropriate delivery model' },
           ]}
         />
 
         <Callout type="tip">
-          The modern enterprise pattern: Data Vault for the integration layer
-          (Raw Vault + Business Vault), dimensional model for the delivery layer
-          (Information Mart). Auditability and schema resilience from the vault,
-          analytical simplicity from dimensional modelling.
+          One possible architecture uses a Data Vault for integration and a
+          dimensional model for delivery. It is not automatically superior:
+          compare data capture, lineage, temporal semantics, query needs,
+          operating cost, team capability, privacy and retention requirements.
         </Callout>
       </section>
 
@@ -597,7 +754,7 @@ Fast indexed equality joins replace slow range queries.`}</Output>
 
         <SubSubTitle>The staging model — every hash key pre-computed in one place</SubSubTitle>
         <Para>
-          AutomateDV generates hash keys and hashdiffs through the <code>stage</code> macro's
+          AutomateDV v0.12.0 generates hash keys and hashdiffs through the <code>stage</code> macro's
           <code>hashed_columns</code> configuration. A hashdiff is marked with
           <code>is_hashdiff: true</code>; the macro generates the output aliases, so do not append
           a second <code>AS</code>. The hash algorithm and normalization settings are project-level
@@ -610,9 +767,15 @@ source_model:
 derived_columns:
   LOAD_DTS: CURRENT_TIMESTAMP()
   RECORD_SOURCE: "!freshcart_orders_db"
+  EFFECTIVE_FROM: EFFECTIVE_FROM  # optional source business-effective timestamp
 hashed_columns:
-  HUB_CUSTOMER_HK: CUSTOMER_ID
-  HUB_ORDER_HK: ORDER_ID
+  # Include RECORD_SOURCE when the identity contract is source-local.
+  HUB_CUSTOMER_HK:
+    - RECORD_SOURCE
+    - CUSTOMER_ID
+  HUB_ORDER_HK:
+    - RECORD_SOURCE
+    - ORDER_ID
   LNK_ORDER_CUSTOMER_HK:
     - HUB_CUSTOMER_HK
     - HUB_ORDER_HK
@@ -633,16 +796,19 @@ hashed_columns:
     hashed_columns=metadata_dict['hashed_columns']
 ) }}
 
-# dbt_project.yml controls hashing for the project:
+# dbt_project.yml controls hashing for the project; algorithm choice and
+# supported options depend on the pinned AutomateDV version and adapter:
 vars:
   hash: MD5`}</CodeBox>
         <Para>
           The link hash uses the hub hash keys, and the hashdiff includes the business key with
           payload columns. Check the installed AutomateDV version and its hash configuration before
-          adopting this example.
+          adopting this example. Pin AutomateDV, dbt Core, and the adapter
+          together, then compile and test generated SQL against the target
+          warehouse; macro options and compatibility evolve by release.
         </Para>
         <p>
-          Reference: <a href="https://automate-dv.readthedocs.io/en/v0.11.2/macros/stage_macro_configurations/">AutomateDV stage macro configurations</a>.
+          References: <a href="https://automate-dv.readthedocs.io/en/latest/macros/stage_macro_configurations/">AutomateDV stage macro configurations</a>, <a href="https://automate-dv.readthedocs.io/en/latest/tutorial/tut_satellites/">AutomateDV Satellite load/effective-time guidance</a>, and the <a href="https://github.com/Datavault-UK/automate-dv/releases/tag/v0.12.0">AutomateDV v0.12.0 release notes</a>. That release requires dbt 1.9 or later and reports testing against dbt Core 1.12; pin the actual adapter and package versions used.
         </p>
 
         <SubSubTitle>The hub, link, and satellite models — each just configuration over an AutomateDV macro</SubSubTitle>
@@ -673,10 +839,28 @@ vars:
     src_hashdiff = 'order_hashdiff',
     src_payload  = ['status', 'amount', 'delivery_fee'],
     src_ldts     = 'load_dts',
-    src_eff      = 'load_end_dts',
+    src_eff      = 'effective_from',
     src_source   = 'record_source',
     source_model = 'stg_orders',
 ) -}}`}</CodeBox>
+        <Para>
+          <code>src_eff</code> refers to optional business-effective time
+          (commonly staged as <code>EFFECTIVE_FROM</code>), not the warehouse
+          interval end. <code>LOAD_DTS</code> records when the warehouse
+          observed the row; it must not be substituted for an effective date.
+          If the source does not supply effective time, omit the option as
+          supported by the pinned release. Check the v0.12.0 docs and compile
+          this model for the adapter before deployment.
+        </Para>
+        <Para>
+          AutomateDV includes specialized patterns such as effectivity and
+          multi-active satellites. Those patterns have distinct source
+          metadata and key requirements; they are not interchangeable with
+          the basic satellite call above. PIT and Bridge macros have release-
+          specific support/deprecation status, so do not equate their current
+          macro availability with whether PIT/Bridge modeling concepts remain
+          useful.
+        </Para>
 
         <SubSubTitle>How the project folders map to Raw Vault, Business Vault, and marts</SubSubTitle>
         <CodeBox label="dbt project structure for a Data Vault build">{`freshcart_vault/
@@ -709,11 +893,11 @@ vars:
         <SectionTitle>When Data Vault Is Overkill — The Honest Assessment</SectionTitle>
 
         {[
-          { avoid: 'Single source system', reason: 'Data Vault\'s value is integrating multiple heterogeneous sources with conflicting keys. With one source, there are no conflicting keys — you pay the complexity cost without any benefit.', better: 'Medallion Architecture with dimensional Gold layer.' },
-          { avoid: 'Stable, well-understood schema', reason: 'Schema-change resilience is valuable when schemas change frequently and unpredictably. If your schema has been stable for 3 years, this benefit is theoretical.', better: 'Dimensional model — simpler, faster, easier to query.' },
-          { avoid: 'Small team without Data Vault expertise', reason: 'Data Vault requires understanding of hub/link/satellite patterns, hash standards, PIT tables, and SALs. A team new to vault will take 3-6 months to reach productivity.', better: 'dbt + dimensional modelling — widely understood, shallower learning curve.' },
-          { avoid: 'Analytics-first company (SaaS, startup)', reason: 'Analysts need to query data directly. A Raw Vault is not queryable — it requires an information mart on top. Building two layers for a 10-person analytics team is rarely justified.', better: 'Direct Medallion Architecture → dbt dimensional model.' },
-          { avoid: 'When sub-second query performance is critical', reason: 'The Raw Vault requires multi-table joins via PIT tables for current state. A dimensional model served directly from the lake has fewer layers to optimise.', better: 'Snowflake or BigQuery with dimensional model and result caching.' },
+          { avoid: 'A simple, single-source case with no material integration-history requirement', reason: 'A single source can still have history, audit, or identity needs, but if those requirements are modest, a separate Raw/Business Vault may add more modeling and operational cost than value. Reassess if the source, governance, or history requirements change.', better: 'A source-aligned or dimensional model with the required history and lineage controls.' },
+          { avoid: 'A stable, well-understood schema when other requirements do not justify a separate vault', reason: 'Schema-change resilience matters when change frequency and source heterogeneity create real integration costs. A history of stability is evidence to consider, not a guarantee of future stability; test likely changes and consumer impact.', better: 'A dimensional model or other fit-for-purpose integration layer.' },
+          { avoid: 'Small team without Data Vault expertise', reason: 'Data Vault requires understanding of hub/link/satellite patterns, hashing, temporal semantics, and operational practices. Ramp-up time varies with experience, scope, tooling and mentorship; estimate it from a pilot rather than assuming a fixed duration.', better: 'dbt + dimensional modelling — may offer a shallower learning curve for a team already familiar with those patterns.' },
+          { avoid: 'An analytics-first team that needs a direct consumer model and has no separate integration-history requirement', reason: 'Analysts can query a Raw Vault with SQL, but its normalized structures may require joins and temporal logic that are inconvenient for routine analysis. The benefit of an additional integration layer must justify its build and maintenance cost for this team and workload.', better: 'A direct Medallion or dimensional serving model, with the required lineage and history controls.' },
+          { avoid: 'When the required query path cannot tolerate the extra modeling and join work', reason: 'Raw Vault queries can require multiple joins and temporal selection. PITs, clustering, caching, materialization, and platform-specific optimization may help, but performance is workload-dependent and should be benchmarked against the service objective.', better: 'A workload-shaped dimensional or serving model with measured latency and freshness.' },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid rgba(255,71,87,0.2)', borderLeft: '3px solid #ff4757', borderRadius: 10, padding: '16px 20px', marginBottom: 12 }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#ff4757', fontFamily: 'var(--font-display)', marginBottom: 6 }}>⚠ Avoid Data Vault when: {item.avoid}</div>
@@ -737,15 +921,15 @@ vars:
           },
           {
             wrong: '"Hash keys are just a modern substitute for auto-increment surrogate keys — pick whichever is convenient"',
-            right: 'Part 03 is specific that the whole point of hash keys is eliminating shared state: any process can independently compute MD5(UPPER(TRIM(key))) with no sequence generator or lock. That property is what makes Part 04\'s parallel hub/link/satellite loading possible — a sequence-based key would force serialised loading instead.',
+            right: 'Deterministic hashes can remove sequence allocation as a dependency and support consistent key computation across writers. The business-key scope and canonical encoding must be defined first; equal-looking IDs from different systems may need distinct keys. Hashes do not eliminate uniqueness races, referential checks, or all orchestration dependencies.',
           },
           {
             wrong: '"A satellite should combine attributes from every source that describes the same entity, for a single clean view"',
-            right: 'Part 02\'s satellite rules say the opposite: one satellite per source system, never mixed. This lesson\'s Error Library shows exactly why — reconciling conflicting sources belongs in a Business Vault computed satellite (CSAT) with an explicit, documented precedence rule, not silently merged at the raw layer.',
+            right: 'Part 02 presents source-aligned satellites as one common pattern, not a universal rule. Keep source payload distinctions when needed for lineage and conflict analysis; other satellite boundaries can follow rate, security, ownership or payload shape. Reconcile only under an explicit governed rule.',
           },
           {
             wrong: '"Since Raw Vault is INSERT-only and fully auditable, you don\'t need PIT tables — just query the satellites directly"',
-            right: 'Part 05 is explicit that querying satellites directly means a multi-table join with date-range filters per satellite — expensive at scale. PIT tables exist specifically to turn that into fast equality joins; without them, building an Information Mart from the Raw Vault is described as "impractical."',
+            right: 'Raw Vault implementations vary: some maintain end-date metadata, and strict append-only designs derive intervals. A PIT is optional and can help specific temporal query workloads; its benefit, maintenance cost and correctness under late data must be measured and tested.',
           },
           {
             wrong: '"Data Vault is strictly more capable than dimensional modelling, so it\'s always the safer choice"',
@@ -767,63 +951,74 @@ vars:
         <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.12em', textTransform: 'uppercase', color: 'var(--muted)', marginBottom: 12, fontFamily: 'var(--font-mono)' }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>FreshCart Acquires QuickBasket — Why the Vault Handles Integration Cleanly</SectionTitle>
+        <SectionTitle>FreshCart + QuickBasket — Designing a Multi-Source Integration</SectionTitle>
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 24 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'rgba(0,230,118,0.1)', border: '1px solid rgba(0,230,118,0.2)', borderRadius: 6, padding: '4px 10px', fontFamily: 'var(--font-mono)', display: 'inline-block', marginBottom: 20, letterSpacing: '.1em', textTransform: 'uppercase' }}>
-            Scenario — FreshCart acquires QuickBasket and must integrate their data
+            FICTIONAL SCENARIO — FreshCart acquires QuickBasket and plans integration
           </div>
 
           <Para>
             QuickBasket has customer_id range 1–500,000 (overlapping with FreshCart),
             different customer attributes (preferred_store), and a different order schema
-            (basket_value not order_amount). Integration must complete in 6 weeks without
-            disrupting existing analytics.
+            (basket_value not order_amount). For this teaching scenario, the team
+            targets a six-week phased rollout without disrupting existing analytics.
+            The schedule and outcome are planning assumptions, not an industry
+            benchmark or a guarantee; actual delivery depends on discovery,
+            data quality, approvals, lineage needs, and compatibility testing.
           </Para>
 
-          <CodeBox label="Multi-source integration — Data Vault vs dimensional model">{`DIMENSIONAL MODEL APPROACH (painful):
-  1. Re-assign all QuickBasket customer_ids to avoid collision (prefix 'QB-')
-  2. Add preferred_store to dim_customer (schema change — affects ALL existing queries)
+          <CodeBox label="Multi-source integration — Data Vault vs dimensional model">{`          DIMENSIONAL MODEL APPROACH (one possible migration plan; estimates vary):
+            1. Define collision-safe identity mapping for QuickBasket customer_ids
+            2. Add preferred_store or a related structure; assess affected contracts
   3. Map basket_value → order_amount in ETL (business rule decision)
   4. Reload all QuickBasket history into existing fact tables
-  Duration: 4-6 weeks, high risk to existing analytics.
+            Schedule and risk depend on discovery, source quality, testing, scope and
+            compatibility requirements; no fixed duration is implied.
 
-DATA VAULT APPROACH (additive, zero breaking changes):
+          DATA VAULT APPROACH (potentially additive, subject to model fit and testing):
 
-  Day 1: New staging area for QuickBasket
+  Illustrative rollout sequence (dates are estimates, not a promised schedule):
+  Phase 1: New staging area for QuickBasket
     stg_quickbasket_customers, stg_quickbasket_orders
     record_source = 'quickbasket_orders_db'
-    Key prefix to guarantee uniqueness: MD5('QB_' || UPPER(TRIM(customer_id)))
+    Source-local identity: hash an unambiguous tuple containing
+      ['hub-v1', 'quickbasket_orders_db', customer_id]
 
-  Day 2: Load QuickBasket customers into existing HUB_CUSTOMER
+  Phase 2: Load source-qualified QuickBasket keys into HUB_CUSTOMER
     INSERT INTO hub_customer (hub_customer_hk, customer_bk, load_dts, record_source)
-    SELECT MD5('QB_' || UPPER(TRIM(customer_id))), 'QB_' || customer_id,
-           CURRENT_TIMESTAMP(), 'quickbasket_orders_db'
+    SELECT MD5(jsonb_build_array('hub-v1', 'quickbasket_orders_db',
+                                 customer_id::text)::text),
+           customer_id, CURRENT_TIMESTAMP, 'quickbasket_orders_db'
     FROM stg_quickbasket_customers
     ON CONFLICT DO NOTHING;
     ← Existing FreshCart hub rows: UNTOUCHED
 
-  Day 3: New satellite for QuickBasket-specific attributes
+  Phase 3: Satellite design for QuickBasket-specific attributes
     SAT_CUSTOMER_QUICKBASKET — new table, never touches SAT_CUSTOMER_ORDERS_DB
     Columns: hub_customer_hk, load_dts, preferred_store, loyalty_tier, ...
-    ← EXISTING ANALYTICS UNAFFECTED — existing sats unchanged
+    ← Existing satellites remain unchanged; consumer contracts still need tests.
 
-  Days 4-5: QuickBasket orders into existing links
-    LNK_ORDER_CUSTOMER accepts QuickBasket orders — record_source distinguishes them.
+  Phase 4: Add order relationships using the same declared endpoint contracts.
+    A shared Link model is possible when entity scopes and semantics align;
+    otherwise model separate relationship types. record_source preserves lineage.
 
-  Weeks 2-4: Same-as-link for identity resolution
-    Match QuickBasket customers to FreshCart customers via email/phone/name.
-    SAL_CUSTOMER records matched pairs.
-    Business Vault resolves "master" identity.
+  Phase 5: Governed identity resolution
+    Match only under approved evidence, privacy rules, confidence thresholds,
+    and review/reversal policies. Do not equate name/email similarity with
+    certain identity; minimize sensitive match data and control access.
+    A same-as relation records the approved mapping and its provenance.
 
-  Weeks 5-6: Information Mart rebuilt to include QuickBasket
-    dim_customer query reads from BOTH satellites (Business Vault resolves conflicts).
-    fct_orders includes QuickBasket orders.
-    Existing FreshCart-only metrics: filter by record_source='freshcart_orders_db'.
+  Phase 6: Update and validate information marts
+    Apply documented attribute precedence and metric definitions.
+    Include QuickBasket orders only after reconciliation and quality checks.
+    Preserve FreshCart-only metrics through tested source filters/contracts.
 
-RESULT: Zero breaking changes to existing analytics.
-  QuickBasket data added in parallel new satellites.
-  The Raw Vault INSERT-ONLY design made this structurally safe.`}</CodeBox>
+GOAL: additive integration with backward-compatible consumer contracts.
+  Validate schemas, row counts, identity matches, late-arriving data, access,
+  freshness, query plans, and rollback before declaring the rollout complete.
+  Data Vault patterns can help isolate source changes; they do not guarantee
+  zero breaking changes or a specific delivery duration.`}</CodeBox>
         </div>
       </section>
 
@@ -837,61 +1032,59 @@ RESULT: Zero breaking changes to existing analytics.
         {[
           {
             q: 'Q1. What is Data Vault 2.0? What are the three table types and what does each store?',
-            a: `Data Vault 2.0 is a data modelling methodology designed for enterprise data integration. It separates business keys, relationships, and descriptive attributes into three distinct table types, optimised for parallel loading, complete auditability, and resilience to source schema changes.
+            a: `Data Vault 2.0 is a data modelling methodology for integrating data from sources under explicit key, relationship, history and governance contracts. It commonly separates business-key identities, relationships and descriptive payload into Hubs, Links and Satellites. Deterministic key computation can support parallel work, and the pattern can retain lineage and history when capture and retention are designed; neither outcome is automatic.
 
-Hubs store the existence of a business concept — specifically, the unique business key from a source system. A hub row says "this business key was seen, from this source, at this time." Hubs contain only the hash key (primary key), the original business key, the load timestamp, and the record source. No descriptive attributes — a customer hub contains the customer ID, not the customer's name or city.
+Hubs record declared business-key identity. The key may be source-local or enterprise-wide; its scope must be decided before hashing. A hub commonly includes a hash key, the original business key, load timestamp and source metadata. A customer Hub generally does not store mutable payload such as city or phone. Source provenance does not by itself resolve whether two source keys identify the same person.
 
-Links store relationships between business concepts. A link records that two or more hub entities were associated at a point in time. The order-customer link records that order 9284751 was placed by customer 4201938, from a specific source, at a specific time. Links contain only the hash keys of the related hubs, a link-level hash key, the load timestamp, and the record source. No descriptive attributes.
+Links model relationships among Hubs, such as an order associated with a customer. They commonly hold a link key, participating Hub keys and load/source metadata. A Link's endpoint hash identifies the relationship key; it does not alone describe when the relationship was business-effective or whether it later ended. Effectivity Satellites or other lifecycle models can capture those semantics.
 
-Satellites store the descriptive attributes and their full history. A customer satellite contains city, tier, phone. Each source system gets its own separate satellite — if both the orders database and the loyalty app provide customer attributes, there are two satellites, one per source. This preserves the raw data from each source independently. When an attribute changes, a new row is inserted with the new values and a load timestamp; the previous row's load_end_dts is set. Nothing is ever overwritten.
+Satellites store descriptive payload associated with Hubs or Links under a defined change-history contract. Source-aligned Satellites are a common pattern, not an absolute requirement: teams may also split payload by rate of change, security, ownership or shape. A multi-active Satellite needs child-dependent key columns to distinguish simultaneous valid records. Warehouse load time and optional business-effective time answer different questions.
 
-The combination gives Data Vault its core properties: hubs and links load in parallel from any source using hash keys, and the complete history of every attribute from every source is preserved in satellites.`,
+Choose whether rows are strictly append-only, or whether interval metadata such as an end timestamp is updated. In the latter design the payload versions remain, but the table is not physically insert-only. The model preserves only what source capture, replay, correction and retention policies make available. Hashes do not prove identity, guarantee collision-free keys, or anonymize personal data.`,
           },
           {
             q: 'Q2. Why does Data Vault use hash keys instead of sequence-generated surrogate keys?',
-            a: `Hash keys enable parallel loading — Data Vault's primary performance advantage — by eliminating the need for a sequence generator or any shared state between loading processes.
+            a: `Deterministic hash keys can enable independent key computation and avoid a centralized sequence-allocation dependency. This can support concurrent loading, but realized throughput depends on source preparation, platform constraints, uniqueness enforcement, referential checks, transaction isolation and orchestration. Hashing does not itself guarantee that every table can be written at the same instant.
 
-With sequence-generated surrogate keys, loading a hub requires a read lock to find the current maximum key value before assigning the next one. No table that depends on the hub's surrogate keys can load until the hub finishes and the new surrogate values are known. This serialises loading.
+Sequence generators do not universally require finding a maximum value or taking the specific read lock described in some simplified examples; databases provide sequence mechanisms with different concurrency behavior. The modeling trade-off is whether downstream loads must wait to look up newly assigned warehouse keys or can independently compute the same declared hash contract.
 
-Hash keys are computed entirely from the business key string — MD5(UPPER(TRIM(business_key))). Any process that has the source business key can independently compute the identical hash key without any coordination. A hub, a link, and a satellite can all compute their respective hash keys from the same source data and load in complete parallel. No hub needs to finish before the link starts.
+Before hashing, define identity scope and a canonical, unambiguous encoding. Source-local identifiers normally include a namespace; an approved enterprise key may intentionally span systems. Do not universally uppercase/trim: those transformations can collapse distinct keys. Distinguish NULL from empty and literal sentinel values, and version changes to the encoding or algorithm.
 
-The hash key also solves cross-source integration. Two source systems both referencing customer 4201938 both compute MD5('4201938') — the same hash. The hub receives both inserts and keeps exactly one row via ON CONFLICT DO NOTHING. Both sources automatically share the same hub record, integrating the customer concept without any explicit joining or ID reconciliation.
-
-The standard requires normalisation before hashing — always uppercase and trim — to ensure 'ST001', 'st001', and ' ST001 ' all produce the same hash regardless of which source system sent them.`,
+Hash functions map inputs to fixed-size outputs, so collisions are theoretically possible; choose and implement a hash under the platform's documented standard and monitor key conflicts. A hash of predictable business IDs is not anonymization. Keep source keys and provenance according to privacy and retention policy, and perform entity resolution through governed mappings rather than assuming equal IDs are the same person.`,
           },
           {
             q: 'Q3. What is a Point-in-Time (PIT) table and why is it needed?',
-            a: `A Point-in-Time table is a pre-computed snapshot that, for a given hub entity at specific time intervals, records the load timestamps of the most recent satellite rows as of each snapshot time. It is the primary mechanism for making Raw Vault data queryable efficiently.
+            a: `A Point-in-Time (PIT) table is an optional Business Vault structure that can record, for each entity and configured as-of date, the Satellite row timestamps selected under the design's temporal rules. It can simplify repeated as-of queries by allowing equality joins from a PIT timestamp to a Satellite load timestamp.
 
-Without a PIT table, retrieving a customer's attributes as of March 17 requires querying each satellite with a complex date-range filter: WHERE load_dts <= '2026-03-17' AND (load_end_dts > '2026-03-17' OR load_end_dts IS NULL). For a customer with attributes across three satellites, this is a four-table query with complex range conditions — expensive and difficult to optimise at scale.
+Without a PIT, a query may select the applicable row in each Satellite using temporal predicates or window functions. With end-dated rows, an as-of filter may use load_dts <= timestamp and (load_end_dts > timestamp OR load_end_dts IS NULL); an append-only design can derive the next interval with a window function. These examples describe load-time history. If the question is business-effective state, use effective time and late-correction semantics explicitly.
 
-A PIT table pre-computes the answer to "which satellite row was current at each snapshot date?" For snapshot_dts = '2026-03-17', the PIT contains a single row with the exact load_dts values for each satellite that was current at that time. The analytical query then becomes simple equality joins: satellite.load_dts = pit.sat_customer_ldts. Much faster and much simpler.
+A PIT can precompute "which row did this policy select at this snapshot?" The snapshot grain, date spine, missing values, late arrivals, corrections and source-effective time all affect that answer. Its equality joins may help a measured workload, but performance is not guaranteed; compare query plans, storage and maintenance costs on the target platform.
 
-PIT tables are part of the Business Vault layer — computed from the Raw Vault and stored persistently to avoid recomputation. They are rebuilt at the analytical interval (daily or weekly). In practice, PIT tables are what make Data Vault viable for information mart construction. Without them, querying the Raw Vault is so complex that building dimensional models from it is impractical.`,
+PIT tables can be persisted or computed, and refreshed on a chosen cadence. They are one query-assistance option, not a prerequisite for Data Vault or a substitute for a correct temporal model. AutomateDV macro availability/deprecation is release-specific; the conceptual PIT model remains separable from any macro implementation.`,
           },
           {
             q: 'Q4. How does Data Vault handle a new source system being added? What changes and what does not?',
-            a: `Adding a new source system is one of Data Vault's strongest demonstrations of value. The changes are minimal and strictly additive — existing tables and processes are not touched.
+            a: `A new source can often be introduced additively in a Data Vault, but the amount of change depends on whether its entities, relationships, key scopes and payload semantics align with the existing model. Treat the rollout as an integration project, not as a guaranteed no-change operation.
 
-For a new source (QuickBasket) added to a vault that already has FreshCart data: create a new staging area for QuickBasket with its own staging tables. Add QuickBasket business keys to existing hubs by inserting new rows with record_source='quickbasket_orders_db'. The existing hub columns accommodate this with no schema change. Add QuickBasket relationships to existing link tables as new rows. Create new satellites specifically for QuickBasket attributes that are unique to that source.
+For QuickBasket added to a vault with FreshCart data, start with source discovery and staging, document business-key scope and transformations, then decide whether its keys belong in existing Hubs or require a distinct identity. Source-local keys can be namespaced to avoid accidental collisions. Add relationships to an existing Link only when endpoint meanings and grain match; otherwise model the distinct relationship. Source-aligned Satellites may capture attributes that differ.
 
-Nothing in the existing Raw Vault is modified. Existing FreshCart hub rows are unchanged. Existing FreshCart satellite rows are unchanged. Existing ETL processes continue loading FreshCart data without modification. Existing information marts continue producing correct FreshCart-only results — they filter by record_source implicitly through the Business Vault.
+Previously captured FreshCart rows and pipelines need not be rewritten merely because QuickBasket is added, but schema changes, key-contract changes, source corrections, or shared model constraints may require migration and coordinated deployment. Do not assume a record_source filter is implicit or sufficient to preserve existing consumer results; test explicit model contracts.
 
-The only changes visible to analysts come in the Information Mart layer, where Business Vault rules are updated to integrate QuickBasket data. This is additive SQL — new satellite joins, source resolution rules in computed satellites — not schema changes.
+Update governed identity mappings, source-precedence rules and marts where required. Validate data quality, privacy/access controls, late-arriving records, performance and backfill behavior. Stage changes behind versioned consumer contracts or compatibility tests when existing analytics must remain stable.
 
-Contrast this with dimensional modelling, where adding a new source often requires adding columns to existing dimension tables, modifying ETL pipelines, potentially reloading historical data, and risking broken queries during migration. Data Vault's satellite-per-source design and INSERT-only semantics prevent this cascade entirely.`,
+Dimensional models may require new mappings, attributes, facts or historical reloads; Data Vault can isolate some integration changes but does not prevent all downstream changes. The six-week FreshCart/QuickBasket timeline in this lesson is a fictional planning scenario, not a benchmark.`,
           },
           {
             q: 'Q5. When would you recommend a dimensional model over Data Vault, and vice versa?',
-            a: `The choice depends on four platform characteristics: source system count, schema stability, auditability requirements, and team expertise.
+            a: `Choose by requirements and operating constraints, not a fixed source-count threshold or industry label. Compare source heterogeneity, identity resolution, history and lineage needs, temporal semantics, consumer query patterns, delivery deadlines, cost, privacy/retention duties, platform capabilities and team expertise.
 
-Dimensional modelling is right when the platform integrates one to three well-understood source systems with stable schemas, the primary consumers are SQL analysts using BI tools, regulatory requirements are met by SCD Type 2 history without per-row source tracking, and the team has standard data engineering knowledge. This covers the vast majority of analytics platforms at technology companies, e-commerce businesses, and startups. Dimensional modelling delivers faster time-to-value, simpler analyst queries, and lower operational overhead.
+Dimensional modelling can be a strong fit when consumers need a direct analytical schema and source-to-target transformations are understood and manageable. It can also retain history and provenance when designed to do so. A small or stable source set may reduce the need for a separate integration-history layer, but is not by itself decisive.
 
-Data Vault is right when the platform integrates many heterogeneous source systems with potentially conflicting business keys, source schemas change frequently (adding a new attribute should never break existing analytics), regulatory requirements demand complete auditability with source-level tracking and immutable history, and the organisation has or can build Data Vault expertise. Financial services, insurance, government, telecommunications, and healthcare fit this profile. In banking, proving exactly what data came from which system on which date is a regulatory requirement.
+Data Vault may fit when multiple changing sources, explicit provenance, identity separation and historized integration justify its model and operating cost. It does not automatically fulfill regulatory obligations, guarantee immutable complete history, or prevent downstream schema changes; map actual controls and evidence requirements to the implementation and applicable law.
 
-The hybrid approach is increasingly common at large enterprises: Data Vault for the integration layer and dimensional modelling for the delivery layer. Analysts query star schema information marts. The Data Vault underneath provides the governance foundation. Both methodologies contribute what they do best.
+One architecture uses Data Vault for integration and dimensional models for delivery. This is a design option, not a universal enterprise rule. Benchmarks and a bounded pilot can reveal the trade-offs in join cost, delivery speed, operational complexity and usability.
 
-The critical mistake is choosing Data Vault because it sounds more enterprise-grade. The complexity cost is real — it takes longer to build, requires specialist knowledge, and produces a system that analysts cannot query directly. For a ten-person analytics team with one primary data source, Data Vault is almost certainly wrong regardless of its reputation.`,
+The critical mistake is choosing a model because it sounds more enterprise-grade or assuming a methodology alone delivers governance. Estimate training and implementation effort for the actual team and scope. Data Vault often needs marts or semantic models for convenient analyst access; that extra layer is an explicit cost to weigh.`,
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -910,8 +1103,8 @@ The critical mistake is choosing Data Vault because it sounds more enterprise-gr
 
         {[
           {
-            q: 'Computing a hash key inline in every model instead of a single shared normalisation function',
-            a: 'This lesson\'s Error Library shows the direct consequence: one model hashes MD5(customer_id) while another hashes MD5(UPPER(TRIM(customer_id))), and a source that sends mixed-case or padded values silently splits into two hub rows. Part 03 is explicit that normalisation must be identical everywhere — use one reusable macro, never compute hashes inline.',
+            q: 'Implementing key canonicalization independently in every model instead of using a shared contract',
+            a: 'This lesson\'s Error Library shows the direct consequence of inconsistent key contracts: distinct canonicalization or source namespaces can split or accidentally merge keys. Define and version an explicit encoding, then implement it once in a reusable macro/library and test cross-model consistency. Do not normalize case or whitespace unless the business-key contract permits it.',
           },
           {
             q: 'Letting a pipeline-generated timestamp leak into a satellite\'s hash_diff calculation',
@@ -923,11 +1116,11 @@ The critical mistake is choosing Data Vault because it sounds more enterprise-gr
           },
           {
             q: 'Skipping composite indexes on satellite tables because "the joins are just equality joins, they should be fast"',
-            a: 'This lesson\'s Error Library shows a 10× slowdown from exactly this assumption — an equality join still needs a composite index on (hub_hk, load_dts) or it falls back to a full satellite scan. Add the index (or CLUSTER BY on Snowflake) as part of standing up any new satellite, not after performance complaints.',
+            a: 'An equality join can still scan substantial data when storage layout, statistics, clustering or indexes do not fit the query. There is no universal 10× penalty or index prescription. Inspect the target platform\'s query plan and benchmark representative data before adding an index, clustering key or materialized structure.',
           },
           {
-            q: 'Letting an Information Mart model join two raw satellites directly when they disagree on an attribute',
-            a: 'This lesson\'s Error Library and Part 05\'s Business Vault description both point to the same fix: never let a mart join raw satellites directly when sources can conflict. Create a computed satellite (CSAT) with an explicit, documented precedence rule (e.g. COALESCE(loyalty_app.tier, orders_db.tier)) so every downstream mart gets the same, auditable answer.',
+            q: 'Letting an Information Mart combine conflicting source payloads without a governed rule',
+            a: 'When source payloads conflict, make the precedence or reconciliation rule explicit and governed. A Business Vault computed Satellite is one option; a tested mart-level transformation may also fit. Do not silently let join order or NULL fallback choose the business answer, and document ownership, effective time and lineage.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -947,8 +1140,8 @@ The critical mistake is choosing Data Vault because it sounds more enterprise-gr
         {[
           {
             error: `Hub has duplicate rows — same business key produces two different hash keys from different loading processes, splitting entity across two hub records`,
-            cause: 'Hash key computation was inconsistent. One loading process used MD5(customer_id) without normalisation; another used MD5(UPPER(TRIM(customer_id))). A source that sent customer_id with whitespace or mixed case produced a different hash. The hub now has two rows for the same conceptual entity.',
-            fix: 'Enforce normalisation in a single reusable dbt macro: hash_bk(col) → MD5(UPPER(TRIM(col::VARCHAR))). All staging models use this macro exclusively — never compute hash keys inline. Audit existing hubs for duplicates: find business keys with more than one hash key, consolidate to the canonical hash, update link FKs. Add a test: assert COUNT(DISTINCT customer_bk) = COUNT(DISTINCT hub_customer_hk) on every hub.',
+            cause: 'Writers used different source namespaces, type conversions, Unicode/case rules, NULL encodings, field ordering or serializers. Depending on the business-key contract, this can split one identity or collapse distinct identities.',
+            fix: 'Define and version the full key contract: identity scope, typed tuple encoding, canonicalization, algorithm and output encoding. Implement it centrally and test known equal and distinct cases. Profile collisions and mapping anomalies before any migration; do not blindly consolidate rows or rewrite Link foreign keys without governed identity decisions and a rollback plan.',
           },
           {
             error: `Satellite creates a new version row on every pipeline run — thousands of versions per entity with seconds between them`,
@@ -958,17 +1151,17 @@ The critical mistake is choosing Data Vault because it sounds more enterprise-gr
           {
             error: `Link table is missing rows — some order-customer relationships never loaded even though both entities exist in their hubs`,
             cause: 'The link load process used an INNER JOIN to hub_customer to resolve customer hash keys, rather than computing them directly from source data. New customers not yet in hub_customer when the link ran caused the JOIN to silently drop those order rows.',
-            fix: 'Links must compute hub hash keys directly from source business keys — the same MD5(UPPER(TRIM(customer_id))) computation used by the hub. Never join to the hub table to "look up" hash keys. This eliminates the loading dependency and enables true parallel loading. Hub and link can load simultaneously from the same staging data with zero coordination.',
+            fix: 'Compute endpoint keys from source data using the same canonical contract as Hub loads, which can avoid a lookup dependency. Then validate that each endpoint exists or is scheduled in the same atomic/load protocol, and inspect FK/constraint behavior. If using a join for a legitimate mapping step, make missing mappings observable and fail or quarantine them rather than silently dropping rows.',
           },
           {
-            error: `PIT table queries are 10× slower than expected — full satellite table scans despite equality joins`,
-            cause: 'Satellite tables are not indexed on (hub_customer_hk, load_dts). The PIT query joins on an exact load_dts value — an equality join — but without a composite index on these two columns, the database performs a full satellite scan per PIT row.',
-            fix: 'Add composite indexes on every satellite: CREATE INDEX idx_sat_customer_hk_ldts ON sat_customer(hub_customer_hk, load_dts). For Snowflake: use CLUSTER BY (hub_customer_hk, load_dts). Also verify the PIT table itself is clustered or indexed on snapshot_dts so analytical date filters can prune effectively.',
+            error: `PIT table query is unexpectedly slow — inspect the plan before changing physical design`,
+            cause: 'A PIT equality join does not guarantee a seek or prune. The platform may scan due to table size, low selectivity, clustering, stale statistics, join cardinality, or a mismatch between snapshot and query grain.',
+            fix: 'Capture the query plan and measure representative workload. Check statistics, row counts, clustering or indexes, join cardinality and snapshot-date filtering. Benchmark direct temporal queries against PIT-based queries, including PIT refresh and storage cost; apply platform-appropriate physical design only when measurement supports it.',
           },
           {
             error: `Information Mart gives different results for the same customer metric depending on which satellite is joined — source conflict not resolved`,
             cause: 'The information mart SQL joins directly to SAT_CUSTOMER_ORDERS_DB but the business team considers the loyalty app tier as authoritative. When the two satellites disagree on tier, the mart picks the wrong source — silently showing incorrect customer segmentation.',
-            fix: 'Never let information mart models join raw satellites directly. Create a computed satellite (CSAT) in the Business Vault layer that applies the agreed precedence rule: COALESCE(loyalty_app.tier, orders_db.tier) AS tier. Document the rule in code with the decision date and owner. All marts join only the CSAT — the business rule is centralised, auditable, and consistent.',
+            fix: 'Agree on source ownership, precedence, NULL behavior, time semantics and approval with domain owners. Implement the rule in a shared Business Vault model or another tested transformation layer; record its owner, effective date and lineage. Validate that downstream consumers use the governed result rather than relying on arbitrary join order.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1013,16 +1206,16 @@ print(f"null_differs_from_empty={hub_key('crm', None) != hub_key('crm', '')}")`}
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Data Vault 2.0 has three table types: Hubs (store business keys — the existence of an entity), Links (store relationships between hubs), and Satellites (store descriptive attributes with full version history per source). Every table in a Raw Vault is exactly one of these three types.',
-        'Hash keys (MD5 or SHA-256 of UPPER(TRIM(business_key))) are deterministic and computable from source data alone — no shared state, no sequence generator, no locks. This enables all hub, link, and satellite tables to load in complete parallel from the same source data simultaneously.',
-        'Every satellite row has: hub_hk (FK to parent), load_dts (when loaded), load_end_dts (when expired — NULL if current), hash_diff (hash of all business attributes), and record_source. A new row is inserted only when hash_diff changes. Never include pipeline-generated timestamps in hash_diff.',
-        'Each source system gets its own satellite. If two sources describe the same customer, there are two separate satellites. This preserves both versions for audit. Business Vault computed satellites (CSAT) apply the agreed source resolution rules for reporting — marts never join raw satellites directly.',
-        'Point-in-Time (PIT) tables pre-compute which satellite row was current at each snapshot date, transforming expensive date-range satellite scans into fast equality joins. PIT tables are the primary query interface for building Information Marts from the vault.',
-        'The four-layer architecture: Source → Staging (hash keys pre-computed) → Raw Vault (INSERT-only, no business rules, the source of truth) → Business Vault (PIT tables, SALs, source resolution) → Information Mart (dimensional model for analysts). Information Marts are rebuilt views — the Raw Vault is the source of truth.',
-        'Adding a source may require new mappings, keys, links, satellites, transformations, and consumer tests. Design the change so existing contracts remain compatible where possible; verify downstream models rather than assuming they are unaffected.',
-        'Data Vault and dimensional modeling have different complexity and history trade-offs. Choose based on integration, lineage, query, team, and governance requirements; there is no universal source-count threshold.',
-        'AutomateDV provides dbt macros for vault structures and a stage macro for derived and hashed columns. Review generated SQL, package version, and project-level hashing configuration before deployment.',
-        'The hybrid enterprise pattern: Data Vault for integration (Raw Vault + Business Vault), dimensional model for delivery (Information Mart). Never choose Data Vault because it sounds more enterprise-grade — the complexity cost is real and must be justified by specific multi-source integration and auditability requirements.',
+        'The core Raw Vault structures are Hubs (declared business-key identities), Links (relationships), and Satellites (Hub- or Link-related payload history). Specialized structures and physical columns vary by modeling standard and implementation.',
+        'Deterministic hashes can remove sequence allocation as a dependency, but identity scope, typed encoding, canonicalization, null handling, algorithm and output format must be consistent. Hashes can collide, do not prove entity identity, and are not anonymization.',
+        'Source-local keys often include a source namespace; enterprise-wide keys require an explicit identity contract. Equal-looking keys from different systems should not be merged unless that is the governed business rule.',
+        'Satellite boundaries may be source-aligned or reflect rate, security, ownership or payload shape. Multi-active satellites require child-dependent keys when multiple values are valid simultaneously.',
+        'Load time records warehouse arrival; optional business-effective time records when the source says a fact applies. Do not substitute interval end metadata for an effective-from timestamp.',
+        'An end-dated satellite updates interval metadata; it is not physically insert-only. A strict append-only design can derive intervals, but late arrivals and corrections still need an explicit history policy.',
+        'Parallel hash computation can support concurrent work, but uniqueness races, source deduplication, referential checks, transactions, orchestration and platform constraints still govern safe loading.',
+        'PIT tables are optional structures for particular as-of workloads. Equality joins may help, but performance and maintenance costs depend on platform, data volume, snapshot grain and late-arrival handling.',
+        'AutomateDV behavior is release- and adapter-specific. Pin compatible versions, distinguish LOAD_DTS from optional EFFECTIVE_FROM, and compile/test generated SQL before deployment.',
+        'A Data Vault plus dimensional delivery layer is one architectural option, not a universal enterprise rule. Choose based on integration, lineage, temporal, query, privacy, retention, team and cost requirements; verify downstream compatibility rather than assuming it.',
       ]} />
 
 

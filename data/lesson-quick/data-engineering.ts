@@ -969,30 +969,35 @@ WHERE customer_id = 7
   },
 
   [`${E}/data-vault`]: {
-    answer: 'Data Vault 2.0 models raw data as hubs (business keys), links (relationships between hubs) and satellites (descriptive attributes with full history). Hash keys computed from business keys let every table load in parallel without lookups.',
+    answer: 'Data Vault 2.0 separates declared business-key identities (Hubs), relationships (Links) and payload history (Satellites). Deterministic hashes can support independent key computation, but identity scope, canonical encoding, temporal semantics and loading constraints still need explicit design.',
     points: [
-      'Hubs record that an entity exists; satellites record how it changes.',
-      'A satellite gets a new row only when its hash_diff changes.',
-      'Business-friendly marts are built on top for reporting.',
+      'Define whether keys are source-local or enterprise-wide before hashing; hash encoding must preserve meaningful distinctions.',
+      'Choose append-only or end-dated satellite history, and separate warehouse load time from optional business-effective time.',
+      'PIT structures and dimensional marts are optional design choices; benchmark query trade-offs and govern source reconciliation.',
     ],
     example: {
-      label: 'Deterministic hash keys from business keys',
+      label: 'Source-qualified, unambiguous deterministic hash keys',
       lang: 'python',
       code: `import hashlib
+import json
 
-def hash_key(*parts):
-    text = "||".join(p.strip().upper() for p in parts)
-    return hashlib.md5(text.encode()).hexdigest()
+def hash_key(source_namespace, business_key):
+    payload = json.dumps(
+        ["hub-v1", source_namespace, business_key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
-print("hub_customer:", hash_key("cust-0007"))
-print("same key, messy input:", hash_key("  CUST-0007 ") == hash_key("cust-0007"))
-print("link_order_customer:", hash_key("ord-1042", "cust-0007"))`,
+print("same_source_same_key:", hash_key("crm", "42") == hash_key("crm", "42"))
+print("different_sources_differ:", hash_key("crm", "42") != hash_key("erp", "42"))
+print("null_differs_from_empty:", hash_key("crm", None) != hash_key("crm", ""))`,
     },
     check: {
       question: 'What does a Data Vault hub store?',
       options: ['Descriptive attributes', 'Business keys', 'Aggregated metrics', 'Relationships'],
       answer: 1,
-      explanation: 'Hubs hold business keys; links hold relationships; satellites hold attributes and history.',
+      explanation: 'Hubs record declared business-key identities; Links model relationships; Satellites hold related payload and history.',
     },
   },
 
