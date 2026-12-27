@@ -767,11 +767,11 @@ with DAG(
   },
 
   [`${E}/data-lake-architecture`]: {
-    answer: 'A data lake stores raw data of any format on cheap object storage, separates compute from storage, and applies schema when data is read. Organising it into zones (landing, bronze, silver, gold) with formats, partitions and a catalogue keeps it usable.',
+    answer: 'A data lake is an architecture for storing and making varied datasets available to workloads. It may use object storage and separate compute; schema contracts, zones, catalogs and table formats are design choices whose guarantees depend on the deployed tools.',
     points: [
-      'Landing preserves approved source inputs within retention and deletion policy.',
-      'Convert to Parquet and partition early.',
-      'Without governance a lake becomes a swamp.',
+      'Preserve approved inputs under explicit classification, quality, access, retention and recovery rules; catalog ownership and lineage.',
+      'Use zones as contracts if they fit, and choose schemas, formats and partition layouts from consumer needs, query patterns and compatible tools.',
+      'Compare storage, requests, retrieval, transfer, compute and maintenance; object consistency does not make multi-object publication atomic, and no lake is universally cheaper or faster.',
     ],
     example: {
       label: 'Zones in an S3-based lake',
@@ -786,7 +786,7 @@ s3://lake/gold/daily_revenue/                       business-ready`,
       question: 'What does schema-on-read mean?',
       options: ['Schemas are checked when data is written', 'Structure is applied when data is queried', 'There is never a schema', 'Only JSON is allowed'],
       answer: 1,
-      explanation: 'The lake accepts files as they are; the query engine interprets their structure at read time.',
+      explanation: 'Schema-on-read means a consumer applies an interpretation at query time. It does not mean schema-free data: pipelines, catalogs and table formats can validate or document contracts at other boundaries.',
     },
   },
 

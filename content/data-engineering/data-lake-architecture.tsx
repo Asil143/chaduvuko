@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Data Lake Architecture — Data Engineering | Chaduvuko',
   description:
-    'What a data lake actually is, why it was invented, how it differs from a warehouse, zone-based organisation, the storage layer, compute-storage separation, and how modern lakehouses are replacing both patterns.',
+    'Data lake architecture, zone contracts, object-storage behavior, compute and cost trade-offs, governance, and how table formats support lakehouse patterns.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function DataLakeArchitectureModule() {
   return (
     <LearnLayout
       title="Data Lake Architecture"
-      description="What a data lake is, why it was invented, zone-based organisation, compute-storage separation, and the rise of the lakehouse."
+      description="Understand data-lake contracts, object storage, cost and performance trade-offs, governance, and table-format compatibility."
       section="Data Engineering — Lesson 32"
       readTime="55 min"
     >
@@ -192,13 +192,22 @@ export default function DataLakeArchitectureModule() {
         </Para>
 
         <Para>
-          A data lake is a centralised storage repository that holds data in
-          its native raw format — structured, semi-structured, and unstructured —
-          at any scale, with compute separated from storage. The defining
-          characteristics are storage format flexibility (not just tabular rows),
-          schema-on-read (structure applied when querying, not when writing),
-          and the separation of durable cheap object storage from the compute
-          engines that query it.
+          A data lake is a logical data platform or architecture for storing and
+          making diverse datasets available for analysis, machine learning, and
+          other workloads. Many modern lakes use object storage and separate
+          storage from query compute, but there is no universal physical layout
+          or checklist that every lake must satisfy. A lake can span accounts,
+          storage systems, and catalogs; it can also contain curated tables,
+          not only untouched source files.
+        </Para>
+
+        <Para>
+          Schema-on-read describes one choice about when a consumer interprets
+          data; it does not mean that data has no schema, validation, or
+          contracts. CSV, JSON, and columnar files may carry or rely on schema
+          metadata, and governed pipelines often validate data before publishing
+          tables. Distinguish the storage layer, the table format/catalog, the
+          query engine, and the rules a data product promises to consumers.
         </Para>
 
         <HighlightBox>
@@ -206,29 +215,29 @@ export default function DataLakeArchitectureModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 16,
           }}>
-            The four defining properties of a data lake
+            Four common architectural characteristics
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
             {[
               {
                 prop: 'Any data format',
                 color: '#4285f4',
-                desc: 'CSV, JSON, Parquet, Avro, images, logs, audio, video — stored as-is without a schema enforced at write time.',
+                desc: 'A lake can retain tabular, semi-structured, and binary objects. A dataset still needs documented interpretation, validation, and access rules for its consumers.',
               },
               {
                 prop: 'Any scale',
                 color: '#00e676',
-                desc: 'Object storage (S3, ADLS, GCS) scales to petabytes with no schema migration, no index rebuilds, no DBA.',
+                desc: 'Object storage can hold very large datasets, subject to service quotas, request patterns, catalog limits, security controls, and operating design.',
               },
               {
                 prop: 'Schema-on-read',
                 color: '#7b61ff',
-                desc: 'Data is stored raw. Structure (schema, types) is applied by the query engine when data is read, not at write time.',
+                desc: 'Consumers may apply a schema while reading flexible files; curated tables commonly enforce contracts during ingestion or publication.',
               },
               {
                 prop: 'Compute-storage separation',
                 color: '#f97316',
-                desc: 'Storage (S3) and compute (Spark, Presto, Athena) are independent. Scale each independently. Pay for storage separately from queries.',
+                desc: 'In many cloud designs, object storage and query compute scale separately. Requests, metadata, networking, and compute still contribute to cost.',
               },
             ].map((item) => (
               <div key={item.prop} style={{
@@ -255,77 +264,86 @@ export default function DataLakeArchitectureModule() {
         <SectionTitle>Why Data Lakes Were Invented — The Problem They Solved</SectionTitle>
 
         <Para>
-          Data lakes did not emerge from an abstract architectural preference.
-          They emerged from a specific set of problems that data warehouses could
-          not solve economically in the early 2010s. Understanding those problems
-          makes the lake's architectural choices — raw storage, schema-on-read,
-          object storage — feel inevitable rather than arbitrary.
+          Data lakes gained momentum as organizations needed to retain diverse
+          data at scale and run distributed processing without first modeling
+          every source as a warehouse table. Lower-cost object storage and
+          independently managed compute made one common design practical, but
+          they did not make warehouses unable to store semi-structured data or
+          make a lake cheaper for every workload.
         </Para>
 
         <SubTitle>The three warehouse limitations that created demand for lakes</SubTitle>
 
         <SubSubTitle>Limitation 1 — the cost of storing unstructured and semi-structured data</SubSubTitle>
-        <CodeBox label="Warehouse cost per TB vs Hadoop vs S3, for the same data">{`A data warehouse (Teradata, Oracle, Redshift 2012) stores structured tables.
-Loading semi-structured JSON from application logs requires:
-  - Flattening the JSON into tabular columns (an ETL step)
-  - Defining a schema before loading
-  - Storing in the warehouse's proprietary columnar format
+        <CodeBox label="Why object storage changed the economics — a unit-aware planning example">{`WAREHOUSE AND LAKE COSTS ARE NOT A SINGLE PRICE PER TERABYTE
+  A warehouse may charge for storage, provisioned/consumed compute, or both.
+  An object-store design adds storage, requests, retrieval, transfer, catalog,
+  table maintenance, and the compute engine that scans or transforms files.
+  A warehouse can also store or query semi-structured data; support and pricing
+  depend on the product and workload.
 
-For unstructured data (images, audio, ML model outputs):
-Warehouses simply could not store them at all.
-You needed a separate system regardless.`}</CodeBox>
-        <Output>{`Application logs at Amazon in 2013: 10 TB/day of JSON event logs
-Cost to store in Teradata: $50,000/TB × 10 TB × 365 = $182M/year
-Cost to store on HDFS (Hadoop): ~$1,000/TB = $3.65M/year
-Cost to store on S3 (2015): $23/TB = $83,950/year`}</Output>
+WORKED CAPACITY EXAMPLE — ASSUMPTIONS, NOT A COMPANY MEASUREMENT
+  Ingest:             10 TB/day
+  Retention:          365 days
+  Compression/dedup:  ignored for this deliberately simple upper-bound model
+  Year-end capacity:  10 TB/day × 365 days = 3,650 TB
+
+If a planning exercise assumes $23 per TB-month, then the year-end storage
+component is 3,650 TB × $23/TB-month = $83,950 per month, not per year.
+That is not a current AWS quote: check region, storage class, object sizes,
+requests, retrieval, transfer, and minimum-duration charges before budgeting.
+First-year spend is not year-end capacity multiplied by twelve; calculate the
+actual retained capacity for each billing period and sum the periods.`}</CodeBox>
 
         <SubSubTitle>Limitations 2 and 3 — schema-on-write rigidity, and coupled compute/storage</SubSubTitle>
-        <CodeBox label="Why schema-on-write and coupled scaling forced the lake into existence">{`LIMITATION 2: Schema-on-write inflexibility
-  Warehouse schema must be defined before loading. A new event type requires:
-    - Schema design (hours to days)
-    - Table creation and ALTER TABLE (minutes, but blocking)
-    - ETL pipeline update (days of engineering work)
-    - Schema approval from DBA (days to weeks at large companies)
+        <CodeBox label="Why schema-on-write and coupled scaling forced the lake into existence">{`        LIMITATION 2: Model changes can create ingestion and coordination work
+          A tightly governed table contract may require schema review, compatible
+          migrations, producer changes, and consumer testing before publication.
+          The effort depends on the data platform and change; ALTER TABLE is not
+          necessarily blocking or slow, and warehouses may support nested/variant data.
 
-  At a fast-growing startup: 5 new event types per week.
-  Result: data arrives 2 weeks after the event type is shipped.
-  Business: "We can't analyse this event — the data team hasn't added it yet."
-  Data lake answer: just drop the JSON file in the landing zone.
-  No schema required at write time. Define it when you query.
+          A flexible landing area can preserve a new JSON event before every consumer
+          is ready to model it. That does not make it safe or immediately queryable:
+          record the source version, classify sensitive fields, validate the payload,
+          and publish a documented contract before downstream use.
 
-LIMITATION 3: Coupled compute and storage scaling
-  Traditional warehouse: compute and storage are the same hardware.
-  To add more storage: buy more nodes (also adds unwanted compute).
-  To add more compute: buy more nodes (also adds unwanted storage).
+LIMITATION 3: Scaling dimensions can be coupled in some platforms
+  In a fixed-size cluster, adding nodes for storage can also add compute,
+  and sizing for peak compute can leave capacity idle off-peak.
+  Managed warehouses and cloud services use different scaling and billing
+  models; some separate compute and storage without requiring a user-managed
+  Spark cluster.
 
-  At Airbnb 2011: data growing 3× per year, compute needed for batch jobs.
-  Adding storage for data growth forced adding compute they did not need.
-  Data lake answer: S3 for storage (infinite, pay per GB).
-  Spark cluster for compute (spin up/down, pay per hour).
-  Scale each independently. Pay only for what you use.
+  A common lake design stores files on object storage and runs Spark or SQL
+  compute separately. Storage can remain available while a compute cluster
+  stops, but reads, requests, network transfer, metadata, and maintenance are
+  still billable or operational concerns.
 
-THESE THREE PROBLEMS created the Hadoop + HDFS ecosystem (2009-2014)
-and then the cloud object storage + Spark ecosystem (2014-present).`}</CodeBox>
+These are recurring design pressures, not a complete historical explanation
+or proof that one architecture is always cheaper.`}</CodeBox>
 
         <SubTitle>The evolution: Hadoop → Cloud data lake</SubTitle>
 
         <SubSubTitle>Generation 1 and 2 — on-premise Hadoop, then cloud object storage + Spark</SubSubTitle>
-        <CodeBox label="Data lake evolution — Hadoop era and cloud object storage era">{`GENERATION 1: HADOOP + HDFS (2009-2016)
-  Storage: HDFS — commodity hardware, on-premise, files replicated 3×
+        <CodeBox label="Data lake evolution — Hadoop era and cloud object storage era">{`        GENERATION 1: HADOOP + HDFS (illustrative period, late 2000s onward)
+          Storage: HDFS on clusters of commodity servers; replication factor was
+                   configurable and commonly set to three, not a universal guarantee
   Compute: MapReduce → Hive → Spark (2014 onward)
   Format:  Text files (CSV, JSON), then Parquet and ORC
-  Problems: HDFS and compute tightly coupled, operational complexity
-    (ZooKeeper, NameNode HA, YARN tuning), S3 cheaper by 2015
-    ($23/TB vs $100+/TB), cluster always running even when idle
+          Trade-offs: distributed storage/compute required cluster operations, and
+            capacity and workload scaling depended on cluster design and utilization
 
-GENERATION 2: CLOUD OBJECT STORAGE + SPARK (2015-2022)
+        GENERATION 2: CLOUD OBJECT STORAGE + SEPARATE COMPUTE (illustrative pattern)
   Storage: S3 (AWS), ADLS Gen2 (Azure), GCS (Google Cloud)
-    - Infinitely scalable, 99.999999999% (11 9s) durability, $23/TB/month
-  Compute: Spark on EMR / Databricks / HDInsight (ephemeral clusters)
-    - Spin up cluster for a job, terminate when done — no idle cost
+            - Service limits, availability, durability, and pricing are provider- and
+              storage-class-specific; verify current contracts and region configuration
+          Compute: managed or self-managed Spark and SQL services
+            - Compute can scale independently, but idle, startup, and data-read costs
+              depend on the chosen service and workload
   Format:  Parquet, Avro, ORC (columnar, compressed, splittable)
-  Problems: no ACID transactions (concurrent writes corrupt partitions),
-    no row-level UPDATE/DELETE, no schema enforcement, "data swamp"`}</CodeBox>
+          Plain object storage does not provide a multi-object table transaction.
+          Catalogs, file formats, permissions, and pipeline checks can still enforce
+          schemas or governance; those properties are not absent by definition.`}</CodeBox>
 
         <SubSubTitle>Generation 3 — open table formats bring back what Gen 2 lost</SubSubTitle>
         <CodeBox label="Open table formats and the lakehouse generation">{`GENERATION 3: OPEN TABLE FORMATS + LAKEHOUSE (2020-present)
@@ -336,13 +354,14 @@ GENERATION 2: CLOUD OBJECT STORAGE + SPARK (2015-2022)
     - Apache Hudi (Uber): timeline-based record-level upserts
   Compute: Spark, Trino, Flink, Athena, Snowflake (via external tables)
 
-  What open table formats add:
-    - ACID transactions: concurrent writes without corruption
-    - Row-level UPDATE and DELETE: not just partition-level operations
-    - Time travel: query data as of a specific timestamp or version
-    - Schema evolution: add/rename columns without rewriting data
-    - Partition evolution: change partition strategy without rewriting
-    - Optimistic concurrency: multiple writers, serialisable isolation`}</CodeBox>
+  Table formats add transactional metadata and table semantics on object storage.
+  The exact capabilities and guarantees depend on the format version, enabled
+  table features, catalog/commit protocol, storage system, and query engine.
+  Row-level DML may rewrite data files; it is not necessarily an in-place edit.
+  Time travel is limited by retained snapshots and data files. Schema and
+  partition evolution behavior differs among formats and engines. Concurrent
+  writers use format-specific conflict checks; retry only after re-reading and
+  recomputing when the operation is safe to replay.`}</CodeBox>
       </section>
 
       <Divider />
@@ -368,28 +387,29 @@ GENERATION 2: CLOUD OBJECT STORAGE + SPARK (2015-2022)
           ]}
           keys={['dim', 'lake', 'warehouse']}
           rows={[
-            { dim: 'Schema model', lake: 'Schema-on-read: structure applied at query time', warehouse: 'Schema-on-write: structure enforced at load time' },
-            { dim: 'Data formats', lake: 'Any format: CSV, JSON, Parquet, images, logs, audio', warehouse: 'Structured tabular data only' },
-            { dim: 'Storage cost', lake: 'Very low — S3 at $23/TB/month', warehouse: 'Higher — proprietary compressed columnar storage' },
-            { dim: 'Query speed', lake: 'Slower — metadata overhead, no native indexing', warehouse: 'Faster — columnar indexes, result caching, statistics' },
-            { dim: 'ACID transactions', lake: 'No (plain), Yes (with Delta/Iceberg/Hudi)', warehouse: 'Yes — native, mature' },
-            { dim: 'Row-level updates', lake: 'No (plain), Yes (with Delta/Iceberg MERGE)', warehouse: 'Yes — standard UPDATE/DELETE' },
-            { dim: 'Schema enforcement', lake: 'Optional (schema-on-read by default)', warehouse: 'Mandatory (schema-on-write enforced)' },
-            { dim: 'Data types', lake: 'Any — unstructured text, images, ML models', warehouse: 'Structured only — numbers, strings, dates' },
-            { dim: 'Access patterns', lake: 'Batch analytics, ML training, ad-hoc exploration', warehouse: 'BI dashboards, SQL analytics, aggregated reporting' },
-            { dim: 'Governance', lake: 'Requires explicit effort — data catalogs, access control', warehouse: 'Built-in — column-level permissions, row-level security' },
-            { dim: 'Scaling model', lake: 'Decouple: storage and compute scale independently', warehouse: 'Coupled or semi-coupled (Snowflake separates more)' },
-            { dim: 'Best tools 2026', lake: 'S3 + Delta Lake + Spark + Databricks', warehouse: 'Snowflake, BigQuery, Redshift, ClickHouse' },
+            { dim: 'Schema model', lake: 'May be interpreted at query time, registered in a catalog, or enforced at a table-publication boundary', warehouse: 'Usually provides managed table schemas; semi-structured and external data support varies by product' },
+            { dim: 'Data formats', lake: 'Can retain files and tables in several formats; a query engine still needs a supported reader and schema', warehouse: 'Managed tables plus product-specific nested, semi-structured, external, or object-backed data features' },
+            { dim: 'Storage cost', lake: 'Often separates object storage from compute; compare storage, requests, retrieval, transfer, catalog and maintenance charges', warehouse: 'Compare storage, compute, caching, concurrency, retention and network charges for the chosen service' },
+            { dim: 'Query performance', lake: 'Depends on file/table format, metadata, layout, pruning, engine, network and cache state', warehouse: 'Depends on service architecture, workload, capacity, statistics, cache, queueing and data layout' },
+            { dim: 'Transactions', lake: 'Plain objects do not form a table transaction; table formats add defined commit semantics when supported by the storage/catalog/engine combination', warehouse: 'Transaction and isolation behavior is service-specific; read the selected product’s documented limits' },
+            { dim: 'Updates and deletes', lake: 'Plain files are immutable objects; table formats and engines implement DML with format-specific rewrites, delete files or merge behavior', warehouse: 'Managed tables commonly expose DML, subject to service-specific semantics, cost and constraints' },
+            { dim: 'Schema enforcement', lake: 'Can be enforced in a catalog, table format, ingestion pipeline or publication contract; raw landing can remain flexible', warehouse: 'Managed schemas are common, but validation and semi-structured behavior vary by engine and table type' },
+            { dim: 'Data types', lake: 'Can retain binary and semi-structured objects; those objects are not automatically queryable as relational rows', warehouse: 'Strong relational analytics plus product-specific nested, semi-structured and external data support' },
+            { dim: 'Access patterns', lake: 'Useful for retained source data, batch processing, data science, and multi-engine access when designed for those workloads', warehouse: 'Useful for managed SQL analytics and BI where its concurrency and service model fit' },
+            { dim: 'Governance', lake: 'Requires explicit ownership, metadata, lineage, quality, classification and access controls; tools can provide these capabilities', warehouse: 'Managed governance features vary; still requires ownership, classification, policies and operational controls' },
+            { dim: 'Scaling model', lake: 'Object storage and compute are often billed/scaled separately, with service quotas and data-movement trade-offs', warehouse: 'Some services couple or abstract capacity; others separate storage and compute or support external tables' },
+            { dim: 'Example technologies', lake: 'S3, ADLS, GCS, Parquet, Delta Lake, Iceberg, Hudi and multiple compute engines (check compatibility)', warehouse: 'Snowflake, BigQuery, Redshift, ClickHouse and other managed or self-managed SQL systems' },
           ]}
         />
 
         <Callout type="tip">
-          <strong>The modern answer is not "lake or warehouse."</strong> It is
-          "lake for raw storage and ML, warehouse for structured analytics." Most
-          mature data platforms have both. Data flows from sources → data lake
-          (raw storage, EL) → transformation → data warehouse (Silver/Gold, SQL
-          analytics). The lakehouse architecture (Delta Lake, Iceberg) blurs this
-          boundary by adding warehouse-like features to the lake layer.
+          <strong>There is no universal lake-versus-warehouse rule.</strong> A
+          platform may use one, both, or a managed service that combines pieces
+          of each. Decide from the actual data contract, access pattern,
+          concurrency, latency, governance, portability and total operating cost.
+          A lakehouse table format can provide table-level features over object
+          storage, but does not make every engine or deployment behave like every
+          warehouse.
         </Callout>
       </section>
 
@@ -401,15 +421,22 @@ GENERATION 2: CLOUD OBJECT STORAGE + SPARK (2015-2022)
         <SectionTitle>Zones — How a Data Lake Is Organised Into Layers</SectionTitle>
 
         <Para>
-          A raw dump of files on S3 is not a data lake — it is a data swamp.
-          The difference is organisation. Every mature data lake uses a zone-based
-          architecture that separates data by its quality level, transformation
-          state, and access pattern. The zone model is the foundation of both
-          the Medallion Architecture (covered in Lesson 33) and every well-governed
-          data lake.
+          A raw dump of files can become difficult to discover, trust and govern.
+          A zone model is one useful way to communicate data contracts, but it is
+          not mandatory and the names are not a standard enforced by storage.
+          Some platforms use landing/raw/curated zones; others organize around
+          products, domains, table formats or access boundaries. Choose labels
+          that make ownership, transformations and consumer guarantees explicit.
         </Para>
 
         <SubTitle>The standard four-zone model</SubTitle>
+        <Callout type="tip">
+          Landing/Bronze/Silver/Gold is a common teaching pattern, not a rule that
+          every organization or product must follow. The contract matters more
+          than the label: describe the data grain, source/version, validations,
+          privacy classification, owner, readers, writers, freshness and
+          retention for each published dataset.
+        </Callout>
 
         <SubSubTitle>The bucket layout — one prefix per zone, entity, and partition</SubSubTitle>
         <CodeBox label="Data lake zone organisation — the bucket layout">{`DATA LAKE ZONES (S3 bucket organisation for FreshCart):
@@ -460,36 +487,41 @@ s3://freshcart-data-lake/
   Purpose:     Exact copy of data as received from source
   Transform:   None — file written exactly as received
   Format:      Whatever the source sends (JSON, CSV, XML)
-  Retention:   30-90 days (after Bronze conversion, can expire)
-  Access:      Pipeline engineers only
-  Key rule:    IMMUTABLE — never modify, never delete during retention
+  Retention:   Set per source, replay need, privacy policy and approved schedule
+  Access:      Limit by data classification and operational need
+  Key rule:    Preserve the captured source version and record corrections;
+               immutability needs versioning/retention controls, not a prefix name
 
 ZONE 2 — BRONZE (Raw Standardised)
   Purpose:     Landed data converted to standard format (Parquet)
-               with minimal transformation — types coerced for load compatibility
-  Transform:   Format conversion, Hive partitioning, add ingestion metadata
-  Format:      Parquet + Snappy/ZSTD compression, Hive-partitioned
-  Retention:   1-3 years (raw data for reprocessing)
-  Access:      Pipeline engineers, data scientists (raw exploration)
-  Key rule:    APPEND ONLY via CDC/incremental — preserve all history`}</CodeBox>
+               with transformations and type coercion recorded explicitly
+  Transform:   Often format conversion, partitioning and ingestion metadata;
+               preserve enough source/version detail to replay or reconcile
+  Format:      Select Parquet or another supported format for the workload
+  Retention:   Govern per dataset; raw history is not automatically permanent
+  Access:      Grant only the classified fields and operations each role needs
+  Key rule:    Append, version, merge or replace according to the source contract;
+               do not assume every bronze dataset is append-only`}</CodeBox>
 
         <SubSubTitle>Silver and Gold — where trust and business logic get added</SubSubTitle>
         <CodeBox label="Zone characteristics — Silver and Gold">{`ZONE 3 — SILVER (Cleaned and Typed)
   Purpose:     Trusted, clean, validated data for analytical use
   Transform:   Type casting, deduplication, validation, NULL handling,
-               normalisation, PII masking, business rule application
-  Format:      Delta Lake / Iceberg (ACID, time travel) partitioned by date
-  Retention:   2-5 years
-  Access:      Data engineers, analysts, BI tools, ML engineers
-  Key rule:    IDEMPOTENT UPDATES via MERGE — not append-only
+               normalisation, approved privacy transformations and business rules
+  Format:      A supported table/file format chosen for the readers and workload
+  Retention:   Set from product, recovery, privacy and business requirements
+  Access:      Grant to named roles according to classification and purpose
+  Key rule:    Define the grain and replay/correction semantics; MERGE is one
+               possible write strategy, not a universal rule
 
 ZONE 4 — GOLD (Business-Ready Aggregates)
   Purpose:     Pre-computed metrics and aggregates for dashboards and APIs
   Transform:   Aggregation, joining, business metric computation
-  Format:      Delta Lake, typically small (GB not TB)
-  Retention:   Long-term (1+ years)
+  Format:      Choose table or serving technology for the consumer SLA
+  Retention:   Retain according to consumer, audit and correction contracts
   Access:      Analysts, BI tools, downstream APIs
-  Key rule:    REBUILT regularly from Silver — not primary source of truth`}</CodeBox>
+  Key rule:    Document lineage and rebuild/reconciliation behavior; Gold may
+               be persisted and operationally important to its consumers`}</CodeBox>
 
         <SubTitle>Access control by zone</SubTitle>
 
@@ -510,9 +542,12 @@ ZONE 4 — GOLD (Business-Ready Aggregates)
 # role/data-scientist:     s3:GetObject on bronze/*, silver/*, gold/*
 #                          (bronze for raw ML training data)
 
-# CRITICAL: landing and bronze zones contain raw PII (emails, phone numbers)
-# Analysts and BI tools must NEVER have direct access to landing/bronze.
-# Only masked/anonymised Silver and Gold are accessible to analysts.`}</CodeBox>
+# Example policy, not a universal role definition: raw zones may contain
+# personal or confidential fields, so classification and approved purpose drive
+# access. Analysts normally receive only the fields and datasets they need.
+# Masking or pseudonymizing data does not automatically make it anonymous.
+# These action sketches omit bucket listing, KMS, session, and organization
+# policy details; test the effective permissions in the deployed account.`}</CodeBox>
 
         <SubSubTitle>The same principle on Azure and in the warehouse layer</SubSubTitle>
         <CodeBox label="Cross-platform access control — ADLS and Snowflake">{`# Azure ADLS Gen2 equivalent:
@@ -544,7 +579,7 @@ ZONE 4 — GOLD (Business-Ready Aggregates)
         <SectionTitle>Object Storage — The Foundation Everything Else Sits On</SectionTitle>
 
         <Para>
-          Every modern data lake is built on object storage — S3, Azure Data
+          Many modern data lakes use object storage — S3, Azure Data
           Lake Storage Gen2, or Google Cloud Storage. Understanding how object
           storage works at a level below the API is what lets a data engineer
           make correct decisions about file sizes, naming, access patterns,
@@ -553,93 +588,118 @@ ZONE 4 — GOLD (Business-Ready Aggregates)
 
         <SubTitle>How S3 works internally — what every DE must know</SubTitle>
 
-        <SubSubTitle>The object model, and why "directories" are a UI fiction</SubSubTitle>
+        <SubSubTitle>The object model, and what slash-delimited prefixes mean</SubSubTitle>
         <CodeBox label="S3 object model and the listing implication">{`S3 OBJECT MODEL:
-  Everything is an object. An object has:
+  In a general purpose S3 bucket, data is addressed by object keys. An object has:
     - Key:        the "path" — "bronze/orders/date=2026-03-17/part-001.parquet"
     - Value:      the bytes of the file
     - Metadata:   content-type, user-defined key-value pairs, system metadata
-    - ETag:       MD5 hash of the content (used for integrity checking)
+    - ETag:       an entity tag; do not assume it is a whole-object MD5 checksum
     - Version ID: if versioning is enabled
 
-  There are no real directories — the key is just a string.
-  "Directories" are a UI fiction — a key ending in / is a zero-byte object.
-  s3://bucket/bronze/orders/ is just a prefix filter on keys, not a real dir.
+  General purpose buckets do not use filesystem directories to interpret keys.
+  A console may display slash-delimited prefixes as folders; a client may also
+  create a zero-byte folder-marker object, but that marker is optional.
+  S3 Express One Zone directory buckets are a distinct bucket type with
+  different supported operations and constraints.
 
   IMPLICATION FOR LISTING:
-    ListObjectsV2 returns all keys matching a prefix.
-    s3://bucket/bronze/orders/ with 1,000,000 objects:
-      → 1,000 API calls (1,000 objects per page)
-      → Athena/Spark must list all keys to find relevant partitions
-      → Use Hive-style partitioning to reduce list scope`}</CodeBox>
+    ListObjectsV2 returns a page of up to 1,000 matching objects.
+    Enumerating 1,000,000 keys takes at least 1,000 pages, plus request latency.
+    A table catalog, manifest, or partition filter may avoid a full bucket scan;
+    do not assume every query engine lists every object for every query.`}</CodeBox>
 
         <Para>
-          Because a "directory" is just a filter on key strings, two properties
-          that come for free in a real filesystem — knowing a write is visible,
-          and knowing how much traffic one part of the bucket can absorb — are
-          not automatic on S3. Both are governed by explicit rules, covered next.
+          In general purpose buckets, a prefix is a string filter over object
+          keys, not a filesystem directory. S3 documents strong consistency for
+          object operations, while high request rates are served by partitions
+          that scale as traffic grows. These are separate properties: consistency
+          does not make a multi-object dataset publication atomic, and a prefix
+          does not guarantee a fixed throughput ceiling.
         </Para>
 
-        <SubSubTitle>Consistency guarantees and the request-rate limits that shape partition design</SubSubTitle>
+        <SubSubTitle>Consistency guarantees and the request-rate behavior to design for</SubSubTitle>
         <CodeBox label="S3 consistency model and performance limits">{`S3 CONSISTENCY MODEL (since Dec 2020):
-  S3 provides strong read-after-write consistency for all operations.
-  After a PUT: the GET immediately returns the new object. ✓
-  After a DELETE: the GET immediately returns 404. ✓
-  This was eventually consistent before Dec 2020 — old code may still
-  have unnecessary sleep() calls to work around the old model.
+  Amazon S3 documents strong read-after-write consistency for object PUT, GET,
+  DELETE, and LIST operations, including overwrites and metadata reads.
+  After a successful PUT, a subsequent read/list observes the documented change.
+  After a successful DELETE, a subsequent read/list observes the deletion.
+  This is not a transaction across several independent object writes.
 
 S3 PERFORMANCE:
-  Request rate limits (per prefix):
-    3,500 PUT/COPY/POST/DELETE requests per second
-    5,500 GET/HEAD requests per second
-  Each unique prefix has its own limits:
-    s3://bucket/a/  and  s3://bucket/b/  are SEPARATE rate limits
-    Use date-partitioning: orders/date=2026-03-17/ and orders/date=2026-03-18/
-    give each day its own rate limit bucket — effectively unlimited
+  AWS documents at least 3,500 PUT/COPY/POST/DELETE or 11,000 GET/HEAD
+  requests per second per partitioned prefix, with automatic scaling as
+  request patterns grow. These figures are guidance, not a promise that every
+  newly hot prefix immediately sustains that rate.
+  Scaling is gradual; temporary 503 Slow Down responses can occur during ramp-up.
+  A prefix is any leading character sequence; slash is not special. Merely
+  adding date=... after a shared key prefix does not guarantee independent
+  partitions or unlimited throughput. Load-test the actual key distribution.
 
   Multipart upload:
-    Objects > 5 MB: use multipart upload (automatic in boto3/s3fs)
-    Parts uploaded in parallel → fast for large files
-    Minimum part size: 5 MB (except last part), maximum object size: 5 TB`}</CodeBox>
+    Consider multipart upload for objects around 100 MB or larger; SDK behavior
+    and thresholds depend on the client and configuration.
+    Parts can upload independently and in parallel, improving throughput and
+    retry efficiency for large transfers.
+    Part size: 5 MiB to 5 GiB (last part has no minimum); maximum 10,000 parts.
+    Current documented maximum object size: 48.8 TiB. Check AWS limits before
+    designing around a service maximum.`}</CodeBox>
 
         <SubSubTitle>Storage classes, lifecycle transitions, and key-naming rules</SubSubTitle>
-        <CodeBox label="S3 storage classes, cost, and naming best practices">{`S3 STORAGE CLASSES AND COST (US East, 2026 approximate):
-  Standard:            $0.023/GB/month  — frequently accessed
-  Standard-IA:         $0.0125/GB/month — infrequently accessed, instant retrieval
-  Glacier Instant:     $0.004/GB/month  — archive, instant retrieval
-  Glacier Flexible:    $0.0036/GB/month — archive, 3-5 hour retrieval
-  Glacier Deep Archive: $0.00099/GB/month — coldest archive, 12+ hours
+        <CodeBox label="S3 storage classes, cost, and naming best practices">{`S3 STORAGE CLASS CHOICE — COMPARE THE WHOLE ACCESS PATTERN:
+  Standard / Express One Zone: frequent access, with different latency,
+    availability-zone and pricing characteristics.
+  Intelligent-Tiering: may suit changing or unknown access patterns; monitoring
+    and optional archive tiers have their own behavior and charges.
+  Standard-IA / One Zone-IA: infrequent access; minimum billable object size,
+    minimum storage duration and retrieval charges can change the result.
+  Glacier classes: archive retrieval latency, restore requests, minimum
+    duration and early-transition/deletion charges matter.
 
-  Lifecycle policy automatically transitions objects between classes.
-  Apply per prefix: landing/ transitions to IA after 7 days, delete after 30.
+  Monthly cost model:
+    stored GB-months × regional class rate
+    + requests + retrieval + transfer + lifecycle requests
+    + minimum-duration / minimum-object-size charges where applicable
+  Confirm current regional rates and service terms with AWS pricing tools.
+
+  Lifecycle rules can transition or expire matching objects, but a rule is not
+  a retention policy by itself. Base age, class transition, legal hold, object
+  versioning, deletion behavior, minimum duration and recovery needs must agree.
+  Do not transition a short-lived landing file to an archive tier if it will be
+  deleted before that tier's minimum-duration period has elapsed.
 
 S3 NAMING BEST PRACTICES:
-  Use lowercase: S3 is case-sensitive but tools treat case inconsistently
-  Use hyphens not underscores in bucket names: freshcart-data-lake
-  Use underscores in object keys for compatibility: date=2026-03-17
-  Avoid special characters: only a-z, 0-9, /, -, _, .
-  Never put credentials or PII in bucket names or object keys
-  (keys appear in logs, access logs, CloudTrail)`}</CodeBox>
+  Object keys are case-sensitive. Use a documented, stable naming convention
+  and test how SDKs, URLs, query engines and logging tools encode it.
+  Bucket names and object keys have different naming rules; do not apply bucket
+  naming restrictions to object keys.
+  Avoid secrets and sensitive personal data in keys: names can appear in logs,
+  monitoring, audit records, and support tools.
+  Treat partition columns and key layout as workload/catalog design choices;
+  adding path segments does not itself guarantee faster queries.`}</CodeBox>
 
         <SubTitle>ADLS Gen2 — how it differs from S3</SubTitle>
 
-        <SubSubTitle>A real hierarchical namespace, and finer-grained POSIX access control</SubSubTitle>
+        <SubSubTitle>Hierarchical namespace operations, and finer-grained POSIX access control</SubSubTitle>
         <CodeBox label="ADLS Gen2 — hierarchical namespace and access control">{`HIERARCHICAL NAMESPACE (HNS):
-  ADLS Gen2 supports a true hierarchical namespace — directories are real,
-  not just key prefixes. This has performance implications:
-    - Rename a directory: atomic O(1) operation
-      S3: must copy all objects to new prefix, delete originals — O(n) time
-    - Delete a directory: O(1) in ADLS, O(n) in S3
-    - Directory listing: O(1) in ADLS (real directory), O(n) in S3 (list all keys)
-  For Spark jobs that rename output directories (common in Hadoop code):
-    ADLS is significantly faster than S3 for this operation.
+          ADLS Gen2 can enable a hierarchical namespace, where directories are
+          first-class namespace entries rather than only slash-delimited key prefixes.
+          Azure documents atomic directory manipulation for rename/delete operations;
+          flat object-store workflows may need to copy or process many objects.
+          This does not make directory listing universally O(1): listing still returns
+          entries and may require pagination. Benchmark the operation the workload uses.
+          Check HNS enablement, account compatibility, API, tool support and cost before
+          migrating an existing storage account or assuming filesystem semantics.
 
 ACCESS CONTROL:
   ADLS supports POSIX-style ACLs on files and directories:
-    - Owner: full rwx, Owning group: configurable rwx, Other: configurable rwx
-    - Named user/group ACLs (like Linux setfacl)
-  This is finer-grained than S3's bucket policy + IAM combination.
-  Azure Active Directory integration: assign ADLS ACLs to AAD groups.`}</CodeBox>
+            - Owner, owning group and other permissions can be configured
+            - Default ACLs can apply to newly created children
+            - Directory traversal and effective permissions matter for nested paths
+          ACLs interact with Azure RBAC, default ACLs, directory traversal and the
+          identity used by each client; test effective access on nested paths.
+          Use Microsoft Entra ID groups/service identities and grant only required
+          read/write/execute permissions.`}</CodeBox>
 
         <SubSubTitle>Protocol choice, cost tiers, authentication, and how GCS compares</SubSubTitle>
         <CodeBox label="ADLS protocol, cost, authentication, and GCS comparison">{`PROTOCOL:
@@ -649,21 +709,28 @@ ACCESS CONTROL:
   Use DFS API for hierarchical operations (rename, directory delete).
   In Spark: spark.read.parquet('abfss://container@account.dfs.core.windows.net/path')
 
-COST (2026 approximate):
-  LRS (Locally Redundant):  $0.018/GB/month  (similar to S3 Standard)
-  ZRS (Zone Redundant):     $0.023/GB/month
-  GRS (Geo Redundant):      $0.036/GB/month
+COST MODEL:
+  Price varies by region, redundancy, access tier, transaction type, capacity,
+  retrieval and data transfer. Compare the selected redundancy/tier in the
+  current Azure pricing calculator rather than memorizing one GB-month number.
+  A fair comparison uses the same region, availability/recovery target,
+  retention, request volume, retrieval pattern and transfer assumptions.
 
 AUTHENTICATION:
-  Service Principal (recommended for pipelines): Client ID + Secret → OAuth token
-  Managed Identity (best for Azure VMs / AKS): no credentials needed
-  Shared Access Signature (SAS): time-limited URL for temporary external access
+  Managed Identity/workload federation: prefer where the workload and service
+    support it; avoid distributing long-lived credentials.
+  Service Principal: use a supported credential flow; if a secret is required,
+    store and rotate it with an approved secret-management service.
+  Shared Access Signature (SAS): scope permissions and lifetime narrowly;
+    protect the URL as a credential and revoke/rotate it when appropriate.
 
-GCS (Google Cloud Storage) is similar to S3:
-  - Strong read-after-write consistency since launch — GCS never had the
-    eventually-consistent behaviour S3 had before Dec 2020 (see above)
-  - Similar object model, bucket-based, gs:// URI scheme
-  - Strong integration with BigQuery (native external tables)`}</CodeBox>
+GCS (Google Cloud Storage):
+  - Google documents strong global consistency for supported object and bucket
+    read-after-write, metadata, deletion and listing operations.
+  - Check operation-specific consistency notes, caches and product integrations;
+    do not infer guarantees from another provider's history.
+  - gs:// objects, request patterns, storage classes and BigQuery integrations
+    have provider-specific limits and pricing. Validate the chosen path.`}</CodeBox>
       </section>
 
       <Divider />
@@ -674,77 +741,85 @@ GCS (Google Cloud Storage) is similar to S3:
         <SectionTitle>Compute-Storage Separation — Why It Changes Everything</SectionTitle>
 
         <Para>
-          The separation of compute from storage is the architectural decision
-          that makes cloud data lakes economically viable and operationally
-          flexible. It sounds like an infrastructure detail but has profound
-          consequences for how a data platform is designed, scaled, and costed.
+          Separating compute from storage is one architectural choice that can
+          make cloud data platforms more flexible to scale and operate. It sounds
+          like an infrastructure detail but has important consequences for how
+          a platform is designed, measured and costed.
         </Para>
 
         <SubSubTitle>Coupled hardware vs decoupled storage and compute</SubSubTitle>
-        <CodeBox label="Traditional coupled warehouse vs a decoupled cloud data lake">{`TRADITIONAL WAREHOUSE (coupled compute and storage):
-  Data stored ON the same machines that query it.
-  Teradata: storage and CPU on the same proprietary blades.
-  Redshift (original): storage and compute on the same EC2 instances.
+        <CodeBox label="Traditional coupled warehouse vs a decoupled cloud data lake">{`TRADITIONAL WAREHOUSE (one possible coupled deployment):
+  Some appliances/deployments couple storage capacity and compute capacity.
+  Adding nodes can add both resources, depending on the architecture.
   IMPLICATIONS:
-    To add 10 TB storage: buy 10 TB of nodes (also adds ~10× compute).
-    Peak CPU needs (end-of-month reports): must always have peak nodes running.
-    Off-peak (2 AM): same nodes idle, same cost.
-    Hardware utilisation: typically 10-30% of capacity.
+    Storage expansion may require capacity changes that also affect compute.
+    Peak workloads may influence provisioned capacity and off-peak utilization.
+    These outcomes depend on the platform's scaling and billing model.
 
-CLOUD DATA LAKE (decoupled compute and storage):
-  Data stored on S3 (storage-only, no compute).
-  Query engines (Spark, Athena, Presto) are separate compute resources.
+CLOUD DATA LAKE (one common decoupled design):
+  Data is stored on object storage; query engines can be separate resources.
   IMPLICATIONS:
-    To add 10 TB storage: write more data to S3. Compute unchanged.
-    Peak CPU needs: spin up a large Spark cluster for 4 hours. Terminate after.
-    Off-peak: S3 still holds data, zero compute running. Zero compute cost.`}</CodeBox>
-        <Output>{`COST COMPARISON FOR A 100 TB DATA PLATFORM:
-  Storage: 100 TB × $23/TB/month = $2,300/month always-on
-  Compute: 20 Spark jobs/day × 10 r5.4xlarge × $1/hr × 1 hr = $200/day
-  Total:   $2,300 + ($200 × 30) = $8,300/month
+    Storage capacity and cluster size can be managed independently.
+    A temporary cluster can be stopped after a batch, when the service permits.
+    Stored data, requests, catalogs, serverless queries and other services can
+    still incur charges when a particular cluster is stopped.`}</CodeBox>
+        <Output>{`ILLUSTRATIVE MONTHLY COST MODEL — NOT A PROVIDER QUOTE:
+  Storage: 100 TB × assumed $23/TB-month = $2,300/month
+  Compute: 20 jobs/day × 10 instances × assumed $1/instance-hour × 1 hour
+           = $200/day; at 30 days, $6,000/month
+  Subtotal: $2,300 + $6,000 = $8,300/month
 
-  Traditional warehouse equivalent (Redshift):
-  dc2.8xlarge (16 nodes for 100 TB): $52,000/month
-  → Cloud lake is ~6× cheaper for the same data volume`}</Output>
+  The assumptions are placeholders, not current S3 or compute rates. This
+  subtotal omits requests, retrieval, transfer, catalog, table maintenance,
+  discounts, idle time and operational effort.
+
+  Compare against a warehouse quote for the same region, retention, concurrency,
+  query mix, availability target, performance SLA and data movement. Do not
+  compare storage capacity alone or infer a universal lake/warehouse ratio.`}</Output>
 
         <Para>
-          That ~6× cost gap is the headline number, but it is not free — it is
-          bought by giving up the physical proximity between compute and data
-          that a coupled warehouse has by default. The next box makes that
-          trade-off, and how modern warehouses claw some of the speed back
-          with caching, explicit.
+          Separation gives teams independent scaling choices, not a guaranteed
+          cost reduction. Total cost and latency depend on the selected services,
+          storage layout, workload, network, cache state and operating model. A
+          benchmark should measure those trade-offs instead of relying on one
+          provider-independent lake-versus-warehouse multiplier.
         </Para>
 
         <SubSubTitle>The trade-off: the network hop, and how modern warehouses hide it</SubSubTitle>
-        <CodeBox label="The trade-off, hybrid warehouses, and the S3 network performance gap">{`THE TRADE-OFF:
-  Coupled: faster queries (data near compute, no network hop)
-  Decoupled: more flexible, cheaper, scales each dimension independently
+        <CodeBox label="The trade-off, caching, and measuring object-storage performance">{`THE TRADE-OFF:
+  Coupled or co-located designs may reduce some data movement for a workload.
+  Decoupled designs can scale storage and compute separately, subject to
+  service-specific network, metadata, request and billing behavior.
 
   Modern cloud warehouses (Snowflake, BigQuery) use a hybrid approach:
-    - Data stored in cloud object storage (S3-equivalent)
-    - Compute clusters (virtual warehouses) read from storage
-    - Result cache and local disk cache reduce the network penalty
-    - Effectively decoupled but with intelligent caching to preserve speed
+    - Storage and compute architectures differ by product and deployment.
+    - Caching may reduce repeated reads, but cache scope, eligibility,
+      invalidation and cold-query behavior are product-specific.
 
-SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
-  Spark reading 1 TB from local HDFS: ~100 GB/s aggregate throughput
-  Spark reading 1 TB from S3: ~10 GB/s per cluster (network bottleneck)
-  → S3 reads are ~10× slower than HDFS for the same cluster size
+OBJECT STORAGE PERFORMANCE IS A MEASUREMENT, NOT A FIXED RATIO:
+  Results depend on object size/count, concurrent requests, key distribution,
+  client/network limits, region, format, compression, query pruning, engine,
+  retries and cache state. Do not quote a universal S3-versus-HDFS throughput.
+  Benchmark representative data and queries with cold and warm cache runs.
 
   MITIGATION:
     1. Use Parquet with predicate pushdown — read only needed columns/rows
     2. Use columnar formats — minimise bytes transferred per query
     3. Partition data — read only relevant partitions
-    4. Use Delta Lake data skipping — skip files with no matching rows
-    5. S3 Express One Zone (new, 2023): 10× lower latency than standard S3
-    6. Use Snowflake/BigQuery for interactive queries (they cache aggressively)
-       Use Spark for batch processing where latency is acceptable`}</CodeBox>
+    4. Use supported table metadata/data skipping where available, and verify
+       that the chosen engine actually uses it.
+    5. Choose a storage class/service for the latency and availability target;
+       S3 Express One Zone has directory-bucket requirements and distinct
+       behavior/pricing, so validate compatibility before selecting it.
+    6. Compare engines with the actual interactive and batch workload; do not
+       assume every query is cached or that cache behavior is transparent.`}</CodeBox>
 
         <TryThis>
-          For a table you work with, estimate its storage cost on S3 ($23/TB/month)
-          versus what it would cost sitting inside a fully-provisioned warehouse
-          cluster sized to hold it permanently. The gap is usually the single
-          clearest argument for keeping raw and historical data in a lake.
+          For a table you work with, estimate object-storage and compute costs
+          separately, then add requests, retrieval, transfer and maintenance.
+          Compare that model with a warehouse quote under the same workload and
+          service-level assumptions. Record the region, rates and date used so
+          the estimate can be updated instead of treated as a permanent price.
         </TryThis>
       </section>
 
@@ -756,18 +831,19 @@ SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
         <SectionTitle>Governance — How Data Lakes Become Data Swamps</SectionTitle>
 
         <Para>
-          The data swamp problem is universal: every organisation that builds
-          a data lake without a governance strategy eventually ends up with
-          petabytes of unorganised files where nobody knows what data is in them,
-          who owns it, whether it is trustworthy, or how to query it. The lake
-          degrades from a strategic asset to an expensive dump of uncertain quality.
+          A data lake without ownership and governance can accumulate files that
+          are difficult to discover, interpret, trust or query. At sufficient
+          scale, unclear ownership, quality and access rules can turn useful
+          storage into an expensive operational burden. The exact symptoms and
+          scale depend on the organization and its controls.
         </Para>
 
         <Para>
           Governance is not a single tool or policy — it is the ongoing practice
-          of maintaining the discoverability, quality, lineage, and access control
-          of data in the lake. Data lakes require explicit governance investment
-          that data warehouses handle implicitly through schema enforcement.
+          of maintaining discoverability, quality, lineage, classification and
+          access control. A warehouse may provide managed schema, catalog and
+          policy features, but those features still need configuration and
+          operations; a lake can use catalogs and publication contracts too.
         </Para>
 
         <SubTitle>The four governance pillars</SubTitle>
@@ -777,7 +853,7 @@ SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
             pillar: 'Data Catalogue',
             color: '#00e676',
             problem: 'Nobody knows what data exists in the lake or what it means.',
-            solution: 'A searchable inventory of all datasets with descriptions, owners, schemas, sample data, and usage statistics. AWS Glue Data Catalog, Apache Atlas, Amundsen, DataHub.',
+            solution: 'A searchable inventory of datasets with descriptions, owners, schemas, approved safe samples, and usage statistics. AWS Glue Data Catalog, Apache Atlas, Amundsen, DataHub.',
             practice: 'Every new table added to the lake must have: owner, description, update frequency, and schema documented in the catalog. Enforce this as a pull request requirement.',
           },
           {
@@ -785,7 +861,7 @@ SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
             color: '#7b61ff',
             problem: 'A metric is wrong. Nobody knows which pipeline produced it or what source data it came from.',
             solution: 'Track the transformation history of every dataset — where it came from, what transformed it, what datasets depend on it. dbt lineage graph, OpenLineage, Marquez, DataHub.',
-            practice: 'Every dbt model\'s lineage is automatically documented. Every Spark job emits OpenLineage events. Analysts can trace any metric back to its source table.',
+            practice: 'Configure dbt artifacts and Spark OpenLineage instrumentation, then verify that expected events are emitted and retained. Analysts should be able to trace supported metrics through the recorded source and transformation chain.',
           },
           {
             pillar: 'Data Quality',
@@ -799,7 +875,7 @@ SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
             color: '#4285f4',
             problem: 'Analysts access raw PII. Engineers accidentally overwrite production data. No audit trail.',
             solution: 'Zone-based IAM: landing/bronze read-restricted, silver/gold analyst-readable. Column-level and row-level security in the warehouse layer. Audit logs for all access.',
-            practice: 'Principle of least privilege: analysts get SELECT on silver/gold only. Pipelines get write only to their specific output prefix. All access logged to CloudTrail/Azure Monitor.',
+            practice: 'Principle of least privilege: grant analysts only the approved Silver/Gold data they need and pipelines write access only to intended outputs. Enable and configure the provider data-access events/resource diagnostics required for audits; verify coverage, retention, permissions and logging cost.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -851,21 +927,25 @@ SPARK ON S3 — THE NETWORK PERFORMANCE GAP:
         <SectionTitle>The Lakehouse — Converging Lakes and Warehouses</SectionTitle>
 
         <Para>
-          The lakehouse is an architectural pattern that adds warehouse-quality
-          features (ACID transactions, schema enforcement, row-level updates,
-          time travel) directly to the data lake storage layer using open table
-          formats. It is not a new type of system — it is a new set of capabilities
-          layered on top of existing object storage.
+          The lakehouse is an architectural pattern that uses table metadata
+          and commit protocols to provide capabilities such as snapshot reads,
+          schema rules, row-level DML and time travel over data files. Open table
+          formats are one way to implement it. The guarantees depend on format
+          version, storage and catalog behavior, engine support, configuration
+          and retained metadata/data files; they are not automatic properties
+          of object storage.
         </Para>
 
         <Para>
           The three open table formats — Delta Lake, Apache Iceberg, and Apache
-          Hudi — each implement the lakehouse pattern differently, but they all
-          solve the same core problems with plain object storage: no transactions,
-          no row-level updates, and no reliable schema enforcement.
+          Hudi — implement table metadata and write/read behavior differently.
+          Plain files alone do not provide a shared table snapshot or coordinated
+          multi-file commit protocol. A format and compatible engine can add
+          these semantics; available DML, schema validation, concurrency and
+          maintenance behavior still differ across implementations.
         </Para>
 
-        <SubTitle>Delta Lake — the most widely adopted open table format</SubTitle>
+        <SubTitle>Delta Lake — transaction-log table semantics</SubTitle>
 
         <SubSubTitle>The table on disk — Parquet files plus a JSON transaction log</SubSubTitle>
         <CodeBox label="Delta Lake table structure and a transaction log entry">{`DELTA LAKE TABLE STRUCTURE:
@@ -909,11 +989,15 @@ TRANSACTION LOG ENTRY (00000000000000000042.json):
 
         <SubSubTitle>How the log delivers ACID, and how time travel reads an old version</SubSubTitle>
         <CodeBox label="How Delta achieves ACID, and time travel">{`HOW DELTA ACHIEVES ACID:
-  Atomicity: a write either commits a new JSON log entry (visible)
-             or does not (Parquet files written but not referenced)
-  Consistency: schema validation at commit time
-  Isolation:  optimistic concurrency — concurrent writes detected via
-              log entry conflicts, one writer succeeds, other retries
+          Atomicity: a table reader follows a committed snapshot; staged data files
+                     are not part of that snapshot until the transaction commits.
+                     A raw object listing may still see staged/orphaned files.
+          Consistency: table and schema rules depend on the writer, table features,
+                       constraints and enabled schema-evolution behavior.
+          Isolation:  optimistic concurrency reads a snapshot, stages files, then
+                      validates/commits. Supported storage/commit configurations can
+                      serialize non-conflicting writes; conflicting writes can fail.
+                      Retry only after re-reading and recomputing when safe.
   Durability: follow the object store's documented durability model;
               retention, deletion protection, availability, and backup
               remain separate design and policy decisions
@@ -924,20 +1008,27 @@ TIME TRAVEL:
     spark.read.format('delta').option('versionAsOf', 40).load(path)
     spark.read.format('delta').option('timestampAsOf', '2026-03-16').load(path)
   Useful for: debugging, auditing, recovering from bad writes
-  Retention: versions kept for 30 days by default (configurable)`}</CodeBox>
+  Retention is not a single "version lifetime":
+    - Open-source Delta's default data-file VACUUM threshold is 7 days.
+    - Its default transaction-log retention is 30 days.
+    - VACUUM is not automatic; older time travel can fail after needed data
+      files or log history are removed. Platforms may change defaults.`}</CodeBox>
 
         <SubSubTitle>The maintenance operations every Delta table needs</SubSubTitle>
-        <CodeBox label="Delta operations — OPTIMIZE, VACUUM, Z-ORDER, RESTORE">{`DELTA OPERATIONS:
-  OPTIMIZE:   compact small files into larger ones
-  VACUUM:     remove files no longer referenced (respects retention)
-  Z-ORDER:    co-locate related data by a column (improves skip rate)
-  RESTORE:    revert table to a previous version
+        <CodeBox label="Delta operations — OPTIMIZE, VACUUM, Z-ORDER, RESTORE">{`DELTA OPERATIONS (availability and syntax depend on runtime):
+  OPTIMIZE:   compact small files; consumes compute and writes new files
+  VACUUM:     remove eligible unreferenced data files; not automatic
+  Z-ORDER:    a supported-runtime layout optimization; benefit depends on
+              data, file statistics, predicates and engine support
+  RESTORE:    create a new table version based on a prior retained version
 
 -- Z-ORDER example (Databricks / Spark):
 OPTIMIZE silver.orders ZORDER BY (store_id, order_date);
--- Co-locates rows with same store_id and order_date in same files`}</CodeBox>
-        <Output>{`Before Z-ORDER: queries filtering by store_id + order_date scan most files
-After ZORDER BY (store_id, order_date): same queries skip ~80% of files`}</Output>
+-- Re-check the runtime documentation for syntax and supported table features.
+-- Layout benefits must be measured against representative filters.`}</CodeBox>
+        <Output>{`Measure files and bytes scanned for representative queries before and
+after the layout change. The result varies with data distribution, file
+statistics, engine support, cache state and other table optimizations.`}</Output>
 
         <SubTitle>Delta Lake vs Iceberg vs Hudi — choosing between the three</SubTitle>
 
@@ -950,24 +1041,23 @@ After ZORDER BY (store_id, order_date): same queries skip ~80% of files`}</Outpu
           ]}
           keys={['dim', 'delta', 'iceberg', 'hudi']}
           rows={[
-            { dim: 'Origin', delta: 'Databricks (2019)', iceberg: 'Netflix (2018)', hudi: 'Uber (2019)' },
-            { dim: 'Primary strength', delta: 'Spark integration, DML, time travel', iceberg: 'Engine-agnostic design, partition evolution', hudi: 'Upserts and incremental processing' },
-            { dim: 'ACID support', delta: 'Full ACID', iceberg: 'Full ACID (Iceberg v2)', hudi: 'Full ACID' },
-            { dim: 'Row-level updates', delta: 'MERGE INTO, UPDATE, DELETE', iceberg: 'MERGE INTO, UPDATE, DELETE (v2)', hudi: 'Native — designed for record-level upserts' },
-            { dim: 'Partition evolution', delta: 'Requires data rewrite', iceberg: 'Native — no data rewrite needed', hudi: 'Limited' },
-            { dim: 'Engine support', delta: 'Spark (best), Flink, Trino (via DeltaReader)', iceberg: 'Spark, Flink, Trino, Athena, BigQuery — widest', hudi: 'Spark (best), Flink, Hive, Presto' },
-            { dim: 'Cloud native', delta: 'Databricks native, S3 / ADLS / GCS', iceberg: 'All cloud storage — most portable', hudi: 'S3, ADLS, GCS' },
-            { dim: 'Best for', delta: 'Databricks-centric stack, strong Spark use', iceberg: 'Multi-engine, multi-cloud portability', hudi: 'High-velocity CDC ingestion' },
+            { dim: 'Origins', delta: 'Open-sourced by Databricks', iceberg: 'Created at Netflix; Apache project', hudi: 'Created at Uber; Apache project' },
+            { dim: 'Design emphasis', delta: 'Transaction log and broad Spark/runtime ecosystem', iceberg: 'Table metadata, snapshots and partition evolution', hudi: 'Record-level upserts and incremental processing' },
+            { dim: 'Transactions', delta: 'Optimistic concurrency; support depends on storage and commit configuration', iceberg: 'Atomic table commits; catalog and engine integration matter', hudi: 'Transactional table services; engine and deployment support matter' },
+            { dim: 'Row-level changes', delta: 'DML support varies by engine/runtime and may rewrite files', iceberg: 'Delete/update semantics depend on spec version and engine', hudi: 'CoW rewrites base files; MoR uses log files and compaction' },
+            { dim: 'Partition/layout change', delta: 'Classic partition changes may require data rewrite; runtime alternatives vary', iceberg: 'Partition spec can evolve while old and new layouts coexist', hudi: 'Capabilities and migration paths depend on table/version' },
+            { dim: 'Engine support', delta: 'Check the exact Delta version, reader/writer features and catalog', iceberg: 'Check the exact spec version, catalog and supported features', hudi: 'Check the exact Hudi version, query mode and engine integration' },
+            { dim: 'Selection question', delta: 'Does the target runtime meet the workload and portability needs?', iceberg: 'Can every required engine read/write the required features?', hudi: 'Do CoW/MoR and table services fit the read/write pattern?' },
+            { dim: 'Validation', delta: 'Test commit protocol, DML, schema changes and maintenance', iceberg: 'Test catalog commits, format version and feature matrix', hudi: 'Test query type, compaction, concurrency and incremental reads' },
           ]}
         />
 
         <Callout type="info">
-          <strong>As of 2026:</strong> Delta Lake is the most widely adopted in
-          Databricks environments. Iceberg is growing fastest due to its
-          engine-agnostic design — Snowflake, BigQuery, and Athena all support it
-          natively. Hudi remains popular at companies with heavy CDC ingestion
-          workloads (similar to Uber's origin use case). If you are building a
-          new platform, Iceberg's portability makes it the lowest-lock-in choice.
+          No format is universally the most portable or the safest default.
+          Compare the exact engines, catalogs, format versions and enabled
+          features you will operate. A portability test should include reads,
+          writes, schema/partition evolution, deletes, concurrent commits,
+          maintenance and recovery—not just whether each engine can list a table.
         </Callout>
       </section>
 
@@ -981,23 +1071,23 @@ After ZORDER BY (store_id, order_date): same queries skip ~80% of files`}</Outpu
         {[
           {
             wrong: '"A data lake is just an S3 bucket you dump files into"',
-            right: 'Part 04 draws the line precisely: an unorganised dump of files on S3 is a data swamp, not a data lake. A real data lake has zone-based organisation (landing/bronze/silver/gold), each zone with defined transformation rules, retention, and access control — that structure is what makes it queryable and trustworthy years later.',
+            right: 'A lake can use zones, domains, products, or another organization model. The risk is not the absence of four prescribed folders; it is the absence of dataset ownership, discoverability, quality contracts, lineage, classification, access control and lifecycle rules.',
           },
           {
             wrong: '"Since a data lake is schema-on-read, you don\'t need to worry about schema at all"',
-            right: 'Part 02 and Part 04 both point to the same resolution: schema-on-read gives write-time flexibility in Landing and Bronze, but Part 04\'s Silver zone rule is schema-on-write in practice — Delta Lake enforces the Silver schema at MERGE time. Skipping enforcement entirely at every layer is exactly how a lake becomes the data swamp covered in Part 07.',
+            right: 'Schema-on-read describes when a consumer applies an interpretation; it does not remove schemas, data contracts or quality requirements. Validate and document data at boundaries that match the source, privacy and consumer requirements. Table-format schema checks and evolution are configuration- and engine-dependent.',
           },
           {
             wrong: '"A data lake is always cheaper than a warehouse, so just put everything there"',
-            right: 'Part 06\'s cost comparison shows the lake\'s ~6× cost advantage is for storage plus ephemeral compute — but Part 06 also shows the trade-off is real: S3 reads run roughly 10× slower than local HDFS reads. For latency-sensitive interactive dashboards, Part 03\'s comparison table is explicit that a warehouse\'s columnar indexing and result caching still win on query speed.',
+            right: 'Compare the complete workload: storage, compute, requests, retrieval, transfer, concurrency, latency, availability, maintenance and operations. Neither cost nor query speed has a universal lake-versus-warehouse ratio; benchmark representative cold and warm queries.',
           },
           {
             wrong: '"Delta Lake, Iceberg, and Hudi are basically the same thing with different names"',
-            right: 'Part 08\'s comparison table shows real, practical differences — Iceberg supports partition evolution without a data rewrite while Delta Lake requires one, and Hudi was purpose-built for high-velocity upserts in a way the other two were not. Picking the wrong one for your engine mix and ingestion pattern is a costly platform decision, not a cosmetic one.',
+            right: 'The formats differ in metadata, write protocols, supported operations and engine integrations. Iceberg supports partition-spec evolution while prior and new layouts coexist; actual reads/writes still require compatible engine/catalog support. Hudi CoW and MoR have distinct read/write trade-offs. Verify the deployment matrix before choosing.',
           },
           {
             wrong: '"Once you adopt an open table format, ACID transactions mean you never have to think about concurrent writers again"',
-            right: 'Part 08\'s ACID explanation and this lesson\'s Error Library are both specific that Delta\'s optimistic concurrency detects conflicts and makes one writer retry — it does not prevent conflicts from happening. Two jobs writing the same table simultaneously will still see one succeed and one fail-and-retry; design pipelines (like Airflow\'s max_active_runs=1) to avoid the conflict in the first place.',
+            right: 'A table format coordinates commits under a supported storage/catalog protocol, but write conflicts remain possible and behavior depends on operation and files read or modified. A conflicting transaction may fail; retry only when the operation is safe to replay, after rereading the latest state and recomputing.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1038,26 +1128,31 @@ After ZORDER BY (store_id, order_date): same queries skip ~80% of files`}</Outpu
           <Para>
             FreshCart is migrating from an on-premise Hadoop cluster to a cloud
             data lake on AWS. You are asked to design the architecture. Here is
-            the complete design decision process a senior data engineer follows.
+            one possible design decision process. Production choices require
+            workload, security, cost, recovery and engine-compatibility review.
           </Para>
 
           <CodeBox label="FreshCart data lake design — decisions and rationale">{`DECISION 1: Storage choice
   Options: S3 Standard vs ADLS Gen2 vs GCS
   FreshCart is AWS-native (EC2, RDS, Lambda already on AWS).
-  Decision: S3 — zero integration friction with existing AWS services.
+  Decision: S3 — reduces integration friction with existing AWS services;
+  confirm required security, networking, catalog and runtime integrations.
   Bucket structure: one bucket per environment (dev/staging/prod).
   prod: s3://freshcart-data-lake-prod/  (versioning on, default encryption)
 
 DECISION 2: Zone naming and organisation
   landing/ bronze/ silver/ gold/   — clear, industry-standard names
   Within each zone: {entity}/{partition_cols}/
-  Partition by date for all time-series data, avoid high-cardinality columns.
+  Partition only where query patterns and table size justify it; avoid
+  high-cardinality partitions that create excessive small files/directories.
 
 DECISION 3: File format
   Landing: as-received (JSON from APIs, CSV from vendors)
   Bronze: Parquet + ZSTD, Hive-partitioned by date
   Silver: Delta Lake (ACID, time travel, row-level updates needed for CDC)
   Gold:   Delta Lake (small tables, need MERGE semantics from dbt incremental)
+  Validate Databricks writes, Glue registration and Athena reads against the
+  exact Delta/table versions and operations required by this design.
 
 DECISION 4: Compute engine
   Batch transformation: Spark on Databricks (existing team expertise)
@@ -1068,24 +1163,27 @@ DECISION 4: Compute engine
 DECISION 5: Catalog
   AWS Glue Data Catalog — integrated with S3, Athena, EMR, Glue ETL.
   Landing and Bronze tables registered manually by pipelines.
-  Silver and Gold tables: dbt generates schema + docs → synced to Glue.
-  DataHub deployed for business-facing catalog (lineage, ownership).
+  Silver and Gold registration and dbt/DataHub metadata synchronization must be
+  configured and tested for the selected engines and table formats.
+  DataHub is an optional business-facing catalog for lineage and ownership.
 
 DECISION 6: Access control
   landing/: only ingestion Lambda + Spark ingestion roles
   bronze/:  ingestion roles + data engineers + data scientists
   silver/:  transformation roles + analysts (read-only) + Athena
   gold/:    transformation roles + analysts + Metabase BI service account
-  PII data: blocked at Silver — analysts never see raw emails/phones.
+  Sensitive columns: classify individually; mask, tokenize or restrict them
+  according to approved purposes and the consumers' actual access needs.
 
-DECISION 7: Cost optimisation
-  Lifecycle policies:
-    landing/ → Standard-IA after 7 days → delete after 30 days
-    bronze/  → Standard-IA after 90 days → Glacier after 365 days
-    silver/  → Standard-IA after 180 days → Glacier after 730 days
-    gold/    → no lifecycle (small, frequently queried)
-  Delta VACUUM: weekly, retain 30 days
-  Delta OPTIMIZE: daily, compact files > 7 days old
+DECISION 7: Cost, lifecycle and table maintenance
+  Select storage transitions from measured access, retrieval needs and the full
+  class pricing model—not zone names alone.
+  Check minimum object sizes, minimum storage durations, transition/request
+  charges, retrieval time and deletion timing before enabling lifecycle rules.
+  Delta VACUUM: schedule only after setting an approved retention window that
+  covers the longest transaction, stream lag and recovery objective.
+  Delta OPTIMIZE: run based on small-file and query metrics; avoid a fixed
+  daily rewrite schedule unless measurements justify its compute and write cost.
 
 DECISION 8: Governance baseline (phase 1)
   Data catalog: required for all new Silver/Gold tables before merge
@@ -1120,17 +1218,17 @@ RESULTING ARCHITECTURE:
         {[
           {
             q: 'Q1. What is a data lake and how does it differ from a data warehouse?',
-            a: `A data lake is a centralised storage repository that holds data in its native raw format — any format, any scale — with compute separated from storage and schema applied at query time rather than write time.
+            a: `A data lake is a data-platform architecture for storing and making varied datasets available to analytical and other workloads. It often uses object storage, may separate storage from compute, and may preserve source data alongside curated tables. Schema handling can range from flexible interpretation at read time to strict validation at publication; no single rule defines every lake.
 
-The key differences from a data warehouse are four. First, schema model: a warehouse enforces schema on write — you must define the structure before loading, and the warehouse rejects data that does not conform. A data lake uses schema on read — data is stored in whatever format it arrives, and the query engine applies structure when reading. This makes the lake more flexible for new data types but less reliable by default.
+The key differences are architectural tendencies, not absolutes. First, schema model: managed warehouse tables commonly have defined schemas, while lake pipelines can preserve flexible source data and apply contracts at later publication boundaries. Product behavior varies, and both environments can validate data.
 
-Second, data types: a warehouse stores only structured tabular data. A data lake can store anything — JSON event logs, CSV files, images, audio, ML model artifacts. This was the original motivation for the lake's invention.
+Second, data types: a lake can retain tabular, semi-structured and binary objects, though a query engine still needs a supported reader and an interpretation. Warehouses also support product-specific semi-structured and external data.
 
-Third, cost model: warehouse storage is expensive because it uses proprietary compressed columnar formats on proprietary hardware or managed storage. Data lake storage uses commodity object storage (S3 at $23/TB/month) — typically 10–100× cheaper per terabyte than warehouse storage.
+Third, cost model: compare total cost for the actual region, retention, storage class, request volume, retrieval, transfer, compute, concurrency, caching and operational needs. Object-storage rates alone do not prove a lake will be cheaper than a warehouse.
 
-Fourth, update semantics: traditional warehouses support row-level UPDATE and DELETE natively. Plain data lakes do not — data is immutable files, and "updating" requires rewriting the entire partition. Open table formats (Delta Lake, Iceberg) have added MERGE, UPDATE, and DELETE to the lake, blurring this distinction.
+Fourth, update semantics: plain data files are not a shared transactional table and do not expose universal row-level DML. Table formats and engines can implement updates/deletes using file rewrites or delete metadata; supported operations and costs vary.
 
-In practice, mature data platforms use both: the data lake for raw storage, historical data, and ML training data, with a warehouse for clean analytical data served to BI tools. The lakehouse pattern is converging the two.`,
+In practice, a platform may use a lake, a warehouse, a lakehouse, or several together. Select the architecture from workload, governance, latency, portability and total operating cost.`,
           },
           {
             q: 'Q2. What is schema-on-read and what are its advantages and risks?',
@@ -1140,15 +1238,15 @@ The advantages are three. First, write speed: data lands in the lake immediately
 
 The risks are also three. First, quality degradation: without schema enforcement at write time, bad data enters the lake silently. A field that should be a decimal arrives as a string and passes through to the Bronze zone without error. Second, discoverability failure: schema-on-read requires someone to know what schema to apply. Undocumented data in a lake is effectively unusable. Third, query-time errors: type mismatches that would have been caught at write time surface at query time, often in the middle of analyst work.
 
-The practical resolution is schema-on-read in the landing and bronze zones (raw data preserved exactly), combined with schema-on-write semantics in the silver zone (Delta Lake enforces the Silver schema at MERGE time). This gives the flexibility benefits at the entry point and the reliability benefits at the analytical layer.`,
+The practical resolution is to make schema expectations explicit at each publication boundary. A landing area may preserve source payloads for replay; downstream tables can validate types, required fields and business rules before consumers depend on them. Delta schema validation and schema evolution depend on table configuration and engine behavior, so verify those settings rather than assuming a MERGE enforces every business constraint.`,
           },
           {
             q: 'Q3. What is the data swamp problem and how do you prevent it?',
-            a: `The data swamp problem is what happens when a data lake grows without governance: petabytes of files accumulate where nobody knows what data is in them, who owns it, when it was last updated, whether it can be trusted, how it relates to other datasets, or how to query it. The lake becomes an expensive dump that costs more to maintain than it delivers in value.
+            a: `A data swamp is a lake or shared data platform whose growing datasets are difficult to discover, interpret, trust, relate to other assets or govern. The scale and symptoms vary; the practical result is that teams spend time searching, reconciling or validating data before they can use it.
 
-The root cause is that data lakes lack the implicit governance that warehouses provide by default. A warehouse enforces schema, maintains statistics, requires explicit table creation — all of which create a natural inventory. A lake accepts anything written to any path, with no requirement to document, register, or validate it.
+The causes can include missing ownership, metadata, lineage, quality checks and access policies. Managed warehouses may offer inventory and governance features, but those features still require configuration and operation. A file-oriented lake can also have catalogs and enforce publication contracts.
 
-Prevention requires four explicit governance practices. Data catalog: every dataset added to the lake must be registered with metadata — owner, description, schema, update frequency, data classification. Treat undocumented data as unusable. Data quality: automated tests on every pipeline run — row count checks, null rate monitoring, value range validation, freshness checks. Silent quality degradation is what makes a lake undependable. Data lineage: track how every dataset was produced — which pipeline, from which source, through which transformations. When a metric is wrong, lineage is what lets you trace it back to the source in minutes rather than hours. Access control: enforce zone-based permissions. Raw PII in landing/bronze zones must not be accessible to analysts. Ungoverned write access leads to data overwriting and contamination.
+Prevention includes four explicit practices. Data catalog: record useful owner, description, schema, update expectation and classification metadata. Data quality: test the contract with checks such as required fields, uniqueness where appropriate, valid ranges and freshness. Data lineage: track source and transformations so issues can be traced. Access control: grant access based on classification and purpose; raw personal data should not be exposed to a role that has no approved need for it.
 
 The governance practices must be enforced as part of the deployment process, not added after the lake is already a swamp. A code review requirement that blocks merging any pipeline that produces a new Silver or Gold table without catalog registration and quality tests is more effective than any retroactive cleanup effort.`,
           },
@@ -1156,27 +1254,27 @@ The governance practices must be enforced as part of the deployment process, not
             q: 'Q4. What problem does Delta Lake solve that plain Parquet on S3 does not?',
             a: `Plain Parquet on S3 has four significant limitations that Delta Lake addresses.
 
-First, no atomicity for multi-file writes. When a Spark job writes 10 Parquet files to a partition and fails after writing 7, those 7 files are visible to readers immediately. Queries run against the partition see partial data. Delta Lake's transaction log makes multi-file writes atomic: the 10 files are written to the data directory, but they become visible to readers only when a new JSON entry in the transaction log references all 10. If the write fails, the 7 written files are invisible and get cleaned up by VACUUM.
+First, plain Parquet files do not coordinate a multi-file table commit. A reader that enumerates an output location while a job is publishing files can observe an incomplete file set. Delta readers follow a committed table snapshot, so staged files are not included until the commit succeeds; raw object listings can still see them, and orphan cleanup is a separate retention-governed operation.
 
-Second, no row-level updates or deletes. Parquet files are immutable — you cannot update a single row. Updating order_id 9284751's status requires rewriting the entire partition containing that row. For tables with high update rates (CDC ingestion, slowly changing dimensions), this is impractical. Delta Lake adds MERGE INTO, UPDATE, and DELETE operations that efficiently update only the files containing changed rows.
+Second, a Parquet file is not edited in place. A table format and engine may implement UPDATE/DELETE/MERGE by rewriting affected files or using supported delete metadata; actual work and efficiency depend on file layout, runtime and format version.
 
-Third, no concurrent write safety. If two Spark jobs write to the same Parquet partition simultaneously, the second writer's files overwrite the first's silently. There is no conflict detection. Delta Lake uses optimistic concurrency: both writers attempt to commit a new transaction log entry, and if both reference the same version, one succeeds and the other detects the conflict and retries.
+Third, a plain file layout has no universal table-level conflict detection. Concurrent jobs can publish incomplete, duplicate or conflicting file sets depending on paths and write mode. Delta uses optimistic concurrency on supported configurations: it reads a snapshot, stages files and validates before commit. Conflicting operations may fail; retry requires re-reading and recomputing when safe.
 
-Fourth, no history. Plain Parquet has no concept of table versions. Delta Lake's transaction log is a history of every change, enabling time travel (read data as of version 40 or as of a specific timestamp) and audit trails. When a bad write corrupts data, RESTORE TABLE TO VERSION 40 recovers the previous state.
+Fourth, plain Parquet does not itself maintain table snapshots or time travel. Delta log history can support versioned reads and restore operations while the needed log and data files remain available and the runtime supports the operation. Retention and VACUUM can remove older versions' required files.
 
-These four properties together make Delta Lake behave more like a relational database table than a collection of files — which is exactly the lakehouse concept.`,
+Together, these capabilities provide table-level snapshot and commit semantics over files. They do not make a Delta table a general-purpose relational database or remove the need to plan retention, compatibility, concurrency and recovery.`,
           },
           {
             q: 'Q5. Compare Delta Lake, Apache Iceberg, and Apache Hudi. When would you choose each?',
-            a: `All three are open table formats that add ACID transactions, row-level updates, and time travel to object storage. The differences are in their design priorities, ecosystem support, and specific strengths.
+            a: `All three are open table formats that can provide transactional snapshots, row-level changes and version history over object storage when the deployed format, catalog, engine and configuration support those operations. They differ in their metadata models, write/read trade-offs, ecosystem integrations and specific strengths.
 
-Delta Lake originated at Databricks and is optimised for Spark. Its transaction log is a series of JSON files — simple and debuggable. It has the best Spark integration of the three and the most mature DML (MERGE, UPDATE, DELETE) implementation. The limitation is portability: while Trino and Athena have Delta Lake readers, Snowflake and BigQuery support it less natively than Iceberg. Choose Delta Lake when your stack is Databricks-centric, your team has Spark expertise, and you are not planning to query the same tables from multiple engines.
+Delta Lake originated at Databricks and has strong integration with its Spark-based platform. Its transaction log includes JSON commits and checkpoints. Reader/writer support and DML vary by engine, runtime and table features. Choose it when the tested platform and operations fit your workload; if other engines must access the same table, verify their exact read/write compatibility and commit behavior first.
 
-Apache Iceberg originated at Netflix and was designed from the start to be engine-agnostic. Its table format is understood natively by Spark, Flink, Trino, Athena, Snowflake, BigQuery, and Hive — a wider engine surface than Delta Lake. Its metadata model (metadata files → manifest lists → manifest files → data files) is more complex than Delta's log but enables features Delta lacks, most importantly partition evolution: you can change the partitioning strategy of an Iceberg table without rewriting any data. Choose Iceberg when portability is critical — you want to query the same tables from Snowflake for analytics and Spark for ML, or you are in a multi-cloud environment.
+Apache Iceberg originated at Netflix and specifies table metadata designed for use by multiple engines. Its metadata includes snapshots, manifests and data-file references. It supports schema and partition evolution as metadata changes; old and new partition layouts can coexist, but engine and catalog compatibility must be tested. Choose it when those capabilities and the actual target engines meet portability needs.
 
-Apache Hudi originated at Uber and was designed specifically for high-velocity CDC ingestion — the exact problem Uber had with ride-event streaming. It provides two table types: Copy-on-Write (rewrite files on update — optimised for read performance) and Merge-on-Read (write update logs separately — optimised for write performance, compacted periodically). Choose Hudi when your primary workload is near-real-time record-level upserts from CDC streams at very high volume, and read latency is less critical than write throughput.
+Apache Hudi originated at Uber and supports record-level updates and incremental processing. Copy-on-Write creates new base files for updates, while Merge-on-Read writes log files that are merged with base files at query/compaction time. These modes trade write latency, read work and maintenance differently. Choose based on measured workload needs and supported query modes.
 
-For new projects in 2026, Iceberg is the most future-proof choice due to its engine portability and active adoption by every major cloud platform.`,
+There is no generally future-proof format choice. Run a compatibility and recovery proof of concept with the exact engines, catalogs, versions, DML, schema changes and maintenance operations planned for production.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1202,8 +1300,8 @@ For new projects in 2026, Iceberg is the most future-proof choice due to its eng
 
         {[
           {
-            q: 'Writing files directly into a bucket with no zone structure — "we\'ll organise it later"',
-            a: 'Part 04 is explicit that a raw dump of files is a data swamp, not a data lake, from day one — retrofitting zones onto years of ungoverned files is dramatically more expensive than starting with landing/bronze/silver/gold. Set up the zone structure and access policies before the first pipeline writes a single file.',
+            q: 'Publishing unowned, unclassified files with no discovery or lifecycle plan — "we\'ll organise it later"',
+            a: 'A four-zone layout is optional, but leaving datasets without ownership, discoverability, classification, quality expectations, readers/writers and retention creates costly recovery and governance work. Define those contracts before consumers depend on the files; choose zone names only if they make the contracts clearer.',
           },
           {
             q: 'Giving analysts read access to the bronze or landing zone because "they need the raw data sometimes"',
@@ -1211,15 +1309,15 @@ For new projects in 2026, Iceberg is the most future-proof choice due to its eng
           },
           {
             q: 'Treating Delta Lake\'s ACID guarantees as eliminating the need to think about concurrent writers',
-            a: 'This lesson\'s Error Library shows the ConcurrentModificationException that Delta throws precisely because two writers hit the same table at once — optimistic concurrency detects the conflict and fails one writer, it doesn\'t prevent the collision. Design pipelines (Airflow max_active_runs=1, or writes to separate partitions) so two jobs rarely contend for the same table version.',
+            a: 'Delta Lake uses optimistic concurrency on supported configurations. Conflicts depend on the files and predicates involved; a transaction can fail rather than silently corrupting the table. Serialize writers where appropriate, make write predicates disjoint when the design supports it, and retry only after re-reading and recomputing a safely repeatable operation.',
           },
           {
             q: 'Running Delta VACUUM with a shortened or disabled retention window to save storage cost',
-            a: 'This lesson\'s Error Library describes exactly this failure: disabling the 7-day retention safety check and running VACUUM with retention 0 deletes files a concurrent reader or time-travel query still needs, producing FileNotFoundException downstream. Run VACUUM weekly with the standard 168-hour retention instead of touching the safety threshold.',
+            a: 'VACUUM can remove data files needed by older snapshots, concurrent readers or lagging streams. Delta documentation recommends retaining at least seven days, but the correct interval must exceed the longest relevant transaction and stream lag. Do not disable the safety check without verifying those windows and the platform-specific behavior; time travel can be lost after required files are removed.',
           },
           {
-            q: 'Forgetting to register new partitions after a pipeline writes them, then wondering why Athena scans everything',
-            a: 'This lesson\'s Error Library shows this exact case: an Athena table with a partition filter but a stale Glue catalog scans the full 4.2 TB instead of pruning. Run MSCK REPAIR TABLE, add a Glue Crawler on a schedule, or register partitions programmatically right after the pipeline writes them — Part 05\'s note on S3 having no real directories is why this doesn\'t happen automatically.',
+            q: 'Forgetting partition metadata after a pipeline writes new data, then wondering why queries miss data or scan too much',
+            a: 'A stale catalog can make newly written partitions invisible to a catalog-backed query, causing missing results; it does not always cause a full scan. Verify the table definition, partition metadata and query plan. Depending on the table and engine, register partitions, use partition projection, or use a supported catalog/table format rather than assuming one repair command fits every layout.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1242,28 +1340,28 @@ For new projects in 2026, Iceberg is the most future-proof choice due to its eng
         {[
           {
             error: `Athena query scans 4.2 TB and takes 18 minutes — the table has a partition filter but partition pruning is not working`,
-            cause: 'The Athena table was created with a partition column (date) but MSCK REPAIR TABLE was never run after new partitions were added. Glue Catalog does not know the new partitions exist. Athena lists all objects under the S3 prefix and scans everything because the catalog partition metadata is stale. Alternatively, the query filter uses a function on the partition column (CAST(date AS DATE)) which prevents Athena from using partition metadata for pruning.',
-            fix: 'Register new partitions: MSCK REPAIR TABLE freshcart_silver.orders will rediscover all Hive-style partitions and add them to the Glue catalog. For ongoing automation: add an AWS Glue Crawler on a schedule, or register partitions programmatically in the pipeline after writing: ALTER TABLE freshcart_silver.orders ADD PARTITION (date=\'2026-03-17\') LOCATION \'s3://bucket/silver/orders/date=2026-03-17/\'. Ensure the query filter uses the partition column directly without functions: WHERE date = \'2026-03-17\' not WHERE CAST(date AS DATE) = \'2026-03-17\'.',
+            cause: 'First confirm the query plan, table type and bytes scanned. For a catalog-backed Hive-style table, a new partition missing from the Glue Catalog is commonly omitted from results rather than causing Athena to scan every object. High scans can instead come from a missing/ineffective partition predicate, an unexpected table layout, or a query expression the selected engine cannot use for pruning.',
+            fix: 'Compare the query plan and scanned bytes with the intended partitions. For a Hive-style table, register missing partitions using an approach supported by that table: MSCK REPAIR TABLE for supported layouts, explicit partition registration, or a Glue crawler. Partition projection may fit certain predictable layouts. Use the exact partition-column predicate, then verify the plan and returned row coverage; avoid assuming a function always disables pruning or that one registration method fits every table type.',
           },
           {
             error: `Delta Lake concurrent write error: ConcurrentModificationException — concurrent writers both attempted to commit to version 47`,
-            cause: 'Two Spark jobs attempted to write to the same Delta Lake table simultaneously. Delta Lake uses optimistic concurrency — both jobs wrote their Parquet files, both attempted to write a commit entry for version 47 to the transaction log. S3 PUT operations are last-writer-wins, so only one commit succeeded. Delta detected the conflict on the other writer\'s commit attempt.',
-            fix: 'This is Delta Lake\'s concurrency protection working correctly — the failed job should retry. For structured streaming: the checkpoint mechanism handles this automatically. For batch jobs: add retry logic around the Delta write operation. To prevent conflicts systematically: ensure only one Spark job writes to a specific table partition at a time. Use Airflow max_active_runs=1 on the DAG. For append-only workloads, multiple writers can use append mode to different partition paths without conflicting. For MERGE operations: they are serialisable — run sequentially if conflicts are frequent.',
+            cause: 'A writer read a table snapshot and staged changes, then the commit validation found a conflicting transaction. Whether operations conflict depends on the table protocol, storage/commit configuration, operation type, files read or changed, and predicates. It is not generally explained as S3 last-writer-wins.',
+            fix: 'Inspect the exception and concurrent operations. Serialize conflicting writers or make operation predicates disjoint when the table design supports it. Retry only after refreshing the table snapshot and recomputing the operation from current inputs; blindly replaying a stale MERGE or overwrite can produce incorrect results. Streaming checkpoint behavior is engine- and sink-specific—verify the deployed integration.',
           },
           {
             error: `S3 ListObjectsV2 returns empty for a prefix that definitely has objects — Spark job reports zero input files`,
-            cause: 'The S3 prefix being listed does not exactly match the prefix where files were written. S3 is case-sensitive and there is no concept of a directory — a prefix mismatch means ListObjects returns nothing. Common causes: a trailing slash difference (bronze/orders vs bronze/orders/), a typo in the path, or the pipeline wrote to a tmp/ prefix and the files were never moved to the final location.',
-            fix: 'Verify the exact S3 path: aws s3 ls s3://bucket/bronze/orders/ --recursive | head -20. Compare character-by-character with the path the Spark job is reading. Check for case differences: Bronze vs bronze. Check for trailing slashes. In Python pipelines, construct paths with os.path.join or pathlib to avoid accidental double slashes or missing slashes. Add a startup check to the pipeline that verifies the output path exists before attempting to read it.',
+            cause: 'The request may use the wrong bucket, endpoint, region, case-sensitive key prefix, or run path; the caller may also lack list permission or be looking at an unpublished/staging prefix. Prefix matching is literal, so bronze/orders can also match bronze/orders-old; a trailing slash narrows the match but does not create a directory.',
+            fix: 'Verify the bucket, endpoint, identity permissions, exact key prefix and run manifest. Use a client that understands S3 URIs rather than os.path.join, which can introduce platform-specific separators. Inspect a bounded list and pagination state with the same credentials and endpoint as the Spark job. Add an explicit input count/manifest check before processing and fail clearly when the expected dataset version is absent.',
           },
           {
             error: `Delta VACUUM removes files that are still needed — downstream query fails with FileNotFoundException after VACUUM was run with retention 0`,
-            cause: 'VACUUM was run with retentionHours=0 or a very small retention period. Delta Lake\'s safety check (which prevents retention < 7 days) was explicitly disabled with spark.databricks.delta.retentionDurationCheck.enabled=false. Files that were part of the table state as of the version before VACUUM ran were deleted, but a concurrent reader was still using them for a time travel query or a query that started before VACUUM completed.',
-            fix: 'Restore the table from a Delta backup or snapshot if available. Never run VACUUM with retention < 7 days (168 hours) in production. The 7-day minimum exists because Delta Lake\'s conflict detection algorithm requires files to be available for the window of any concurrent reader. If storage cost is a concern, run VACUUM weekly with 168-hour retention rather than reducing retention below the safety threshold. Add a process guard: always run VACUUM without disabling the retention check.',
+            cause: 'VACUUM removed data files needed by an older snapshot, time-travel query, concurrent reader or lagging stream. Delta documentation gives a seven-day default/recommendation and a safety check, but the safe retention window must exceed the longest relevant transaction and stream lag. Disabling the check without validating those windows risks failed reads and loss of older time travel.',
+            fix: 'Stop dependent jobs and assess whether required files remain in a backup, object version or provider snapshot; a Delta restore cannot reconstruct data files that have been permanently deleted. Set retention from measured maximum query/transaction duration, stream lag, recovery objectives and the selected runtime guidance. Keep the safety check enabled unless the operational risks have been explicitly evaluated and approved.',
           },
           {
             error: `An analyst accidentally writes test data to s3://freshcart-data-lake-prod/silver/orders/ overwriting production data`,
             cause: 'The analyst\'s IAM role or service account has write permissions on the Silver zone. This violates the principle of least privilege — analysts should have read-only access to Silver and Gold. The accidental write was possible because the access control policy was not enforced correctly when the analyst role was created.',
-            fix: 'Immediate: restore from the Delta transaction log — RESTORE TABLE silver.orders TO VERSION BEFORE UPDATE will recover the previous state. Long-term: review and fix IAM policies. Analysts should have s3:GetObject on silver/* and gold/* but never s3:PutObject on any production zone. For Snowflake: GRANT SELECT only, no INSERT/UPDATE. Audit all IAM roles with write access to production zones quarterly. Enable S3 Object Lock on production zones to make objects immutable for a retention period (prevents both accidental and malicious overwrites). Add CloudTrail alerting: alert when any s3:PutObject or s3:DeleteObject occurs on silver/* or gold/* from a non-pipeline role.',
+            fix: 'Contain further writes and identify the affected table version and objects. If the table format/runtime supports restore and the prior snapshot files are still retained, restore to an explicit known version (for example, RESTORE TABLE silver.orders TO VERSION AS OF 47); otherwise recover from a verified backup. Review least-privilege IAM, KMS and catalog grants, and audit access. S3 Object Lock protects retained object versions under its configured mode; it does not make a prefix immutable or replace write restrictions. Use CloudTrail alerts as detection, not as the preventive control.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1303,7 +1401,8 @@ For new projects in 2026, Iceberg is the most future-proof choice due to its eng
         <WorkshopCode>{`1. Allocate an immutable run prefix: orders/run=R17/
 2. Write part-000, part-001 and part-002 there.
 3. Validate schema, row counts, business keys and expected source coverage.
-4. Write manifest-R17.json naming exact object versions/checksums and counts.
+4. Write manifest-R17.json naming exact object versions, validated counts and
+   checksums produced with a documented algorithm (do not assume ETag is MD5).
 5. Publish the validated manifest or commit a transactional table snapshot.
 6. Readers resolve the published version; they do not guess from file listings.
 7. Retire older versions according to the approved retention/recovery policy.`}</WorkshopCode>
@@ -1314,20 +1413,20 @@ For new projects in 2026, Iceberg is the most future-proof choice due to its eng
           <p>Before publication, readers continue using the previous complete version; unreferenced staged files can be investigated and cleaned later. After publication, the dataset is committed even if notification failed. Retry the notification with the same version ID, and let consumers deduplicate it. Do not create another business dataset solely because the acknowledgement was lost.</p>
           <p>Assessment: define the owner, classification, allowed readers, retention, deletion propagation and restore test for every zone. A folder name is not an access-control policy.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel">S3 consistency model</a>.</p>
+        <p>References: <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel">S3 consistency model</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html">S3 performance guidance</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html">S3 multipart limits</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html">S3 object integrity checks</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html">S3 storage classes</a>, <a href="https://aws.amazon.com/s3/pricing/">S3 pricing</a>, <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-namespace">Azure hierarchical namespace</a>, <a href="https://cloud.google.com/storage/docs/consistency">Cloud Storage consistency</a>, <a href="https://docs.delta.io/concurrency-control/">Delta concurrency</a>, <a href="https://docs.delta.io/delta-utility/">Delta retention and VACUUM</a>, <a href="https://docs.delta.io/versioning/">Delta compatibility</a>, <a href="https://iceberg.apache.org/docs/latest/evolution/">Iceberg evolution</a>, and <a href="https://hudi.apache.org/docs/table_types/">Hudi table types</a>. Provider and project documentation may change; verify the selected versions and deployment.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'A data lake stores data in native raw format at any scale, with compute separated from storage and schema applied at query time. The four defining properties: any data format, any scale (object storage), schema-on-read, and compute-storage separation.',
-        'Data lakes were invented to solve three warehouse limitations: warehouse storage was too expensive for large volumes of unstructured data, schema-on-write made adding new data types slow and rigid, and coupled compute-storage forced hardware scaling in both dimensions simultaneously.',
-        'Zone-based organisation prevents data swamps. Four zones: Landing (raw as-received, immutable), Bronze (format-converted to Parquet, minimal typing), Silver (cleaned, validated, ACID via Delta Lake), Gold (pre-computed business aggregates). Each zone has distinct access controls, retention policies, and transformation semantics.',
-        'Object storage (S3) has no real directories — keys are just strings with prefixes. S3 provides strong read-after-write consistency since 2020. Rate limits are per prefix, so date-partitioned paths effectively have unlimited throughput. Lifecycle policies automate tier transitions for cost optimisation.',
-        'Compute-storage separation means storage (S3) and compute (Spark, Athena) scale independently. The lake is 6–10× cheaper than a warehouse for equivalent data volume. The trade-off: S3 reads are ~10× slower than HDFS reads — mitigated by Parquet predicate pushdown, columnar formats, and partition pruning.',
-        'The data swamp problem is universal without explicit governance. The four governance pillars: Data Catalog (what data exists and what it means), Data Lineage (where data came from), Data Quality (automated tests on every pipeline run), Access Control (zone-based permissions with PII protection).',
-        'Delta Lake adds ACID transactions, row-level updates (MERGE/UPDATE/DELETE), time travel, and schema enforcement to plain Parquet on S3 via a transaction log (_delta_log/). The log makes multi-file writes atomic — files are invisible until the log entry commits.',
-        'The lakehouse converges lake storage costs with warehouse query capabilities. Delta Lake (Databricks-native), Apache Iceberg (widest engine support — best for portability), and Apache Hudi (optimised for high-velocity CDC upserts) are the three open table formats. Iceberg is the most portable choice for new projects in 2026.',
-        'Schema-on-read gives write flexibility but requires explicit quality enforcement downstream. Use schema-on-read in landing/bronze (raw data preserved), schema-on-write semantics in silver (Delta enforces schema at MERGE). Never leave Silver as an ungoverned schema-on-read zone.',
-        'VACUUM must never run with retention below 7 days (168 hours). The 7-day minimum protects concurrent readers and time travel users. Run VACUUM weekly with 168-hour retention. OPTIMIZE (compaction) should run daily on recently written partitions. Z-ORDER on the most common filter columns reduces data skipping overhead.',
+        'A data lake is a logical data-platform architecture, not one storage product or required folder layout. It can retain varied source data and curated tables; schema handling and compute/storage separation are design choices, not universal defining guarantees.',
+        'Data lakes gained momentum as teams needed to retain varied data and process it without modeling every source as a warehouse table first. Object storage and independently managed compute changed common cost and scaling options, but do not make a lake cheaper for every workload.',
+        'Landing/Bronze/Silver/Gold is a useful teaching pattern, not a mandatory standard. Define each dataset contract: grain, source/version, validation, privacy classification, owner, readers/writers, freshness, retention and recovery.',
+        'In S3 general purpose buckets, slash-delimited paths are key prefixes, not filesystem directories. S3 documents strong consistency for supported object operations, but that does not make a sequence of object writes one atomic dataset publication. Use a manifest or supported table protocol.',
+        'S3 request rates scale as traffic grows and can temporarily return 503 Slow Down during ramp-up. Prefixes are leading key characters; slash and date partitions do not guarantee separate partitions or unlimited throughput. Measure the actual workload.',
+        'Compute/storage separation can let each dimension scale independently, but total cost and latency include requests, retrieval, transfer, compute, metadata, cache behavior, maintenance and operations. Compare current regional rates and benchmark representative queries.',
+        'Governance includes catalog/discovery, lineage, quality, classification and access controls. Zone labels help communicate contracts but do not themselves enforce permissions, retention or data quality.',
+        'Delta Lake provides snapshot and commit semantics through its transaction log on supported storage/commit configurations. Conflicting writes may fail, and retry must follow a fresh read/recomputation when safe. Time travel depends on retained log history and data files.',
+        'Delta Lake, Iceberg and Hudi differ in metadata, concurrency, DML and engine support. Iceberg supports metadata-based partition evolution; Hudi Copy-on-Write and Merge-on-Read have different read/write costs. Verify the precise format, engine, catalog and feature versions.',
+        'Delta VACUUM is not automatic. Its documented default data-file retention is 7 days and log retention is 30 days, but select retention based on longest transactions, stream lag, recovery needs and runtime guidance. OPTIMIZE/Z-ORDER cadence and benefits should be measured.',
       ]} />
 
 
