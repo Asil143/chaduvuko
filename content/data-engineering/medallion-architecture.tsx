@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Medallion Architecture — Bronze, Silver, Gold — Data Engineering | Chaduvuko',
   description:
-    'The Medallion Architecture in depth — what belongs in each layer, the exact transformations at each boundary, how dbt and Spark fit in, SCD handling per layer, late-arriving data, and governing a three-tier lakehouse.',
+    'A detailed guide to Medallion layer contracts, data grain, dbt and Spark choices, schema evolution, late-arriving data, SCD snapshots, privacy, and governed recovery.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function MedallionArchitectureModule() {
   return (
     <LearnLayout
       title="Medallion Architecture — Bronze, Silver, Gold"
-      description="What belongs in each layer, the exact transformations at each boundary, dbt and Spark integration, SCD handling, and governing a three-tier lakehouse."
+      description="Layer contracts, data grain, dbt and Spark choices, schema evolution, late-arriving data, SCD snapshots, privacy, and governed recovery."
       section="Data Engineering — Lesson 33"
       readTime="65 min"
     >
@@ -183,21 +183,21 @@ export default function MedallionArchitectureModule() {
         <SectionTitle>The Medallion Architecture — Three Layers, One Principle</SectionTitle>
 
         <Para>
-          The Medallion Architecture is the dominant data organisation pattern
-          in modern data lakehouses. It structures data into three progressively
-          refined layers — Bronze (raw), Silver (cleaned and trusted), and Gold
-          (business-ready aggregates) — with each layer building on the previous
-          one through well-defined transformation steps. Every layer has a specific
+          The Medallion Architecture is a widely used data organisation pattern
+          in lakehouse designs, not a requirement for every platform. It
+          commonly structures data into Bronze, Silver, and Gold responsibilities,
+          with each layer building on the previous
+          one through documented transformation steps. Each dataset needs a
           contract: what data it accepts, what it guarantees, and who can use it.
         </Para>
 
         <Para>
-          The pattern was popularised by Databricks and is now the standard for
-          any platform using Delta Lake or Iceberg. Its value is not the three-layer
-          count — it is the principle each layer embodies: each successive layer
-          makes stronger guarantees about data quality, structure, and fitness for
-          analytical use. Moving data from Bronze to Silver is not just renaming
-          a folder; it is a transformation that adds a contractual guarantee.
+          Databricks popularised this pattern, and its principles can be applied
+          with different storage and table technologies. Delta Lake or Iceberg
+          does not require a Bronze/Silver/Gold layout. The value is not the
+          layer count — it is documenting what each published dataset guarantees
+          for its consumers. A boundary may add validation, normalization,
+          history, or business meaning; the contract determines which.
         </Para>
 
         <HighlightBox>
@@ -205,36 +205,36 @@ export default function MedallionArchitectureModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 16,
           }}>
-            The three layers — what each guarantees
+            The three layers — common contracts in this example
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16 }}>
             {[
               {
                 medal: '🥉 Bronze',
                 color: '#cd7f32',
-                tagline: 'Raw and preserved',
+                tagline: 'Source-faithful, within policy',
                 guarantees: [
-                  'Data exists exactly as it arrived from the source',
-                  'Nothing was discarded — all history preserved',
-                  'Ingestion metadata added (ingested_at, source, run_id)',
-                  'Format standardised to Parquet',
+                  'Retain the source object or captured records needed by the contract',
+                  'Record source identity, version/offset, ingestion time, and run metadata',
+                  'Format conversion may standardise data without preserving original bytes',
+                  'History is limited by connector capture, deletion handling, and retention',
                   'NOT a guarantee of correctness, completeness, or freshness',
                 ],
-                who: 'Pipeline engineers, ML engineers (raw training data)',
+                who: 'Authorized ingestion, platform, audit, and downstream pipeline roles',
               },
               {
                 medal: '🥈 Silver',
                 color: '#aaa9ad',
-                tagline: 'Trusted and typed',
+                tagline: 'Validated for a declared use',
                 guarantees: [
-                  'Every column has the correct type',
-                  'Required fields are never NULL',
-                  'Deduplication has been applied',
-                  'Values are within expected business ranges',
-                  'PII is masked or removed',
-                  'The data matches the source — no business logic applied yet',
+                  'Declared columns and required-field rules are tested',
+                  'Duplicates are handled according to the dataset grain and key',
+                  'Domain checks and rejected-record handling are documented',
+                  'Privacy controls and effective access are separately verified',
+                  'May hold current entities, validated events, or historical versions',
+                  'Business rules are explicit; validation is not automatically neutral',
                 ],
-                who: 'Analysts, analytics engineers, ML engineers',
+                who: 'Roles approved for each curated dataset and purpose',
               },
               {
                 medal: '🥇 Gold',
@@ -245,9 +245,9 @@ export default function MedallionArchitectureModule() {
                   'Metrics are pre-computed for performance',
                   'Dimensions are joined for denormalised access',
                   'Data is shaped for a specific consumer (finance, operations)',
-                  'Rebuilt from Silver — Silver is always the source of truth',
+                  'Published from governed inputs with a documented metric and lineage contract',
                 ],
-                who: 'Analysts, BI tools, dashboards, downstream APIs',
+                who: 'Named business, BI, ML, or application consumers',
               },
             ].map((item) => (
               <div key={item.medal} style={{
@@ -284,16 +284,18 @@ export default function MedallionArchitectureModule() {
         <Callout type="info">
           The three-tier naming (Bronze/Silver/Gold) is a convention, not a
           requirement. Some teams use Raw/Curated/Aggregated, or Landing/Refined/Served,
-          or L0/L1/L2. The names matter less than the principle: each layer makes
-          progressively stronger guarantees, transformations at each boundary are
-          well-defined, and each layer is independently queryable.
+          or L0/L1/L2. The names matter less than the principle: state the
+          guarantees, grain, owners, access, retention, and transformation at
+          each boundary. The layers may have different storage or catalog
+          implementations and need not all be independently queryable.
         </Callout>
 
         <TryThis>
           Pick a table you query regularly and ask which of the three layers it
-          actually belongs to based on its guarantees, not its name. A table
-          called &ldquo;clean_orders&rdquo; that still has duplicate rows and untyped
-          columns is a Bronze table wearing a Silver label — worth flagging.
+          actually meets based on its contract, not its name. A table called
+          &ldquo;clean_orders&rdquo; that still has duplicate rows or untyped fields
+          has not demonstrated its intended Silver guarantees. Investigate its
+          source, grain, and checks before assigning it a layer.
         </TryThis>
       </section>
 
@@ -313,65 +315,77 @@ export default function MedallionArchitectureModule() {
             fontSize: 'clamp(20px,2.5vw,26px)', fontWeight: 900,
             letterSpacing: '-1px', color: 'var(--text)', margin: 0,
             fontFamily: 'var(--font-display)',
-          }}>Bronze Layer — Raw Data, Preserved Forever</h2>
+          }}>Bronze Layer — Source-Faithful Data with Governed Retention</h2>
         </div>
 
         <Para>
-          The Bronze layer is the truth of what the source system actually sent.
-          If a vendor CSV had wrong data on 2026-03-15, the Bronze layer still
-          has that wrong data. This is not a failure — it is a feature. When the
-          vendor sends a corrected file, you can prove what the original said and
-          when the correction arrived. When a bug is found in the Silver
-          transformation, Bronze is the raw material for reprocessing.
+          In this example, Bronze retains captured source records so downstream
+          transformations can be audited or replayed. If a vendor file was
+          incorrect, preserving the original object and its version can show
+          what was received and when; a corrected delivery should be represented
+          according to the source's correction contract. A Bronze Parquet table
+          produced by parsing or type inference is not necessarily byte-for-byte
+          identical to the source. Reprocessing is possible only while the
+          required records, schema, permissions, code, and dependencies remain
+          available under retention and privacy policies.
         </Para>
 
-        <SubSubTitle>What the Bronze layer does — and does not do</SubSubTitle>
+        <SubSubTitle>What this Bronze contract does — and does not do</SubSubTitle>
 
-        <CodeBox label="Bronze layer contract — the exact transformations performed">{`BRONZE LAYER CONTRACT:
-  Accepts:  Any data from the landing zone
-  Produces: Parquet files partitioned by ingestion date
-  Guarantees: Format standardised, ingestion metadata added
+        <CodeBox label="One Bronze contract — adapt it to source and replay needs">{`BRONZE LAYER CONTRACT (ONE COMMON DESIGN):
+  Accepts:  Captured source objects or records identified by a source version,
+            offset, file manifest, or other stable ingestion identity
+  Produces: This example writes parsed records to Parquet/Delta by ingestion date
+  Guarantees: The declared source fields and provenance metadata are retained;
+              schema, correction, delete, and replay behavior are explicit
 
 TRANSFORMATIONS PERFORMED IN BRONZE:
-  ✓ Format conversion: JSON/CSV/XML → Parquet
-  ✓ Hive-style partitioning: adds date= partition column
-  ✓ Ingestion metadata: adds ingested_at, source_system, pipeline_run_id
-  ✓ Light type coercion: minimum changes to make data loadable as Parquet
-  ✓ Schema capture: record the schema seen from the source in catalog
+  ✓ Optional format conversion: JSON/CSV/XML → Parquet, with parser behavior stated
+  ✓ Optional partitioning by ingestion date when query and file-size patterns fit
+  ✓ Provenance metadata: ingestion time, source identity, stable run/source version
+  ✓ Explicit schema capture; unknown fields can be preserved or quarantined by policy
+  ✓ A separate raw-object copy can preserve original bytes when required
 
 TRANSFORMATIONS NOT PERFORMED IN BRONZE:
-  ✗ Business validation (valid statuses, amount ranges) — Silver's job
-  ✗ Deduplication, NULL handling, joins — Silver's job
-  ✗ Business rule application (tier classification, etc.) — Gold's job
-  ✗ Dropping columns — preserve everything, even columns you don't use yet
+  ✗ In this example, business validation is deferred to Silver; other designs
+    may apply safety checks earlier, provided rejects are recorded and replayable
+  ✗ Deduplication, NULL handling, and joins are not automatic layer rules
+  ✗ Business rule application is documented where the consumer contract requires it
+  ✗ Do not silently drop fields needed for replay, audit, privacy, or future use
 
-THE BRONZE IMMUTABILITY RULE:
-  Bronze data is append-only via CDC / incremental ingestion. Once written,
-  a Bronze row is never modified. If the source sends a correction: append
-  the corrected row. Silver deduplication will keep the latest version.
-  This preserves the complete change history — invaluable for audits.`}</CodeBox>
+APPEND-ORIENTED CAPTURE (A COMMON POLICY, NOT A UNIVERSAL RULE):
+  CDC and incremental sources are often appended with operation/version metadata.
+  A correction may arrive as a new event or replacement object; preserve its
+  relationship to prior data according to the source contract.
+  Append mode alone does not guarantee complete history, deduplication,
+  idempotent retries, or indefinite retention. Silver must use source ordering,
+  tombstones, and tie-breakers appropriate to the entity.`}</CodeBox>
 
-        <Output>{`BRONZE DATA VOLUME REALITY:
-Bronze retains all CDC events — every INSERT, UPDATE, DELETE.
-For a table with 10M rows and 5% daily update rate:
-  Daily CDC events: 500,000 inserts + 500,000 updates = 1M events/day
-  After 1 year: 365M Bronze rows for 10M current rows in source
-This is expected and correct — Bronze is the event log, Silver is the state.`}</Output>
+        <Output>{`ILLUSTRATIVE CDC VOLUME — NOT A UNIVERSAL ROW-COUNT RATIO:
+Assume a stable source with 10M current entities and 5% of them updated once
+per day. That produces 500,000 update events/day, or 182.5M update events
+over 365 days, before counting the initial snapshot, inserts, deletes, retries,
+compaction, or retention. Bronze can therefore have many more rows than a
+current-state Silver table; the ratio depends on actual capture and retention.
+Validate whether each connector captures deletes, before-images, and all updates.`}</Output>
 
-        <SubSubTitle>Bronze implementation — the Spark ingestion function</SubSubTitle>
+        <SubSubTitle>Bronze implementation — a Spark ingestion example</SubSubTitle>
 
         <Para>
-          The function below is the entire Bronze pipeline for one day of
-          Stripe payment events — it reads the landing JSON, adds four
-          metadata columns, and appends the result to Delta Lake. Notice what
-          it does <em>not</em> do: no filtering, no joins, no business rules.
-          Every transformation here exists only to make the raw data safely
-          queryable, not to make it correct.
+          The function below illustrates one Bronze write for a daily Stripe
+          payment file. It parses newline-delimited JSON, adds provenance
+          columns, and appends parsed rows to Delta Lake. It is not a byte-level
+          archive and is not a complete production ingestion framework: the
+          source file manifest, parser schema, credentials, Delta dependency,
+          checkpointing, retry policy, and privacy controls must be configured
+          for the actual platform. Notice that format conversion is not the
+          same as validating business correctness.
         </Para>
 
-        <CodeBox label="Bronze layer pipeline — format conversion with schema preservation">{`"""
-Bronze pipeline: landing JSON → Bronze Parquet (Delta Lake)
-Preserves all source fields, adds ingestion metadata.
+        <CodeBox label="Bronze pipeline — illustrative NDJSON parsing and Delta append">{`"""
+Illustrative Bronze pipeline: NDJSON landing file -> Delta table.
+Requires a compatible Delta Lake package and configured storage credentials.
+For byte-for-byte preservation, retain the original landing object separately.
 """
 import uuid
 from pyspark.sql import SparkSession
@@ -386,60 +400,78 @@ BRONZE_PATH = "s3://freshcart-data-lake-prod/bronze/payments"
 LANDING_PATH = "s3://freshcart-data-lake-prod/landing/stripe"
 
 def load_to_bronze(run_date: date) -> dict:
-    """Load raw Stripe JSON from landing to Bronze Delta Lake."""
-    # A fresh run_id per execution — written to every row so any batch of
-    # Bronze rows can be traced back to exactly which pipeline run wrote it.
+    """Load one newline-delimited Stripe JSON file into Bronze Delta Lake."""
+    # This identifies an execution attempt, not a stable source batch.
+    # Retries need a source object version/event ID or a persisted batch key
+    # and an idempotent write strategy to avoid duplicate logical records.
     run_id = str(uuid.uuid4())
     landing_file = f"{LANDING_PATH}/payments_{run_date.strftime('%Y%m%d')}.json"
 
-    # Read raw JSON — schema inferred from source (schema-on-read at Bronze)
-    raw = spark.read.json(landing_file)
+    # Spark's default JSON reader expects newline-delimited JSON. It infers
+    # types from the input; use an explicit schema for a stable production contract.
+    raw = spark.read.option("multiLine", "false").json(landing_file)
 
-    # Only transformations allowed at Bronze:
-    bronze = raw \\
-        .withColumn("_ingested_at",    F.current_timestamp()) \\
-        .withColumn("_source_system",  F.lit("stripe")) \\
-        .withColumn("_pipeline_run_id", F.lit(run_id)) \\
-        .withColumn("_bronze_date",    F.to_date(F.current_timestamp()))
+    # These are the transformations used by this example's Bronze contract.
+    # Use run_date consistently so replay does not partition by a new wall-clock date.
+    bronze = (
+        raw
+        .withColumn("_ingested_at",    F.current_timestamp())
+        .withColumn("_source_system",  F.lit("stripe"))
+        .withColumn("_pipeline_run_id", F.lit(run_id))
+        .withColumn("_bronze_date",    F.to_date(F.lit(run_date.isoformat())))
+    )
     # Note: _ prefix on all metadata columns to distinguish from source columns
 
-    # Bronze is APPEND ONLY — mode("append") never overwrites or deletes
-    # existing rows, even when the same order_id shows up again.
-    # mergeSchema="true" lets a new source column flow through automatically
-    # instead of failing the write.
+    # Append does not overwrite prior Delta rows, but the same file/event can
+    # still be appended twice after a retry. Deduplicate or protect by stable
+    # source identity when at-least-once delivery is possible.
+    # mergeSchema is opt-in additive evolution, not approval for every change.
     bronze.write \\
         .format("delta").mode("append") \\
         .partitionBy("_bronze_date") \\
         .option("mergeSchema", "true") \\
         .save(BRONZE_PATH)
 
+    # count() is an additional Spark action; production metrics should account
+    # for the extra scan or use write/job metrics where available.
     return {"rows_written": bronze.count(), "path": BRONZE_PATH, "partition": str(run_date), "run_id": run_id}`}</CodeBox>
 
         <Para>
-          The one line worth pausing on is <code>mergeSchema=&quot;true&quot;</code>.
-          It is what lets this same pipeline keep running unmodified the day
-          Stripe adds a new field to its payment payload — instead of the
-          write failing with a schema mismatch, Delta Lake widens the Bronze
-          table to include it. That column then sits in Bronze until someone
-          deliberately decides Silver should have it too.
+          The <code>mergeSchema=&quot;true&quot;</code> option requests supported
+          schema evolution for this write. It can allow compatible additive
+          columns to be merged into the Delta table, depending on the Delta
+          version and configuration. It does not make incompatible type changes,
+          renames, drops, parser changes, or newly sensitive fields safe to
+          accept silently. Review the change, preserve unknown data as required,
+          and update downstream contracts deliberately.
         </Para>
+
+        <Callout type="warning">
+          <code>run_id</code> is random in this example, so a retry receives a
+          different value and can append duplicate records. Keep a stable source
+          object version, CDC offset, or event identifier and define how retries
+          are detected. A run identifier is useful for observability; by itself
+          it is not an idempotency key.
+        </Callout>
 
         <SubSubTitle>Schema evolution — what happens when the source adds a column</SubSubTitle>
 
-        <CodeBox label="Bronze accepts new columns automatically; Silver and Gold require explicit updates">{`# BRONZE SCHEMA EVOLUTION STRATEGY:
-# mergeSchema=true: if source adds a new column, Bronze accepts it
-# automatically. Silver must handle the new column explicitly.
-# When Silver fails because of an unexpected Bronze column:
-#   1. The Bronze data is safe (mergeSchema preserved it)
-#   2. Update Silver model to handle the new column
-#   3. Reprocess Silver from Bronze — no re-ingestion from source needed
+        <CodeBox label="A controlled schema-change workflow across the layers">{`# BRONZE SCHEMA EVOLUTION STRATEGY:
+# mergeSchema=true requests supported additive schema evolution for this write.
+# It does not accept every source change, and policy may reject unknown fields.
+# Before relying on the new field:
+#   1. Inspect the parsed value, type, null rate, and source/version metadata.
+#   2. Confirm privacy classification and retention/access requirements.
+#   3. Decide whether Bronze should expose, quarantine, or preserve it separately.
+#   4. Update and test Silver/Gold contracts before publishing it to consumers.
 
 # WHAT TO DO WITH SCHEMA CHANGES:
 # Source adds new column "refund_amount":
-#   Bronze: mergeSchema=true → new column appears in Parquet automatically
-#   Silver: update stg_payments.sql to SELECT refund_amount
-#   Gold:   update downstream models that need refund_amount
-# No re-ingestion from source. No data loss. Controlled migration.`}</CodeBox>
+#   Bronze: validate whether this compatible field can be captured as a column
+#   Silver: update stg_payments.sql and tests only if the field belongs there
+#   Gold:   update named consumer models and metric contracts as required
+# Reprocessing is possible only while the necessary source data and dependencies
+# are retained. Controlled migration is safer than automatic publication.`}</CodeBox>
       </section>
 
       <Divider />
@@ -458,22 +490,26 @@ def load_to_bronze(run_date: date) -> dict:
             fontSize: 'clamp(20px,2.5vw,26px)', fontWeight: 900,
             letterSpacing: '-1px', color: 'var(--text)', margin: 0,
             fontFamily: 'var(--font-display)',
-          }}>Silver Layer — Trusted, Typed, Deduplicated</h2>
+          }}>Silver Layer — A Declared Quality Contract</h2>
         </div>
 
         <Para>
-          Silver is where raw data becomes trustworthy. An analyst can query
-          a Silver table and know that every column has the right type, every
-          required field is populated, the data has been deduplicated, and the
-          values are within expected business ranges. Silver is the single source
-          of truth for the current state of every entity in the platform.
+          Silver is where this design publishes data that has passed its
+          declared transformation and quality contract. Consumers can rely on
+          the checks that are actually implemented and monitored: selected
+          columns may be typed, required fields tested, duplicate handling
+          defined for the table grain, and domain rules applied. A Silver label
+          alone proves none of these things. A current-state table may be the
+          curated authority for a particular use, but the source of record and
+          the authoritative dataset must be named per domain and consumer.
         </Para>
 
         <Para>
           In this worked design, one Silver table contains current entity state while
           Bronze retains source events for its approved replay window. Silver may also contain
           validated event history or SCD versions. Here, the current-state table has one row per order_id —
-          the current state of that order, updated whenever Bronze receives a change.
+          the latest accepted state of that order, updated when a newer source
+          version is processed under the table's ordering and delete rules.
           Silver answers &ldquo;what does the order look like now?&rdquo; Bronze answers
           &ldquo;what happened to this order and when?&rdquo;
         </Para>
@@ -482,38 +518,52 @@ def load_to_bronze(run_date: date) -> dict:
 
         {[
           {
-            step: '1. Type casting — every column to its correct type',
-            detail: 'Bronze stores everything as strings (or inferred types) for maximum compatibility. Silver casts every column to its authoritative type: amounts to DECIMAL(10,2), timestamps to TIMESTAMPTZ, IDs to BIGINT. Type mismatches are rejected to the DLQ with a clear error.',
-            sql: `-- models/silver/stg_payments.sql
-WITH source AS (SELECT * FROM {{ ref('bronze_payments') }})
-SELECT
-    payment_id::BIGINT               AS payment_id,
-    order_id::BIGINT                 AS order_id,
-    amount::DECIMAL(10,2)            AS amount,
-    LOWER(TRIM(status))              AS status,
-    created_at::TIMESTAMPTZ          AS created_at,
-    _ingested_at                     AS bronze_ingested_at
-FROM source
-WHERE TRY_CAST(payment_id AS BIGINT) IS NOT NULL   -- reject if PK unparseable`,
+            step: '1. Type casting — declared fields to their required types',
+            detail: 'Bronze types depend on the parser and schema policy; they are not necessarily strings. Silver declares types and timestamp/time-zone conventions for fields it publishes. A failed cast must be recorded or quarantined with its source identity; filtering invalid rows from a query is not, by itself, a DLQ.',
+            sql: `-- Illustrative SQL; TRY_CAST availability and timestamp syntax vary by engine.
+WITH typed AS (
+    SELECT
+        TRY_CAST(payment_id AS BIGINT)        AS payment_id,
+        TRY_CAST(order_id AS BIGINT)          AS order_id,
+        TRY_CAST(amount AS DECIMAL(10,2))     AS amount,
+        LOWER(TRIM(status))                   AS status,
+        TRY_CAST(created_at AS TIMESTAMP)     AS created_at,
+        source_sequence,
+        _ingested_at                          AS bronze_ingested_at,
+        _source_event_id
+    FROM {{ ref('bronze_payments') }}
+),
+accepted AS (
+    SELECT * FROM typed
+    WHERE payment_id IS NOT NULL AND amount IS NOT NULL
+),
+rejected AS (
+    SELECT *, 'unparseable required field' AS rejection_reason
+    FROM typed
+    WHERE payment_id IS NULL OR amount IS NULL
+)
+-- Persist accepted to the model and rejected to an auditable quarantine/DLQ.`,
           },
           {
             step: '2. Deduplication — one row per business key',
-            detail: 'Bronze is append-only and may have multiple rows for the same entity. Silver deduplicates using ROW_NUMBER() partitioned by the business key, keeping the row with the most recent updated_at. This collapses the event history into current state.',
+            detail: 'When this table contract is current state, multiple captured records for one entity must be resolved using the source ordering contract. A timestamp alone can tie, arrive late, or reflect a different clock; use a source sequence/version where available, then a stable tie-breaker. Do not collapse valid event history into a current-state projection.',
             sql: `WITH deduplicated AS (
     SELECT *,
         ROW_NUMBER() OVER (
             PARTITION BY payment_id
-            ORDER BY updated_at DESC, _ingested_at DESC
+            ORDER BY source_sequence DESC, updated_at DESC,
+                     _ingested_at DESC, _source_event_id DESC
         ) AS rn
     FROM stg_payments
 )
+-- This projection is appropriate only for one current row per payment_id.
 SELECT * EXCLUDE (rn)
 FROM deduplicated
 WHERE rn = 1`,
           },
           {
             step: '3. Null handling — enforce NOT NULL on required fields',
-            detail: 'Required fields (primary keys, mandatory amounts, required foreign keys) must never be NULL in Silver. Rows with NULL required fields are rejected to the DLQ. Optional fields (promo_code, notes) are allowed NULL — COALESCE is only applied where a business default makes sense.',
+            detail: 'Fields declared required by this table contract are tested for NULL. Preserve rejected rows and their source identity in an auditable quarantine path. Optional fields may remain NULL; COALESCE is appropriate only when a documented business default has the same meaning as the missing value.',
             sql: `-- Hard rejection for NULL primary key:
 WHERE payment_id IS NOT NULL
 
@@ -524,23 +574,29 @@ notes                          AS notes          -- leave NULL as NULL — NULL 
           },
           {
             step: '4. Value validation — business range checks',
-            detail: 'Amounts must be non-negative. Statuses must be in the known set. Timestamps must be in a reasonable range (not in 1970, not in 2099). Rows that fail business validation go to the DLQ, not Silver.',
-            sql: `WHERE amount >= 0                          -- reject negative amounts
+            detail: 'Validation must reflect the domain and source contract. Negative amounts can be valid for refunds or credits, and a future timestamp may reflect clock skew or a scheduled event. Define accepted status transitions, currency precision, time zone, tolerated clock skew, and whether each failure is rejected, warned, or quarantined.',
+            sql: `-- Example policy only: this payment feed defines positive captures.
+-- Model refunds/credits separately rather than assuming all amounts are >= 0.
+WHERE (status <> 'captured' OR amount > 0)
   AND status IN ('pending','captured','failed','refunded')
-  AND created_at > '2020-01-01'::TIMESTAMPTZ
-  AND created_at < NOW() + INTERVAL '1 day'  -- reject future timestamps`,
+  AND created_at >= TIMESTAMP '2020-01-01 00:00:00'
+  AND created_at <= CURRENT_TIMESTAMP + INTERVAL '1 day'
+-- Persist rows failing these predicates with a reason; do not silently drop.`,
           },
           {
             step: '5. PII masking — protect personal data before analyst access',
-            detail: 'Fields containing personal information (phone numbers, email addresses, full names, IP addresses) are masked or hashed in Silver. Analysts who query Silver cannot access raw PII. The Bronze layer still has unmasked PII — access to Bronze is restricted to pipeline engineers only.',
-            sql: `SHA2(customer_email, 256)     AS customer_email_hashed,
+            detail: 'Classify each field and apply purpose-specific controls before granting access. A masked value can still be sensitive, and a deterministic unsalted SHA-256 email digest is vulnerable to guessing and is not anonymization. Effective access requires tested permissions, key management, retention controls, and a policy for raw Bronze data.',
+            sql: `-- Illustrative dialect-specific masking, not an anonymization recipe.
+SHA2(customer_email, 256)     AS customer_email_hashed,
 REGEXP_REPLACE(phone, '[0-9]', 'X', 1, -1, 'i')
                               AS phone_masked,   -- +1-XXX-XXX-XXXX
--- Raw fields NOT included in Silver SELECT — they stay in Bronze only`,
+-- A plain hash is guessable for low-entropy inputs such as email addresses.
+-- Prefer managed tokenization or keyed pseudonymization where justified.
+-- Enforce raw-field access separately; omission here does not revoke access.`,
           },
           {
             step: '6. Referential validation — foreign keys exist',
-            detail: 'A payment must reference a valid order_id that exists in silver.orders. Orphaned records (payment with no matching order) are flagged — either rejected to DLQ or written with a is_orphan flag depending on business policy.',
+            detail: 'A payment may arrive before its order, so referential checks need an explicit timing and remediation policy. Orphans can be delayed, quarantined, or published with a status flag; a warning test is not proof that the relationship is eventually repaired.',
             sql: `-- dbt relationship test (schema.yml):
 -- - name: order_id
 --   tests:
@@ -571,27 +627,31 @@ REGEXP_REPLACE(phone, '[0-9]', 'X', 1, -1, 'i')
           </div>
         ))}
 
-        <SubTitle>Silver as Delta Lake — MERGE for idempotent upserts</SubTitle>
+        <SubTitle>Silver on Delta Lake — keyed MERGE with replay safeguards</SubTitle>
 
         <SubSubTitle>The incremental config and source CTE</SubSubTitle>
 
-        <CodeBox label="models/silver/payments.sql — configuration and incremental filter">{`-- Silver layer in dbt uses the 'incremental' materialisation with Delta MERGE.
+        <CodeBox label="models/silver/payments.sql — configuration and source checkpoint">{`-- Illustrative dbt-databricks configuration; verify the adapter/runtime version.
+-- A merge is a keyed upsert, not an exactly-once guarantee by itself.
 {{ config(
     materialized  = 'incremental',
     unique_key    = 'payment_id',
-    incremental_strategy = 'merge',   -- Delta MERGE INTO
+    incremental_strategy = 'merge',   -- adapter emits Delta MERGE
     file_format   = 'delta',
     merge_update_columns = [          -- only update these columns on match
-        'status', 'amount', 'refund_amount', 'updated_at', 'silver_updated_at'
+        'status', 'amount', 'refund_amount', 'updated_at',
+        'source_sequence', 'silver_updated_at'
     ],
 ) }}
 
 WITH source AS (
     SELECT * FROM {{ ref('stg_payments') }}
     {% if is_incremental() %}
-        -- On incremental runs: only process new/changed Bronze rows
-        WHERE bronze_ingested_at > (
-            SELECT MAX(silver_updated_at) FROM {{ this }}
+        -- Example only: source_sequence must be a monotonic CDC offset for
+        -- this complete stream. Partitioned offsets need a per-partition
+        -- checkpoint; late corrections need replay/reconciliation handling.
+        WHERE source_sequence > (
+            SELECT COALESCE(MAX(source_sequence), 0) FROM {{ this }}
         )
     {% endif %}
 ),`}</CodeBox>
@@ -602,7 +662,8 @@ WITH source AS (
     SELECT *,
         ROW_NUMBER() OVER (
             PARTITION BY payment_id
-            ORDER BY updated_at DESC
+            ORDER BY source_sequence DESC, updated_at DESC,
+                     _ingested_at DESC, _source_event_id DESC
         ) AS rn
     FROM source
 ),
@@ -610,11 +671,11 @@ final AS (
     SELECT
         payment_id, order_id, amount, currency, status,
         refund_amount, created_at, updated_at,
+        source_sequence,
         CURRENT_TIMESTAMP() AS silver_updated_at
     FROM deduplicated
     WHERE rn = 1
       AND payment_id IS NOT NULL
-      AND amount >= 0
       AND status IN ('pending','captured','failed','refunded')
 )
 SELECT * FROM final
@@ -625,7 +686,20 @@ SELECT * FROM final
 -- WHEN MATCHED THEN UPDATE SET status=..., amount=...
 -- WHEN NOT MATCHED THEN INSERT (payment_id, order_id, ...) VALUES (...)
 -- merge_update_columns prevents overwriting columns like created_at that
--- should never change once set.`}</CodeBox>
+-- should remain immutable under this table contract.
+-- Preserve delete/tombstone events explicitly; filtering them out can leave
+-- a deleted entity looking current in the target.
+-- Deduplicate source keys before MERGE and test uniqueness: duplicate source
+-- keys can make a MERGE ambiguous or fail, depending on engine/version.`}</CodeBox>
+
+        <Callout type="info">
+          A Delta transaction and dbt <code>unique_key</code> do not create
+          exactly-once ingestion on their own. The source checkpoint, replay
+          window, deterministic ordering, duplicate-key handling, and delete
+          semantics must agree. Adapter behavior also depends on the dbt
+          adapter and runtime versions; test the compiled operation on the
+          deployed stack.
+        </Callout>
       </section>
 
       <Divider />
@@ -658,31 +732,43 @@ SELECT * FROM final
 
         <SubTitle>The Gold layer design principles</SubTitle>
 
-        <SubSubTitle>Pattern 1 — pre-aggregated metrics</SubSubTitle>
+        <SubSubTitle>Pattern 1 — pre-aggregated metrics with an explicit definition</SubSubTitle>
 
-        <CodeBox label="Replacing an expensive on-the-fly aggregation with a pre-computed one">{`Purpose: A query that joins 500M orders, 10M customers, and 10M payments
-in real time takes 4 minutes. Pre-aggregated Gold: < 1 second.
+        <CodeBox label="An illustrative daily metric — define grain, currency, and exclusions">{`-- Illustrative model; performance depends on engine, data layout, cache,
+-- concurrency, and workload. Do not treat these timings as a benchmark.
+-- Grain: one row per order_date, store_id, and currency.
+-- Assumption: silver_stores has exactly one current row per store_id.
+-- This is delivered-order value, not settled cash or accounting revenue.
 
--- models/gold/daily_store_revenue.sql
+-- models/gold/daily_store_order_value.sql
 SELECT
     DATE(o.created_at AT TIME ZONE 'America/New_York')  AS order_date,
-    o.store_id, s.store_name, s.city,
-    COUNT(DISTINCT o.order_id)                       AS order_count,
-    SUM(o.order_amount)                              AS gross_revenue,
-    SUM(o.order_amount - o.discount_amount)          AS net_revenue,
-    AVG(o.order_amount)                              AS avg_order_value,
-    ROUND(SUM(CASE WHEN o.status = 'cancelled' THEN 1 ELSE 0 END)
-          / COUNT(o.order_id) * 100, 2)              AS cancellation_rate_pct
+    o.store_id, s.store_name, s.city, o.currency,
+    COUNT(DISTINCT o.order_id)                       AS lifecycle_order_count,
+    SUM(CASE WHEN o.status = 'delivered'
+             THEN o.order_amount ELSE 0 END)          AS delivered_gross_order_value,
+    SUM(CASE WHEN o.status = 'delivered'
+             THEN o.order_amount - o.discount_amount ELSE 0 END)
+                                                       AS net_delivered_order_value_before_refunds,
+    AVG(CASE WHEN o.status = 'delivered' THEN o.order_amount END)
+                                                       AS avg_delivered_order_value,
+    ROUND(100.0 * COUNT(DISTINCT CASE WHEN o.status = 'cancelled'
+                                      THEN o.order_id END)
+          / NULLIF(COUNT(DISTINCT o.order_id), 0), 2) AS cancellation_rate_pct
 FROM {{ ref('silver_orders') }} o
 JOIN {{ ref('silver_stores') }} s USING (store_id)
 WHERE o.status IN ('delivered', 'cancelled')
-GROUP BY 1, 2, 3, 4
+GROUP BY 1, 2, 3, 4, 5
 ORDER BY 1 DESC, 6 DESC`}</CodeBox>
 
-        <SubSubTitle>Pattern 2 — wide denormalised fact table for BI tools</SubSubTitle>
+        <SubSubTitle>Pattern 2 — consumer-oriented fact table with a declared grain</SubSubTitle>
 
-        <CodeBox label="Joining Silver tables once so analysts never have to">{`Purpose: BI tools (Metabase, Tableau, Looker) work best with single flat
-tables. Analysts should not need to join — Gold does it for them.
+        <CodeBox label="A denormalized order view — only safe when join cardinality is controlled">{`-- A flat model can simplify some BI workflows, but is not best for every
+-- consumer or tool. Declared grain: one row per order_id.
+-- This query assumes customers, stores, payments, and deliveries each have
+-- at most one matching row per order_id/customer_id/store_id. If payments
+-- split or deliveries have attempts, first apply a documented selection or
+-- aggregate at the relevant grain; otherwise joins multiply order rows.
 
 -- models/gold/fct_orders.sql (the "order 360")
 SELECT
@@ -701,22 +787,39 @@ LEFT JOIN {{ ref('silver_stores') }}    s USING (store_id)
 LEFT JOIN {{ ref('silver_payments') }}  p USING (order_id)
 LEFT JOIN {{ ref('silver_deliveries') }} d USING (order_id)`}</CodeBox>
 
-        <SubSubTitle>Pattern 3 — entity snapshots for historical analysis</SubSubTitle>
+        <SubSubTitle>Pattern 3 — point-in-time entity state for historical analysis</SubSubTitle>
 
-        <CodeBox label="Capturing state at each point in time for cohort and trend reporting">{`-- models/gold/customer_daily_snapshot.sql
+        <CodeBox label="Selecting the customer version valid on each snapshot date">{`-- models/gold/customer_daily_snapshot.sql
+-- This example requires a versioned customer source. Current-state rows
+-- crossed with old dates would incorrectly repeat today's state in history.
+        -- The date spine defines calendar dates; this selects end-of-day state in
+        -- the reporting time zone. Intervals below use [from, to).
+WITH dates AS (
+            SELECT date_day AS snapshot_date
+            FROM {{ ref('dim_date') }}
+            WHERE date_day >= CURRENT_DATE - 365
+              AND date_day < CURRENT_DATE
+),
+customer_at_date AS (
 SELECT
-    snapshot_date, customer_id, tier,
-    total_lifetime_orders, total_lifetime_spend, days_since_last_order,
-    CASE WHEN days_since_last_order <= 30 THEN 'active'
-         WHEN days_since_last_order <= 90 THEN 'at_risk'
+    d.snapshot_date, c.customer_id, c.tier,
+    c.lifetime_order_count, c.lifetime_spend,
+    DATE_DIFF('day', DATE(c.last_order_at), d.snapshot_date) AS days_since_last_order,
+            CASE WHEN c.last_order_at IS NULL THEN 'never_ordered'
+                 WHEN DATE_DIFF('day', DATE(c.last_order_at), d.snapshot_date) <= 30 THEN 'active'
+         WHEN DATE_DIFF('day', DATE(c.last_order_at), d.snapshot_date) <= 90 THEN 'at_risk'
          ELSE 'churned' END                           AS lifecycle_status
-FROM {{ ref('silver_customers') }}
-CROSS JOIN (
-    SELECT DISTINCT DATE(created_at) AS snapshot_date
-    FROM {{ ref('silver_orders') }}
-    WHERE created_at >= CURRENT_DATE - 365
-) dates
--- One row per (customer, date) — track how the customer changed over time`}</CodeBox>
+FROM dates d
+JOIN {{ ref('customers_snapshot') }} c
+  ON c.dbt_valid_from < d.snapshot_date + INTERVAL '1 day'
+ AND (c.dbt_valid_to >= d.snapshot_date + INTERVAL '1 day'
+      OR c.dbt_valid_to IS NULL)
+)
+SELECT * FROM customer_at_date
+-- Confirm interval-boundary semantics and DATE_DIFF syntax for your warehouse.
+-- Lifetime measures and last_order_at must themselves represent the selected
+-- point in time; derive them from event history or snapshot those attributes.
+-- A dbt snapshot records states observed on its runs, not unseen intermediate changes.`}</CodeBox>
 
         <SubTitle>Gold layer governance — who defines business logic</SubTitle>
 
@@ -725,8 +828,9 @@ CROSS JOIN (
           who owns the Gold layer? Business logic (how to calculate customer tier,
           what counts as a completed order, how to attribute revenue) should not
           be scattered across BI tool calculated fields, Excel files, and
-          individual analyst queries. Gold centralises business logic so that
-          every consumer gets the same answer to the same question.
+          individual analyst queries. A governed Gold model can centralise a
+          shared definition so consumers that use that same model get a
+          consistent answer to the same question.
         </Para>
 
         <CodeBox label="Gold layer ownership — the data contract pattern">{`# ANTI-PATTERN: Business logic scattered across consumers
@@ -763,17 +867,18 @@ CROSS JOIN (
           ]}
           keys={['dim', 'bronze', 'silver', 'gold']}
           rows={[
-            { dim: 'Purpose', bronze: 'Preserve raw source data exactly', silver: 'Trusted, typed, current entity state', gold: 'Pre-computed business-ready metrics' },
-            { dim: 'Data model', bronze: 'Append-only event log', silver: 'Current state (one row per entity)', gold: 'Aggregates and denormalised facts' },
-            { dim: 'Schema model', bronze: 'Schema-on-read (mergeSchema=true)', silver: 'Schema enforced at MERGE', gold: 'Explicit, stable, consumer-specific' },
-            { dim: 'Transformations', bronze: 'Format conversion, metadata only', silver: 'Types, dedup, nulls, validation, PII mask', gold: 'Joins, aggregations, business rules' },
-            { dim: 'Update semantics', bronze: 'APPEND only (CDC events)', silver: 'MERGE (upsert on business key)', gold: 'Full rebuild or incremental MERGE' },
-            { dim: 'dbt model type', bronze: 'Not in dbt (Python/Spark pipeline)', silver: 'incremental (merge strategy)', gold: 'table or incremental' },
-            { dim: 'Retention', bronze: '1-3 years (reprocessing source)', silver: '2-5 years', gold: '1-2 years (rebuilt from Silver)' },
-            { dim: 'Row count ratio', bronze: '10-50× Silver (all history)', silver: '1× (current state)', gold: '0.001-0.1× (aggregated)' },
-            { dim: 'Access', bronze: 'Engineers, ML scientists only', silver: 'All engineers + analysts (PII masked)', gold: 'Everyone + BI tools + APIs' },
-            { dim: 'Contains PII', bronze: 'Yes — raw data unmasked', silver: 'No — masked/hashed in transformation', gold: 'No — derived from masked Silver' },
-            { dim: 'Source of truth', bronze: 'For raw historical data', silver: 'For current entity state', gold: 'Never — always rebuilt from Silver' },
+            { dim: 'Purpose', bronze: 'Retain captured source records and provenance per policy', silver: 'Publish datasets that meet their declared quality and history contract', gold: 'Serve named consumers with documented metrics and grain' },
+            { dim: 'Data model', bronze: 'Objects, snapshots, or captured events; design varies by source', silver: 'Current state, validated events, or versioned history — state the grain', gold: 'Aggregates, facts, dimensions, or consumer-specific products' },
+            { dim: 'Schema model', bronze: 'Source schema and evolution policy; additive changes may be opt-in', silver: 'Explicit types and tested contracts for published fields', gold: 'Consumer-facing schema with compatibility and ownership rules' },
+            { dim: 'Transformations', bronze: 'Parsing, provenance, optional format conversion; document lossy steps', silver: 'Declared normalization, deduplication, validation, and privacy controls', gold: 'Business definitions, joins, aggregations, and presentation choices' },
+            { dim: 'Update semantics', bronze: 'Append, snapshot, or CDC policy; retries and deletes need explicit handling', silver: 'Overwrite, merge, append, or history maintenance according to grain', gold: 'Rebuild, partition replacement, merge, or another tested strategy' },
+            { dim: 'dbt model type', bronze: 'Often ingested outside dbt; tool choice is architecture-specific', silver: 'Any supported materialization/strategy that meets its contract', gold: 'Table, incremental, view, or other consumer-appropriate form' },
+            { dim: 'Retention', bronze: 'Source, privacy, replay, audit, and cost policy determine duration', silver: 'Domain, regulatory, product, and recovery requirements determine duration', gold: 'Consumer, reproducibility, and reporting requirements determine duration' },
+            { dim: 'Row count', bronze: 'May exceed current-state rows when history is captured; no fixed multiplier', silver: 'Depends on whether the table stores events, versions, or current entities', gold: 'Depends on its declared grain and aggregation; no fixed ratio' },
+            { dim: 'Access', bronze: 'Restricted by data classification and operational need', silver: 'Granted per dataset, role, and purpose; masking alone is not access control', gold: 'Granted to named consumers under the same governance controls' },
+            { dim: 'Contains PII', bronze: 'May contain raw or sensitive fields; classify and restrict explicitly', silver: 'May contain, mask, tokenize, or omit fields under tested controls', gold: 'May still contain sensitive or linkable data; assess each output' },
+            { dim: 'Authority', bronze: 'Evidence of captured source data within its capture/retention limits', silver: 'May be authoritative for a declared curated domain or state', gold: 'Can be an official published metric for its consumer; trace lineage and owner' },
+            { dim: 'Freshness', bronze: 'Measured from source arrival and ingestion status', silver: 'Measured against its processing and quality SLA', gold: 'Measured against model refresh and publication SLA' },
           ]}
         />
       </section>
@@ -786,11 +891,14 @@ CROSS JOIN (
         <SectionTitle>Where dbt Fits — And Where It Does Not</SectionTitle>
 
         <Para>
-          dbt is the standard transformation tool for the Silver and Gold layers.
-          It handles the Bronze-to-Silver and Silver-to-Gold transformations with
-          version-controlled SQL, automated testing, lineage documentation, and
-          CI/CD integration. Understanding where dbt belongs — and where Python
-          or Spark is more appropriate — is what produces a well-structured platform.
+          dbt is a commonly used transformation and orchestration tool for SQL
+          models in curated layers; it is not required by the Medallion pattern
+          and does not itself define a layer's contract. Its adapter delegates
+          query execution and materialization to an underlying engine. Teams
+          can use dbt for Bronze-to-Silver and Silver-to-Gold work when the
+          selected adapter and compute engine support the required operations.
+          File ingestion, streaming, specialized Python processing, and access
+          governance may need separate platform components.
         </Para>
 
         <SubSubTitle>The project structure</SubSubTitle>
@@ -802,7 +910,7 @@ CROSS JOIN (
 │   │   └── stg_payments.sql    ← cast types, rename, light cleaning
 │   ├── intermediate/           ← optional layer: complex joins / business prep
 │   │   └── int_orders_with_payment.sql
-│   ├── silver/                 ← Silver layer (trusted, current state)
+│   ├── silver/                 ← curated models (grain/history declared per model)
 │   │   ├── _silver.yml         ← schema.yml with tests
 │   │   └── orders.sql          ← materialised='incremental', merge
 │   └── gold/                   ← Gold layer (business metrics)
@@ -814,33 +922,41 @@ CROSS JOIN (
 
         <SubSubTitle>Materialisation strategy by layer</SubSubTitle>
 
-        <CodeBox label="Which materialisation to use where">{`staging models:       materialised='view'      (no storage cost, always fresh)
-intermediate:         materialised='view' or 'ephemeral'
-silver models:        materialised='incremental', incremental_strategy='merge'
-gold aggregates:      materialised='table'     (full rebuild, small size)
-gold large facts:     materialised='incremental', merge on business key`}</CodeBox>
+        <CodeBox label="Illustrative materialization choices — measure engine behavior">{`staging models:       view when query-time execution and source freshness fit
+                      (a view avoids a stored result, not compute or latency cost)
+intermediate:         view, ephemeral, or table according to reuse and workload
+silver models:        merge/append/replace/table as required by grain and history
+gold aggregates:      table or incremental; compare rebuild cost and freshness
+gold large facts:     incremental only with a correct key, checkpoint, and replay plan
+
+Materialization names, supported strategies, and generated SQL are adapter-
+and version-dependent. Test with the actual warehouse/runtime and measure
+cost, freshness, concurrency, and recovery behavior before standardizing.`}</CodeBox>
 
         <SubSubTitle>What dbt does well, and where Spark/Python takes over</SubSubTitle>
 
-        <CodeBox label="The boundary rule, stated precisely">{`dbt DOES WELL:
-  ✓ Bronze → Silver staging (SQL type casting, renaming, light cleaning)
-  ✓ Silver → Gold joins and aggregations
-  ✓ Incremental MERGE updates (via Delta Lake connector)
-  ✓ Test automation, documentation, lineage graphs, CI/CD integration
+        <CodeBox label="Choose the transformation tool by capability and workload">{`dbt COMMONLY PROVIDES:
+  ✓ Version-controlled SQL models and dependency graphs
+  ✓ Tests, documentation, and adapter-specific materializations
+  ✓ A maintainable interface to the capabilities of the target query engine
 
-dbt DOES NOT DO WELL (use Python/Spark instead):
-  ✗ File format conversion (CSV → Parquet)
-  ✗ Large-scale deduplication on billions of rows
-  ✗ ML feature engineering, complex JSON flattening with nested arrays
-  ✗ Real-time/streaming transformations — use Flink or Spark Streaming
-  ✗ PII masking with custom encryption libraries
+dbt ALONE DOES NOT PROVIDE:
+  ✗ A universal ingestion connector, raw-object archive, or CDC guarantee
+  ✗ A guarantee that a SQL model is fast, cheap, private, or exactly-once
+  ✗ A universal streaming runtime or automatic source schema approval
+  ✗ Independent access controls beyond those configured in the platform
+
+Do not classify a task as impossible in dbt solely because it handles many
+rows, nested data, or masking. If the target engine can express and execute
+the transformation in SQL, dbt may orchestrate it; if it needs a specialized
+library, continuous event processing, custom binary/file handling, or another
+runtime, use the suitable service and define its output contract.
 
 THE BOUNDARY RULE:
-  If the transformation can be expressed as a SQL SELECT and runs within
-  Snowflake/Databricks SQL Warehouse in reasonable time → use dbt.
-  If it requires Python libraries, non-SQL operations, or Spark's distributed
-  execution for scale → use a Python/Spark pipeline that writes to Bronze,
-  then let dbt handle Bronze → Silver → Gold from there.`}</CodeBox>
+  Choose from source interfaces, engine and adapter capabilities, latency,
+  data volume, operational ownership, governance, cost, and recovery needs.
+  A warehouse SQL SELECT may fit dbt; a custom parser or streaming job may
+  fit Spark/Flink/Python. Neither choice is a universal rule for every team.`}</CodeBox>
       </section>
 
       <Divider />
@@ -851,16 +967,17 @@ THE BOUNDARY RULE:
         <SectionTitle>Late-Arriving Data — Handling Corrections Across All Three Layers</SectionTitle>
 
         <Para>
-          Late-arriving data — records that are delivered to the platform after
-          their logical timestamp — is handled differently at each layer. The
-          Medallion Architecture&rsquo;s layer separation makes late data handling
-          tractable: Bronze appends it, Silver merges it, Gold rebuilds or
-          corrects it.
+          Late-arriving data — records delivered after their event or business
+          timestamp — needs an explicit capture and correction contract. Bronze
+          records when it was received; Silver applies ordering and entity
+          semantics; Gold updates only when its materialization and backfill
+          policy include the affected data. The layer pattern makes these
+          responsibilities visible, but does not automatically correct metrics.
         </Para>
 
         <SubSubTitle>The scenario, and how Bronze and Silver handle it</SubSubTitle>
 
-        <CodeBox label="An order placed 2026-03-17, synced late on 2026-03-19">{`SCENARIO:
+        <CodeBox label="An event placed March 17 and received March 19">{`SCENARIO:
   Mobile app was offline; the event syncs on 2026-03-19 at 14:00 UTC.
   event_time = 2026-03-17 22:15 UTC (when it actually happened).
 
@@ -871,38 +988,47 @@ LAYER 1 — BRONZE: appended with current ingestion date
   → Bronze correctly stores it in the 2026-03-19 partition (when received),
     and does NOT retroactively write to the 2026-03-17 partition.
 
-LAYER 2 — SILVER: merged using an overlap window
-  The Silver pipeline runs with a 30-minute overlap window that catches
-  late-arriving Bronze rows. MERGE on order_id updates the Silver row if
-  source.updated_at > target.updated_at (conditional update). If the order
-  did not exist in Silver yet, the MERGE inserts it with event_time as
-  created_at.
+LAYER 2 — SILVER: process using the source's capture/checkpoint contract
+  A durable CDC offset or source-object manifest identifies the newly
+  captured record even though event_time is old. For a current-state table,
+  resolve updates by a source version/sequence or an explicitly defined
+  conflict rule; do not assume updated_at sorts every correction correctly.
+  If the order is new, insert it with event_time as created_at. If the
+  source has no stable offset, use a measured overlap plus periodic
+  reconciliation and event-ID deduplication; late data beyond the overlap
+  still needs a correction/backfill path.
 
   Silver.orders for order_id 9284751 now has:
     created_at: 2026-03-17 22:15 UTC  (correct business time)
-    updated_at: 2026-03-19 14:02 UTC  (when we last saw it)`}</CodeBox>
+    updated_at: 2026-03-19 14:02 UTC  (source update time, if supplied)
+    _ingested_at: 2026-03-19 14:00 UTC (platform receipt time)
+    source_version:  latest accepted source version for this entity`}</CodeBox>
 
         <SubSubTitle>How Gold reflects the correction, and tuning the overlap window</SubSubTitle>
 
-        <CodeBox label="Three Gold scenarios, and the incremental filter that catches late Bronze rows">{`LAYER 3 — GOLD: correction depends on Gold model type
-  CASE A: incremental MERGE — the next Gold run sees the changed Silver
-    row and updates the 2026-03-17 aggregate via MERGE automatically.
-  CASE B: full date-partition rebuild — the next rebuild of the
-    2026-03-17 partition includes the late order correctly.
+        <CodeBox label="Gold correction paths and a source-aware incremental filter">{`LAYER 3 — GOLD: correction depends on Gold model type and contract
+  CASE A: incremental MERGE — updates the affected key only if the model
+    selects the late change and its merge logic replaces the correct record.
+  CASE B: partition replacement — explicitly rebuild the affected
+    2026-03-17 event-date partition from all relevant Silver records.
   CASE C: the Gold aggregate was ALREADY used in a finance report — the
     correction is a business decision: rebuild and send a correction
-    notice, or accept the lag as a known characteristic. The key point:
-    the CAPABILITY to correct exists because Silver is correct.
+    notice, or retain the prior published version with a documented
+    restatement policy. Record what changed and which consumers are affected.
 
-OVERLAP WINDOW CONFIGURATION:
+ONE POSSIBLE OVERLAP PATTERN WHEN NO SOURCE OFFSET EXISTS:
   {% if is_incremental() %}
-      WHERE bronze_ingested_at > (
-          SELECT MAX(silver_updated_at) - INTERVAL '30 minutes' FROM {{ this }}
+      WHERE bronze_ingested_at >= (
+          SELECT COALESCE(MAX(bronze_ingested_at), TIMESTAMP '1900-01-01 00:00:00')
+                 - INTERVAL '2 hours'
+          FROM {{ this }}
       )
   {% endif %}
-  30 minutes catches most late-arriving Bronze rows without expensive
-  reprocessing. For data that can be days late: use a larger overlap
-  (24h) + weekly full refresh.`}</CodeBox>
+  Two hours is only an example. Measure source lateness and choose a replay
+  window from the source contract and observed distribution. Compare like
+  timestamps, advance a checkpoint only after successful publication, and
+  deduplicate replayed events. No finite overlap catches arbitrarily late data;
+  add reconciliation/backfill for events older than the chosen bound.`}</CodeBox>
       </section>
 
       <Divider />
@@ -914,13 +1040,15 @@ OVERLAP WINDOW CONFIGURATION:
 
         <Para>
           Lesson 15 covered SCD patterns in SQL. In the Medallion Architecture,
-          SCDs manifest differently at each layer. Bronze has the complete event
-          history including all changes. Silver has the current state. Gold may
-          need point-in-time state for historical analysis. The three-layer model
-          makes all three representations possible from the same raw data.
+          SCDs manifest differently across datasets. Bronze may retain captured
+          change records subject to connector behavior and retention; it is not
+          automatically a complete event history. Silver may publish current
+          state or an explicit version history. Gold can use point-in-time state
+          only when the source history and validity-time semantics support it.
+          A layer name cannot recover changes that were never captured.
         </Para>
 
-        <SubSubTitle>Bronze — full history, and Silver&rsquo;s default (SCD Type 1)</SubSubTitle>
+        <SubSubTitle>Bronze — captured changes, and one possible Silver current-state model</SubSubTitle>
 
         <CodeBox label="An illustrative CDC history and current-state projection">{`BRONZE LAYER — Captured change records, subject to connector and retention policy
   Example only: if these changes are captured and retained:
@@ -939,34 +1067,41 @@ SILVER LAYER — Current state (SCD Type 1 equivalent)
 
         <SubSubTitle>SCD Type 2 in Silver — via dbt snapshot</SubSubTitle>
 
-        <CodeBox label="Entities that need historical state (customer city at order time)">{`customers_scd2 table (Silver):
-  customer_sk    ← surrogate key (unique per version)
+        <CodeBox label="A scheduled dbt snapshot — observed changes, not an event-stream substitute">{`customers_scd2 table (Silver):
+  dbt_scd_id     ← dbt-generated version identifier (not the business key)
   customer_id    ← business key (same across versions)
   city           ← tracked attribute
-  valid_from     ← when this version became active
-  valid_to       ← when this version was superseded (NULL = current)
-  is_current     ← boolean flag for easy filtering
+  dbt_valid_from ← when dbt observed this version
+  dbt_valid_to   ← when dbt observed it was superseded (NULL = current by default)
 
 -- snapshots/customers_snapshot.sql
+-- hard_deletes requires a compatible dbt version (introduced in dbt v1.9)
+-- and adapter support. YAML properties are preferred for new snapshots.
 {% snapshot customers_snapshot %}
 {{ config(
-    target_schema  = 'silver',
+    schema         = 'silver',
     unique_key     = 'customer_id',
     strategy       = 'check',
-    check_cols     = ['city', 'tier'],   -- track changes to these columns
-    invalidate_hard_deletes = True,
+    check_cols     = ['city', 'tier', 'lifetime_order_count',
+                      'lifetime_spend', 'last_order_at'],
+    hard_deletes   = 'invalidate',
 ) }}
-SELECT customer_id, city, tier, updated_at
+SELECT customer_id, city, tier, lifetime_order_count,
+       lifetime_spend, last_order_at
 FROM {{ source('silver', 'customers') }}
 {% endsnapshot %}
 
--- dbt runs the snapshot, compares to current state:
---   If city changed: expires old row (valid_to=today), inserts new row
---   If unchanged: does nothing`}</CodeBox>
+-- At each scheduled snapshot run, dbt compares the visible row with the prior
+-- snapshot. A changed row expires the prior version and inserts a new version.
+-- A hard delete is handled according to hard_deletes; choose and test the
+-- behavior that matches the source's delete and privacy contract.
+-- Changes that happen and revert between snapshot runs are not observed.
+-- For exact business-effective times, use a source-provided effective time or
+-- complete CDC history; snapshot run time is only an observation boundary.`}</CodeBox>
 
         <SubSubTitle>Gold&rsquo;s point-in-time join, and the decision tree</SubSubTitle>
 
-        <CodeBox label="Joining fct_orders to the customer version active at order time">{`-- models/gold/fct_orders.sql
+        <CodeBox label="Joining to a half-open version interval — only when validity time is appropriate">{`-- models/gold/fct_orders.sql
 SELECT
     o.order_id, o.customer_id,
     c.city AS customer_city_at_order_time,
@@ -974,9 +1109,13 @@ SELECT
 FROM {{ ref('silver_orders') }} o
 JOIN {{ ref('customers_snapshot') }} c
   ON  o.customer_id = c.customer_id
-  AND o.created_at BETWEEN c.valid_from AND COALESCE(c.valid_to, '9999-12-31')
+  AND o.created_at >= c.dbt_valid_from
+  AND (o.created_at < c.dbt_valid_to OR c.dbt_valid_to IS NULL)
 -- If Emily moved from Seattle to Austin on 2026-02-01:
--- Orders before 2026-02-01: city = 'Seattle'. Orders from then on: 'Austin'.
+-- the half-open interval avoids matching both versions at the boundary.
+-- This is a true business-time join only if dbt_valid_from/to represent the
+-- required effective times. A check snapshot usually records observed changes;
+-- use source effective timestamps or CDC when exact change time matters.
 
 IMPLEMENTATION DECISION TREE:
   Does the entity change over time?
@@ -984,8 +1123,9 @@ IMPLEMENTATION DECISION TREE:
     Yes: Does the business need history?
       No:  SCD Type 1 in Silver — overwrite, no history needed
       Yes: Does Gold need point-in-time join accuracy?
-        No:  Silver has current state, that's sufficient for reporting
-        Yes: dbt snapshot → SCD Type 2 in Silver, Gold uses dated join`}</CodeBox>
+        No:  Choose the least complex history representation that meets reporting
+        Yes: Verify source capture and effective-time needs; use CDC, snapshots,
+             or a custom SCD2 model, then test a half-open point-in-time join`}</CodeBox>
       </section>
 
       <Divider />
@@ -998,23 +1138,23 @@ IMPLEMENTATION DECISION TREE:
         {[
           {
             wrong: '"Bronze is just a staging area — it should be cleaned up or dropped once Silver is built"',
-            right: 'Part 02 is explicit that Bronze\'s value is precisely in being permanent and unmodified — it\'s the only place a Silver bug can be reprocessed from without re-extracting from a source that may no longer have the data. This lesson\'s Real World section and Interview Prep Q4 both depend on Bronze still existing when a months-old bug is found.',
+            right: 'Bronze may be needed for replay, lineage, audit, or recovery, but neither indefinite retention nor immutability is universal. Decide whether it is safe to expire, archive, or delete a dataset by checking source re-extraction options, legal/privacy obligations, downstream recovery objectives, and the approved retention policy. A replay claim is valid only for data and metadata still available.',
           },
           {
             wrong: '"If Bronze has 300 million rows and the source only has 10 million, something is broken"',
-            right: 'Part 02\'s data volume reality box addresses this head-on: Bronze accumulates every CDC event (every INSERT, UPDATE, DELETE) while the source only shows current state — a 30x-50x row ratio is the expected shape of an event log versus a state table, not a bug (that specific mismatch IS a real bug pattern, but only when it shows up in Silver, as this lesson\'s Error Library documents).',
+            right: 'Bronze can contain many versions or events per entity while a source query returns only current rows, so unequal counts are not by themselves proof of a defect. But there is no expected universal multiplier: compare records at the same grain and time window, account for inserts, updates, deletes, filtering, retries, and retention, then reconcile by stable source identity.',
           },
           {
             wrong: '"Once a source schema change reaches Bronze via mergeSchema, it\'s automatically available in Gold too"',
-            right: 'Part 02\'s schema evolution section and Interview Prep Q5 both walk through why this stops at Bronze: Silver staging models explicitly SELECT columns, so a new Bronze column requires a deliberate code change (with review) before it flows further — this is what prevents a source-side change from silently altering Gold metrics.',
+            right: 'A compatible additive change may be accepted by a configured Delta write, but mergeSchema is not a guarantee for all schema changes or a substitute for review. Verify the field and its privacy classification, then deliberately update tested downstream contracts. Silver and Gold may use explicit projections, but exact propagation depends on the models and adapter.',
           },
           {
             wrong: '"Gold should always be built with dbt\'s materialized=\'incremental\' for efficiency"',
-            right: 'This lesson\'s Error Library shows the failure mode of applying that rule blindly: an incremental filter keyed on a column that changes on every Silver touch (not just Gold-relevant changes) rebuilds the "delta" every single run anyway. For small Gold aggregates, a full table rebuild is often simpler and just as fast.',
+            right: 'Choose table, incremental, view, or another materialization from measured workload, freshness, cost, and recovery needs. An incremental model can miss late or corrected data if its filter does not capture every relevant change; a full rebuild can be simpler for some outputs but is not universally faster or cheaper.',
           },
           {
             wrong: '"SCD Type 2 should be applied broadly across Silver, just in case Gold needs history later"',
-            right: 'Part 08\'s decision tree is deliberately narrow about this — SCD2 is only justified when Gold genuinely needs point-in-time join accuracy; for everything else, Silver\'s default SCD Type 1 (current state via MERGE) is simpler and sufficient, with full history always recoverable from Bronze if it turns out to be needed.',
+            right: 'History should match a concrete analytical, audit, or product requirement, because versioned models add storage and operational complexity. If point-in-time joins are required, choose source CDC, a scheduled dbt snapshot, or another SCD2 implementation based on change frequency and effective-time needs. Bronze cannot recover events that were not captured or have expired.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1036,7 +1176,7 @@ IMPLEMENTATION DECISION TREE:
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>Tracing a Wrong Revenue Number Back to the Root Cause</SectionTitle>
+        <SectionTitle>Tracing a Wrong Published Order-Value Metric to Its Root Cause</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1049,36 +1189,46 @@ IMPLEMENTATION DECISION TREE:
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — FreshCart · Finance team reports wrong revenue for March 15
+            Scenario — FreshCart · Reconcile a March 15 order-value metric
           </div>
 
           <Para>
-            The finance team reports that March 15th revenue in the dashboard
-            shows $4,183,000 but the bank statement shows $4,215,400. The
-            difference is $32,400 — 12 orders worth. You are asked to trace it.
+            The finance team finds that the March 15 order-value dashboard
+            shows $4,183,000, while an independent source-order reconciliation
+            using the same currency, time zone, status cohort, discount rule,
+            and refund treatment shows $4,215,400. The $32,400 difference is
+            exactly 12 orders at an average $2,700 each. A bank statement would
+            not be a direct comparator for this metric: settlement timing,
+            fees, refunds, and accounting definitions can differ.
           </Para>
 
           <SubSubTitle>Steps 1-3 — checking each layer against the one below it</SubSubTitle>
 
-          <CodeBox label="Confirming Gold matches Silver, then finding the row-count gap">{`STEP 1: Check Gold — is the dashboard reading the right table?
-SELECT SUM(net_revenue) FROM gold.daily_store_revenue
-WHERE order_date = '2026-03-15';
+          <          CodeBox label="Confirming Gold matches Silver under the same metric contract">{`STEP 1: Check Gold — reproduce the dashboard's published metric
+SELECT SUM(net_delivered_order_value_before_refunds) AS source_comparable_order_value
+FROM gold.daily_store_order_value
+WHERE order_date = '2026-03-15' AND currency = 'USD';
 -- Returns: $4,183,000
 
-STEP 2: Check Silver — does Silver match Gold?
-SELECT SUM(order_amount - discount_amount) AS silver_net
+STEP 2: Recompute the same definition from Silver
+SELECT SUM(order_amount - discount_amount) AS silver_order_value
 FROM silver.orders
 WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15'
-  AND status IN ('delivered', 'cancelled');
--- Returns: $4,183,000  (Gold and Silver agree — problem is upstream)
+  AND currency = 'USD'
+  AND status = 'delivered';
+-- Returns: $4,183,000  (Silver and Gold agree under the current canonical status set)
 
 STEP 3: Compare Silver row count to source
-SELECT COUNT(*) FROM silver.orders
-WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15';
+SELECT COUNT(DISTINCT order_id) FROM silver.orders
+WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15'
+  AND currency = 'USD'
+  AND status = 'delivered';
 -- Returns: 9,847 orders
 
 SELECT COUNT(DISTINCT order_id) FROM source.orders
-WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15';
+WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15'
+  AND currency = 'USD'
+  AND status IN ('delivered', 'fulfilled');
 -- Returns: 9,859 orders  ← 12 orders missing in Silver!`}</CodeBox>
 
           <Output>{`The 12 missing orders × avg $2,700 = $32,400 — matches the gap exactly.`}</Output>
@@ -1089,35 +1239,44 @@ WHERE DATE(created_at AT TIME ZONE 'America/New_York') = '2026-03-15';
 SELECT s.order_id FROM source.orders s
 LEFT JOIN silver.orders sv USING (order_id)
 WHERE DATE(s.created_at AT TIME ZONE 'America/New_York') = '2026-03-15'
+  AND s.currency = 'USD'
+  AND s.status IN ('delivered', 'fulfilled')
   AND sv.order_id IS NULL;
--- Returns 12 order_ids. All have status='refunded'.
+-- Returns 12 order_ids. All have source status='fulfilled'.
 
 STEP 5: Check the DLQ
 SELECT error_message, COUNT(*) FROM pipeline.dead_letter_queue
 WHERE pipeline_name = 'orders_incremental' AND run_date = '2026-03-15'
 GROUP BY 1;
--- invalid_status: 'refunded' → 12 rows
+-- invalid_status: 'fulfilled' → 12 rows
 
 -- Root cause: Silver's validation rule has
 --   status IN ('placed','confirmed','delivered','cancelled')
--- 'refunded' was added to the source system on 2026-03-10 but never
--- added to the Silver validation allowlist — 12 orders silently rejected.
+-- 'fulfilled' was added to the source system on 2026-03-10, with the same
+-- business meaning as a delivered order, but was not mapped to the canonical
+-- Silver value. The 12 records were quarantined, not silently discarded.
 
 STEP 6: Fix
--- 1. Add 'refunded' to VALID_STATUSES in pipeline/validate.py
--- 2. Reprocess DLQ: python dlq_reprocess.py --pipeline orders_incremental --run-date 2026-03-15
--- 3. Silver is updated via MERGE — 12 new rows inserted.
--- 4. dbt run --select gold.daily_store_revenue --full-refresh
--- 5. Dashboard now shows $4,215,400`}</CodeBox>
+-- 1. Review the source change with the metric owner; map 'fulfilled' to the
+--    canonical delivered state only if the documented semantics agree.
+-- 2. Add the approved alias to Silver validation/normalization; update Gold
+--    only if its documented metric contract also needs to change.
+-- 3. Reprocess DLQ: python dlq_reprocess.py --pipeline orders_incremental --run-date 2026-03-15
+-- 4. Silver is updated via MERGE; verify source keys, versions, and row counts.
+-- 5. Rebuild or replace the affected Gold date partition and reconcile it
+--    with the metric owner before republishing.`}</CodeBox>
 
-          <Output>{`TOTAL TIME: 24 minutes from investigation to resolved.
-KEY ENABLER: The DLQ preserved the rejected records with their error reason.
-Without DLQ: the 12 orders would have been silently lost with no trace.`}</Output>
+          <Output>{`ILLUSTRATIVE INCIDENT TIMELINE: 24 minutes from investigation to verified correction.
+KEY ENABLER: The quarantine retained source identity, payload, run, and reason.
+Without that record, the pipeline would lack this direct rejection diagnosis;
+recovery would depend on the source or another retained copy.`}</Output>
 
           <Para>
-            The Medallion Architecture made this diagnosis possible. Bronze had
-            the raw data. Silver had a clear rejection record in the DLQ. Gold
-            was rebuilt from corrected Silver without re-extracting from source.
+            The Medallion Architecture made this diagnosis possible. Bronze
+            retained the captured source records. Silver's quarantine
+            recorded the rejected status and reason. Gold was rebuilt from
+            corrected Silver without re-extracting only because the required
+            source data and metadata were still retained.
             The three-layer separation gave precise control over exactly which
             layer had the problem and exactly what to fix.
           </Para>
@@ -1136,13 +1295,13 @@ Without DLQ: the 12 orders would have been silently lost with no trace.`}</Outpu
             q: 'Q1. Explain the Medallion Architecture. What belongs in each layer and why?',
             a: `The Medallion Architecture organises a data lakehouse into three progressively refined layers: Bronze, Silver, and Gold. Each layer makes stronger guarantees about data quality and fitness for use than the previous.
 
-Bronze is commonly used as a source-faithful landing layer with ingestion metadata and limited transformation. Teams may choose append-oriented storage for replay and audit use cases, but immutability, captured changes, and retention depend on the implementation and policy. Reprocessing is possible only for the records and metadata still available.
+Bronze is commonly used as a source-faithful landing layer with provenance metadata and limited transformation. Teams may choose append-oriented storage for replay and audit use cases, but source fidelity, captured changes, mutability, and retention depend on the connector, implementation, and policy. Reprocessing is possible only for the records, schemas, code, dependencies, and permissions still available.
 
-Silver is the trusted layer — it contains the current state of every entity with quality guarantees. Transformations at the Bronze-to-Silver boundary include type casting every column to its authoritative type, deduplication (one row per business key, keeping the most recent), NULL enforcement on required fields, business value validation, and PII masking. Silver answers "what does this entity look like right now?" It uses MERGE semantics via Delta Lake so that late-arriving updates from Bronze are correctly reflected.
+Silver is a curated layer whose contract is declared per dataset. It may contain current entity state, validated events, or versioned history; it does not automatically contain one current row for every entity. Transformations can include typed projections, deterministic deduplication at the declared grain, required-field checks, domain validation, and purpose-specific privacy controls. In the current-state example, Silver answers "what does this entity look like now?" A Delta MERGE can update that projection when the source ordering, checkpoint, tombstone, and replay rules are correct; MERGE alone does not guarantee that late changes are handled.
 
-Gold commonly contains consumer-oriented metrics and aggregations built from curated data. The authoritative source for a value is defined by the data contract; it may be a source system or a governed canonical model. Rebuild and lineage behavior depend on the chosen architecture.
+Gold commonly contains consumer-oriented metrics and products built from curated inputs. Its owner defines the grain, metric, currency, exclusions, freshness, and compatibility contract. A Gold output may be an official published metric for named consumers without becoming the source of record for all underlying events. Rebuild and lineage behavior depend on the chosen architecture.
 
-The separation provides two key operational benefits: when data is wrong, the layer boundary localises where the problem is, making diagnosis fast. When a transformation bug is found months later, reprocessing from Bronze through Silver to Gold is possible without re-extracting from the source.`,
+The separation provides operational benefits: layer contracts help structure diagnosis, and a retained source-faithful input can support replay when the code or transformation changes. These benefits are conditional. A wrong metric can also come from an incorrect definition, an incomplete source capture, a bad join grain, a consumer cache, or an expired retention window; trace lineage and reconcile each boundary rather than assuming the layer label identifies the cause.`,
           },
           {
             q: 'Q2. Why is Silver "current state" while Bronze is "event history"? What does this mean practically?',
@@ -1158,43 +1317,43 @@ Bronze can support replay without re-extracting from the source only while the r
           },
           {
             q: 'Q3. How does dbt fit into the Medallion Architecture? What does it handle and what does it not handle?',
-            a: `dbt handles the transformation layers — Bronze to Silver (staging models) and Silver to Gold (analytical models). It does not handle Bronze ingestion.
+            a: `dbt is one commonly used tool for version-controlled SQL transformations and tests; it does not define the Medallion Architecture or provide a universal Bronze-ingestion guarantee. A compatible adapter delegates model execution and materialization to the configured compute engine.
 
-At the Bronze to Silver boundary, dbt staging models perform type casting, renaming, and light cleaning. Each staging model corresponds to one Bronze source table and applies only type coercions and normalisation — no joins, no aggregations. These models are typically materialised as views since they are always derived from Bronze.
+At the Bronze-to-Silver boundary, staging models may cast, rename, validate, or normalize selected source fields. A one-to-one source mapping is a useful convention, not a requirement; models can join or aggregate when their contract needs it. Views compute from underlying relations when queried, so they may reflect recent source changes but still incur compute and latency and do not guarantee that the source itself is fresh.
 
-Silver models proper use dbt's incremental materialisation with the merge strategy. The dbt model defines what constitutes a valid Silver row using SQL — the types, null checks, deduplication logic. dbt generates MERGE statements that update Silver from the staging view, handling new rows and updates via ON CONFLICT logic at the Delta Lake level.
+Silver models may use incremental materialization with a supported merge strategy, but a merge key, source deduplication, checkpoint, ordering rule, and delete handling must be correct. Adapter-generated SQL and available options depend on dbt, adapter, and warehouse/runtime versions; inspect and test the compiled operation rather than assuming it emits a particular statement. A unique_key config does not make duplicate source keys safe automatically.
 
-Gold models use dbt table or incremental materialisations that join Silver tables and compute business metrics. The entire transformation chain from Silver to Gold — joins, aggregations, business rules, window functions — is expressed as SQL SELECT statements in dbt model files, version-controlled in git, testable with dbt test, and documented with lineage in dbt docs.
+Gold models may use table, incremental, view, or other supported materializations to express consumer-specific joins and metrics. SQL models can be version-controlled, tested, and documented with lineage. Tests should cover the declared grain, join cardinality, metric definitions, data freshness, and the edge cases that matter to consumers; successful SQL execution alone does not prove those semantics.
 
-What dbt does not handle is the Bronze ingestion layer. Format conversion from JSON/CSV to Parquet, Hive-style partitioning, handling large-scale deduplication on billions of raw events, and PII encryption with custom Python libraries all require Spark or Python pipelines. The practical rule: if the transformation is a SQL SELECT that the warehouse can execute in reasonable time, use dbt. If it requires Python libraries, distributed compute for scale, or non-SQL operations, use a Spark/Python pipeline that writes to Bronze, and let dbt handle everything from Bronze onward.`,
+dbt is not by itself a raw-object archive, source CDC connector, streaming runtime, or access-control system. File conversion, partitioning, nested data, large-scale deduplication, and masking may be feasible in SQL when the target engine supports them; specialized Python libraries, continuous event processing, or custom file handling may call for another runtime. Choose from source interfaces, latency, engine and adapter capabilities, governance, cost, and recovery requirements—not a universal "SQL means dbt" rule.`,
           },
           {
             q: 'Q4. A Gold metric is wrong. Walk me through how the Medallion Architecture helps you diagnose and fix it.',
             a: `The Medallion Architecture makes diagnosis systematic by allowing layer-by-layer verification, isolating which layer has the problem.
 
-First, I verify the Gold layer is reading the right source and producing the right calculation. I query the Gold table directly with the same filter and compare to the expected value. If Gold matches the expected value, the problem is in the downstream consumer (the BI tool's filter, a cached result, a wrong metric definition in the dashboard). If Gold is wrong, the problem is in the data itself.
+First, I reproduce the published Gold metric with the same date boundary, time zone, currency, grain, status cohort, refund treatment, and filter. I verify the consumer's model version, query, and cache as well as the metric definition. Agreement with an independently computed value is meaningful only if both calculations use the same contract; a bank settlement or source row count may not be a comparable value.
 
-Second, I check whether Silver agrees with Gold. I run the equivalent aggregation on Silver directly. If Silver matches Gold, the Gold transformation is correct and the bug is in Silver or Bronze. If Silver disagrees with Gold, the Gold transformation has a bug — a wrong join, an incorrect aggregation, a missing filter.
+Second, I recompute the equivalent metric from the intended Silver inputs and check join cardinalities and currency/units. If Silver and Gold agree, that only shows the Gold model reproduces those inputs; both can still share a bad source capture or wrong business definition. If they disagree, inspect the Gold transformation, filters, duplicate multiplication, and incremental/backfill coverage.
 
-Third, if the problem is in Silver, I compare Silver row counts to the source. A lower count in Silver than source indicates rows were rejected. I check the DLQ — the rejection reason tells me exactly which validation rule is too strict. A higher count indicates duplicates — the deduplication logic has a gap.
+Third, reconcile stable source identities at the same grain and time window. A lower Silver count can result from intentional filters, rejected records, late data, deletion policy, or missing ingestion; inspect quarantine/DLQ and source offsets. A higher count may reflect event/version grain rather than duplicates; test uniqueness against the declared key instead of comparing unrelated row totals.
 
-Fourth, once I know which layer has the problem, the fix is localised. A Gold transformation bug: fix the dbt model, run dbt for the affected date range. A Silver validation bug: fix the validation rule, reprocess DLQ records with the corrected rule, run Silver MERGE to incorporate them. A Bronze ingestion bug: fix the Bronze pipeline, re-ingest from source, reprocess Bronze through Silver through Gold.
+Fourth, after identifying the cause, fix the owning contract and replay the affected data. A Gold logic bug may require rebuilding affected partitions. A Silver validation bug may require reviewed rule changes and quarantine replay. A Bronze capture bug may require source re-extraction or a retained-object replay. Verify source versions, deletes, and consumer impact before republishing.
 
-The key enabler in every case is the DLQ. Records rejected from Silver are not lost — they are in the DLQ with their error reason, timestamp, and the original raw record. This transforms "why are 12 records missing?" from a multi-hour investigation into a 5-minute DLQ query.`,
+An auditable quarantine/DLQ is a valuable diagnostic when records are rejected, but it is not the only evidence and is not automatic. Design it to retain the appropriate source identity, payload or protected reference, reason, run/version, and reprocessing status under privacy policy. Reconciliation, lineage, job logs, checkpoints, and consumer definitions may also be needed; investigation time depends on the incident.`,
           },
           {
             q: 'Q5. How do you handle a new column added to the source system in a Medallion Architecture?',
-            a: `A new source column propagates through the layers in a controlled way that the architecture is specifically designed to support.
+            a: `A new source column should propagate through reviewed contracts; it is not guaranteed to appear automatically at every layer.
 
-At the Bronze layer, the new column is automatically captured if Bronze uses mergeSchema=true on Delta Lake writes. The Bronze pipeline reads the source data with schema inference, sees the new column, and Delta Lake accepts it via schema evolution. No Bronze pipeline code needs to change. The new column appears in Bronze from the first run after the source adds it.
+At Bronze, first inspect the source payload, parser/schema behavior, and privacy classification. A configured Delta write with mergeSchema may accept a compatible additive column, but support depends on Delta and adapter/runtime versions and does not cover every type change, rename, drop, or malformed payload. An explicit source schema may also need a deliberate update. Preserve unknown data in a governed form when required; do not publish a newly arrived sensitive field just because a table can accept it.
 
-At the Silver layer, the new column does not appear automatically. The dbt staging model explicitly selects columns — SELECT payment_id, amount, status FROM source. The new column is not in this SELECT, so it does not flow into Silver. This is intentional: Silver has an explicit, reviewed schema. Adding a new column to Silver requires a deliberate decision: what is this column, is it needed, should it be validated, does it contain PII that needs masking?
+At Silver, an explicit projection can keep the new field out until an owner approves it. Decide what the field means, whether it belongs at this grain, how it is typed and validated, whether it is sensitive, and what retention/access rules apply.
 
-The process is: data engineer reviews the new Bronze column, decides whether to add it to Silver, updates the staging model SELECT to include it, adds appropriate tests to schema.yml (not_null if required, accepted_values if categorical), and opens a PR. The PR goes through code review. After merge and dbt run, Silver has the new column.
+The process is: inspect the captured value; review semantics and classification with the data owner; update the Silver projection and tests if approved; and review compatibility with consumers. After deployment, verify the actual schema and values rather than assuming the model run published them correctly.
 
-At the Gold layer, the new column is available once Silver has it. Gold models that need it are updated to include it in their SELECT or aggregation. If the column is not relevant to a Gold model, it is simply not selected.
+At Gold, use the new field only where a named consumer or metric requires it. Update the model, test grain and calculations, document lineage, and coordinate any contract change. A field can remain intentionally absent from Gold.
 
-This controlled propagation is why the architecture separates Bronze, Silver, and Gold. Bronze accepts any source schema change automatically, preserving raw data. Silver enforces a deliberate schema through code review. Gold only includes what is needed for each specific consumer. A schema change in the source never silently breaks Silver or Gold — it either flows through automatically (Bronze) or requires explicit code to flow further.`,
+This controlled propagation is one reason teams separate capture, curated, and serving concerns. Bronze schema evolution is conditional, Silver and Gold behavior depends on their models and materializations, and no layer automatically detects every semantic or privacy impact. Monitor schema changes and downstream failures; a change can still break a consumer even when SQL code has not changed.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1221,23 +1380,23 @@ This controlled propagation is why the architecture separates Bronze, Silver, an
         {[
           {
             q: 'Applying business logic or validation rules directly in the Bronze pipeline "to save a step"',
-            a: 'Part 02 is explicit that Bronze\'s only job is format conversion and metadata — the moment Bronze starts filtering or transforming data, you lose the ability to reprocess from a truly raw source, which is the entire reason Bronze exists as a separate layer from Silver.',
+            a: 'Keep the Bronze contract source-faithful enough for its declared replay and audit purpose, but do not assume that no transformation is ever allowed. Parsing, format conversion, metadata, privacy filtering, and quarantine choices must be explicit; any lossy step should preserve the required original object or an auditable rejection path.',
           },
           {
             q: 'Not updating the Silver validation allowlist when the source system adds a new valid status or enum value',
-            a: 'This lesson\'s Real World section and Error Library both show the exact consequence: rows with a legitimately new status get silently rejected to the DLQ, and the resulting revenue gap looks like a mystery until someone checks the DLQ\'s rejection reason.',
+            a: 'Review new enum values against the source and business contract, then decide whether to map, accept, warn, or quarantine them. A monitored quarantine is not silent loss, but it can still create a publication gap if owners do not alert on its volume and age.',
           },
           {
             q: 'Joining a Gold fact table to a mutable Silver dimension table for historical dates without SCD2',
-            a: 'This lesson\'s Error Library documents the non-deterministic-Gold-results bug that comes from exactly this — a historical daily revenue figure that changes between runs because the customer dimension it joins to keeps changing underneath it. Part 08\'s decision tree exists to catch this before it becomes a bug.',
+            a: 'Joining to current dimensions can intentionally answer a current-state question, but it does not necessarily reproduce what was known at the historical event time. For an as-of metric, define whether the time is business-effective or snapshot-observed, retain suitable history, and join on a tested half-open interval.',
           },
           {
             q: 'Configuring a Gold model as incremental without checking that the incremental filter tracks Gold-relevant changes specifically',
-            a: 'Part 06 and this lesson\'s Error Library both point at the same trap: filtering on a broad timestamp like silver_updated_at (which changes on every Silver touch) makes an "incremental" model reprocess everything on every run, with none of the efficiency the incremental strategy was supposed to provide.',
+            a: 'A broad update timestamp may select more rows than intended, while a narrow event-time filter may miss late corrections. Define the source checkpoint and Gold-relevant change set, make retries safe, and periodically reconcile or backfill according to the model contract.',
           },
           {
             q: 'Scheduling a heavy Bronze OPTIMIZE job without checking what else reads from that table at the same time',
-            a: 'This lesson\'s Error Library shows OPTIMIZE\'s write lock blocking the Silver MERGE pipeline for hours when the two run concurrently — schedule compaction during a maintenance window, or scope OPTIMIZE to older partitions only, rather than locking the whole table during active hours.',
+            a: 'OPTIMIZE rewrites files, but Databricks Delta readers use snapshot isolation and are not simply blocked by the operation. Concurrent writes can still conflict, and optimization consumes resources; check the target engine’s concurrency behavior, table layout, workload, and optimization cost before scheduling or filtering compaction.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1256,29 +1415,29 @@ This controlled propagation is why the architecture separates Bronze, Silver, an
 
         {[
           {
-            error: `dbt incremental run fails — AnalysisException: cannot resolve 'refund_amount' given input columns — after source added a new column`,
-            cause: 'A new column (refund_amount) was added to the source table and Bronze automatically captured it via mergeSchema=true. However, the dbt Gold model references refund_amount but the Silver model has not yet been updated to pass it through. dbt cannot resolve the column because it does not exist in Silver at query time.',
-            fix: 'The correct sequence when a source adds a column: (1) Verify Bronze has it: SELECT refund_amount FROM bronze.payments LIMIT 1. (2) Update the Silver staging model (stg_payments.sql) to include refund_amount in the SELECT. (3) Add a dbt test in schema.yml for the new column. (4) Run dbt run --select stg_payments silver.payments to materialise Silver with the new column. (5) Then run the Gold model that references it. This controlled propagation — Bronze accepts automatically, Silver requires explicit code — is a feature, not a bug.',
+            error: `dbt model fails — AnalysisException: cannot resolve 'refund_amount' after a source schema change`,
+            cause: 'A source added refund_amount, but the Bronze write may not have evolved the table, the parser may not have exposed the field, or the Silver projection may intentionally omit it. The Gold model references a column that is not present in its actual upstream relation.',
+            fix: 'Inspect the source payload and the deployed Bronze schema before changing models. Confirm that additive evolution is supported and enabled for the exact Delta/adapter version, classify the field, then update the Silver contract and tests if approved. Run dependent models in order and inspect compiled SQL. Do not assume every schema change is automatically accepted or safe to publish.',
           },
           {
-            error: `Silver table has 300M rows but source only has 10M rows — Bronze-to-Silver pipeline seems to be appending instead of merging`,
-            cause: 'The dbt Silver incremental model is configured with incremental_strategy="append" instead of incremental_strategy="merge". Every dbt run appended new rows rather than merging (upserting) on the business key. Over hundreds of runs, every order was inserted multiple times. The table now has 30× duplicates.',
-            fix: 'Verify the config block: it must have incremental_strategy="merge" and unique_key="order_id". Correct it and run dbt run --select silver.orders --full-refresh to rebuild the Silver table from scratch using the merge strategy. The full-refresh rewrites the entire table from the stg_orders view, applying deduplication. After the fix, verify row count matches source count. Add an idempotency test to CI: run dbt twice and assert row count is unchanged.',
+            error: `A current-state Silver model has 300M rows for 10M expected business keys`,
+            cause: 'If the declared grain is one row per order_id and profiling confirms the same entity scope, duplicate rows may result from append semantics, duplicate source keys, or a faulty merge key. Row-count comparison alone is not enough when the source and target have different grains or filters.',
+            fix: 'Test uniqueness on the declared Silver key and reconcile source identities, filters, and versions. Inspect the adapter strategy and generated SQL; choose merge only if its key and source deduplication are correct. A full refresh may repair the table if the input retains the required records and deletions, but first back up/validate recovery and understand downstream impact. Add repeat-run and uniqueness checks to CI.',
           },
           {
-            error: `Gold daily revenue model shows different totals on different runs for the same date — results are not deterministic`,
-            cause: 'The Gold model joins silver.orders to silver.customers and silver.customers is being updated between Gold model runs (new Silver pipeline runs between two consecutive Gold runs). The non-deterministic issue is that the customer dimension join is time-sensitive — a customer record that changed between runs produces different join results. The Gold model is reading "current" Silver state, which changes between runs.',
-            fix: 'Gold models that compute historical aggregates (daily revenue for past dates) should not re-join to mutable dimension tables on every run. Two options: (1) Use a Silver SCD2 snapshot for the customer dimension join, so historical orders join to the customer state that was active at order time. (2) Include all necessary customer attributes in the Silver orders fact table at write time (denormalise into Silver). For Gold models computing current-period aggregates, the changing customer state is expected and correct — ensure the model has a clear definition of "current" vs "as-of" and document it.',
+            error: `A historical Gold report changes after a dimension refresh`,
+            cause: 'The report joins historical facts to a mutable current-state dimension. That can be expected for a "current customer attributes" view, but it does not answer "what attribute was valid or observed when the order happened?" A changed value may also expose an incorrect grain or join fan-out.',
+            fix: 'Name the metric’s time semantics. For as-of reporting, use retained source-effective intervals or history whose observation limits are acceptable, and join with a tested half-open range. For current-state reporting, label it accordingly. Test uniqueness on each side of the join and document restatement behavior when history is corrected.',
           },
           {
-            error: `Bronze Delta OPTIMIZE takes 4 hours and holds a write lock — Silver pipeline cannot merge during the optimisation`,
-            cause: 'OPTIMIZE runs a compaction job that rewrites files. In Delta Lake, OPTIMIZE acquires a write lock on the table while running. If OPTIMIZE is scheduled to run concurrently with the Silver pipeline that reads and merges from Bronze, Silver reads are blocked during the lock window. A 4-hour OPTIMIZE on a large Bronze table blocks Silver for 4 hours.',
-            fix: 'Schedule OPTIMIZE during a maintenance window when no downstream pipelines are reading Bronze. Alternatively, use Delta Lake\'s OPTIMIZE with a specific date filter to compact only older partitions rather than the entire table: OPTIMIZE delta.`s3://bucket/bronze/orders` WHERE _bronze_date < CURRENT_DATE - 7. This compacts older partitions (not recently written ones) in a shorter window. Also consider increasing the Spark cluster size for OPTIMIZE to reduce its duration — a larger cluster runs compaction faster and holds the lock for less time.',
+            error: `OPTIMIZE and concurrent writes create resource contention or a write conflict`,
+            cause: 'OPTIMIZE rewrites files to improve layout. Databricks Delta readers use snapshot isolation, so reads are not generally blocked by compaction; simultaneous writers can still conflict depending on the operations, isolation, table layout, and runtime. The job also consumes compute and I/O, which can affect other workloads.',
+            fix: 'Inspect the exact conflict and platform behavior before changing schedules. Consider workload timing, retry handling for safe operations, supported partition predicates (for example, OPTIMIZE table WHERE date < ... on a partitioned table), and automated maintenance options. Do not assume a larger cluster is cheaper or that older partitions can always be optimized with a given predicate; benchmark the deployed table and engine.',
           },
           {
             error: `A Gold model is rebuilt every dbt run even though it is configured as incremental — every run says "23M rows written" rather than the expected delta`,
-            cause: 'The incremental filter in the Gold model uses is_incremental() correctly but the condition filters on a column that is being updated on every Silver run (for example, silver_updated_at which changes for every row touched by any Silver MERGE). When Silver runs daily and updates 50,000 rows, the Gold model\'s incremental filter sees 50,000 rows as "new/changed" even though their Gold-relevant columns (order_date, revenue) have not changed.',
-            fix: 'Refine the incremental filter to only select rows where the Gold-relevant columns have actually changed. Instead of WHERE silver_updated_at > last_gold_run, use WHERE order_amount_changed OR status_changed — track only the columns that affect Gold metrics. Alternatively, use a full rebuild (materialized="table") for Gold aggregate models that are small enough — if the Gold table is a few million rows, full rebuild takes seconds and is simpler than managing incremental state. Reserve incremental Gold for genuinely large fact tables (100M+ rows).',
+            cause: 'The incremental predicate and the output grain do not agree. A broad update timestamp can repeatedly select many unchanged business values; a narrow event-time predicate can instead miss late updates, deletes, or dimension changes. The adapter may also report processed rows differently from rows materially changed.',
+            fix: 'Define how every relevant source change maps to affected output keys or partitions. Use a durable checkpoint or bounded replay with reconciliation, handle deletes, and verify adapter-specific merge/replace behavior. Compare a full rebuild against incremental output on representative data; choose based on measured cost, freshness, correctness, and operational simplicity rather than a fixed row-count threshold.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1339,17 +1498,40 @@ print(f"gold_current_total={sum(r['amount'] for r in current.values())}")`}</Wor
         <p>Related tutorial: <a href="/learn/data-engineering/data-quality">quality gates and reconciliation</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginTop: 40 }} aria-label="Official references">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Primary Documentation for Platform-Specific Behavior</SectionTitle>
+        <Para>
+          Medallion layers are a design convention, while parser behavior,
+          schema evolution, concurrency, materializations, and snapshot
+          semantics depend on the versions and services in use. Consult the
+          deployed versions before applying these examples.
+        </Para>
+        <ul style={{ color: 'var(--muted)', lineHeight: 2, paddingLeft: 22 }}>
+          <li><a href="https://docs.databricks.com/aws/en/lakehouse/medallion" target="_blank" rel="noreferrer">Databricks: Medallion architecture</a></li>
+          <li><a href="https://spark.apache.org/docs/latest/sql-data-sources-json.html" target="_blank" rel="noreferrer">Apache Spark: JSON data source options</a></li>
+          <li><a href="https://docs.delta.io/delta-batch.html#schema-validation" target="_blank" rel="noreferrer">Delta Lake: schema validation and evolution</a></li>
+          <li><a href="https://docs.delta.io/concurrency-control/" target="_blank" rel="noreferrer">Delta Lake: concurrency control</a></li>
+          <li><a href="https://docs.databricks.com/aws/en/optimizations/isolation" target="_blank" rel="noreferrer">Databricks: isolation levels and write conflicts</a></li>
+          <li><a href="https://docs.databricks.com/aws/en/tables/operations/optimize" target="_blank" rel="noreferrer">Databricks: OPTIMIZE and data layout</a></li>
+          <li><a href="https://docs.getdbt.com/reference/resource-configs/databricks-incremental-models" target="_blank" rel="noreferrer">dbt-databricks: incremental strategies</a></li>
+          <li><a href="https://docs.getdbt.com/reference/snapshot-configs" target="_blank" rel="noreferrer">dbt: snapshot configurations</a></li>
+          <li><a href="https://docs.getdbt.com/reference/commands/snapshot" target="_blank" rel="noreferrer">dbt: snapshot command and observation cadence</a></li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'The Medallion Architecture organises data into three layers with increasing quality guarantees. Bronze: raw and preserved. Silver: trusted, typed, deduplicated. Gold: business logic applied, ready to serve. Each layer has a contract — what it accepts, what it guarantees, who can use it.',
-        'Bronze is often append-oriented to support replay, but captured fields, mutability, deletion handling, and retention are implementation and policy choices. Keep raw-layer transformations limited to the documented ingestion contract.',
-        'This example uses a current-state Silver table, but Silver can also hold validated events and historical dimensions. Declare each table\'s grain independently of its layer name and document the history actually retained.',
-        'The Silver transformation checklist: type casting, deduplication with ROW_NUMBER(), NULL enforcement on required fields, business value validation, PII masking, referential validation. Rows that fail any check go to the DLQ — not to Silver, not silently discarded.',
-        'Gold is built from Silver and is never the source of truth — Silver always is. When Gold is wrong, fix Silver and rebuild Gold. Gold serves specific consumers (finance dashboard, operations dashboard) — each Gold model is purpose-built, not a generic copy of Silver with aggregations.',
-        'dbt handles Bronze→Silver staging and Silver→Gold transformations. Bronze ingestion (format conversion, partitioning) uses Spark/Python. Silver uses incremental materialisation with merge strategy. Gold uses table or incremental materialisation. The rule: SQL SELECT that fits in the warehouse → dbt. Python libraries, distributed compute, streaming → Spark/Python first.',
-        'Late-arriving data is handled differently per layer. Bronze: append to current ingestion partition (preserve event_time from source). Silver: overlap window catches late Bronze rows, MERGE updates entity state. Gold: rebuild or merge on the affected date partition. The correct historical metric is restored without re-extracting from source.',
-        'SCD handling in Medallion: Bronze has all history (any SCD type derivable). Silver defaults to SCD Type 1 (current state via MERGE). For dimensions that need history (customer city at order time), use dbt snapshots to create SCD Type 2 in Silver. Gold joins to the snapshot with date-range conditions for historically accurate point-in-time queries.',
-        'Schema changes propagate in controlled steps. Bronze accepts new columns automatically (mergeSchema=true). Silver requires explicit code change (update the staging model SELECT, add tests, code review). Gold includes only what each consumer needs. A source schema change never silently breaks Silver or Gold — it is either automatic (Bronze) or requires deliberate code.',
-        'The DLQ is the most valuable diagnostic tool in the Medallion Architecture. When Silver has fewer rows than expected, the DLQ shows exactly which rows were rejected and why. When a metric is wrong, the DLQ often contains the missing records with the validation error that explains the discrepancy. Without DLQ, missing data is invisible. With DLQ, it is queryable.',
+        'Medallion is a design pattern, not a mandatory three-table implementation. Define each dataset contract: inputs, grain, transformations, quality checks, owners, consumers, freshness, privacy, retention, and recovery behavior.',
+        'Bronze often favors source fidelity and provenance, but it is not necessarily byte-for-byte raw, append-only, immutable, or permanent. Capture, correction, deletion, retry, retention, and replay guarantees depend on the source and implementation.',
+        'Silver may contain current entities, validated event history, or versioned dimensions. This lesson uses a current-state example. Deduplicate only when the declared grain requires it, and use source ordering/tombstones and stable tie-breakers.',
+        'Quality checks should have explicit outcomes: accepted, warned, quarantined, or rejected with auditable identity and reason. A filter that removes a bad row is not a DLQ, and a quarantine is useful only when monitored and governed.',
+        'PII handling requires classification, purpose limitation, effective permissions, retention, and suitable masking/tokenization. A deterministic unsalted hash can be guessed and is not anonymization; omitting a field from a query does not revoke access.',
+        'Gold is a consumer-facing data product with defined grain, metric, currency, exclusions, and restatement behavior. It may be the official published value for named consumers, while the source of record for underlying events remains elsewhere.',
+        'dbt is one option for SQL transformations. Adapter materializations and capabilities vary; validate compiled SQL and deployed versions. Select dbt, Spark, Flink, or another runtime based on actual workload, latency, source interfaces, governance, cost, and recovery requirements.',
+        'Late data requires durable source checkpoints or a measured overlap/reconciliation policy. A fixed overlap cannot capture arbitrarily late records. Gold must explicitly update or rebuild affected keys/partitions, and published corrections may require restatement.',
+        'SCD Type 2 can support historical analysis when source capture and validity-time semantics fit the question. Scheduled dbt snapshots record observed states and can miss intermediate changes between runs; use source effective times or CDC when exact business-time history is required.',
+        'Schema evolution is conditional: compatible additive Delta changes may be accepted when configured, but not every source change is safe or supported. Review privacy and semantics, then test each downstream contract and consumer.',
+        'A DLQ/quarantine is one diagnostic input, not the only source of truth about pipeline health. Combine it with source reconciliation, lineage, job logs, checkpoints, and the consumer’s metric definition.',
       ]} />
 
 

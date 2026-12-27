@@ -791,14 +791,14 @@ s3://lake/gold/daily_revenue/                       business-ready`,
   },
 
   [`${E}/medallion-architecture`]: {
-    answer: 'Medallion organizes datasets into layers of increasing quality: Bronze preserves approved source data, Silver contains validated models, and Gold serves consumers. Silver may contain current entities, events or historical dimensions; declare each dataset’s grain.',
+    answer: 'Medallion is a design pattern for documenting datasets with different contracts. Bronze commonly retains captured source records, Silver publishes validated models at a declared grain, and Gold serves named consumers. Capture, history, quality and retention guarantees depend on each implementation.',
     points: [
-      'Bronze is append-only; never apply business logic there.',
-      'State each table’s grain and retained history independently of its layer name.',
-      'Gold tables are shaped for specific consumers.',
+      'Append-oriented Bronze can support replay, but retries, corrections, deletes and retention need explicit policies.',
+      'State each table’s grain, quality checks, access rules and retained history independently of its layer name.',
+      'Gold products need named consumers and documented metric, currency and restatement definitions.',
     ],
     example: {
-      label: 'Silver to gold: delivered revenue per store',
+      label: 'A simple Silver-to-Gold order-value aggregation',
       lang: 'sql',
       code: `SELECT s.store_name,
        COUNT(*) AS delivered_orders,
@@ -808,13 +808,17 @@ JOIN stores AS s ON s.store_id = o.store_id
 WHERE o.order_status = 'Delivered'
 GROUP BY s.store_name
 ORDER BY revenue DESC
-LIMIT 4;`,
+LIMIT 4;
+
+-- Example assumes one current row per delivered order and a single currency.
+-- For multiple currencies, group/filter by currency before adding amounts.
+-- Define whether total_amount includes tax, discounts, refunds or fees.`,
     },
     check: {
       question: 'In which layer do deduplication and type casting belong?',
       options: ['Bronze', 'Silver', 'Gold', 'Landing'],
       answer: 1,
-      explanation: 'Bronze keeps data as received; silver is where it becomes trusted: typed, cleaned and deduplicated.',
+      explanation: 'In this common design, Silver applies its declared type and quality rules. The correct layer depends on the data contract; rejected records need an auditable disposition.',
     },
   },
 
