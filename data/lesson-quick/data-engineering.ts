@@ -666,11 +666,11 @@ with open("checkpoint.json") as f:
   },
 
   [`${E}/idempotency-atomicity`]: {
-    answer: 'An idempotent pipeline produces the same result whether it runs once or ten times; an atomic step either completes fully or leaves no trace. Together they make a pipeline safe to restart after any failure.',
+    answer: 'For the same logical input and source version, idempotency preserves business state across repeats. Atomicity is all-or-nothing only within a defined commit boundary; safe recovery also needs durable checkpoints and replay-safe external effects.',
     points: [
-      'Upsert on a unique key instead of blind inserts.',
-      'Use fixed extraction windows (for 2024-03-15), not "the last 24 hours".',
-      'Wrap each batch in a transaction or swap tables atomically.',
+      'Use an upsert with an enforced unique key and a version guard where stale replay is possible.',
+      'Persist fixed interval bounds and a stable composite cursor; fixed bounds do not freeze mutable source data.',
+      'Commit output before advancing a checkpoint, and make replay safe across separate stores and external effects.',
     ],
     example: {
       label: 'Running the same upsert twice changes nothing the second time',
