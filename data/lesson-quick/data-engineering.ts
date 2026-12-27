@@ -1033,6 +1033,48 @@ WHERE order_status IS NULL
     },
   },
 
+  [`${E}/data-contracts-schema-evolution`]: {
+    answer: 'A data contract records semantic meaning, units, quality, delivery and replay behavior, ownership, and change policy. Backward, forward, and full compatibility are configured reader/writer checks; exact rules depend on the format, registry, and consumer versions.',
+    points: [
+      'Avro defaults, Protobuf field numbers, and JSON Schema unknown-property rules differ; there is no universal safe-change list.',
+      'A schema or registry check does not prove semantic correctness, runtime data quality, or every consumer behavior.',
+      'Expand, migrate, reconcile, and retire only after consumer adoption, retained-history, replay, and rollback requirements are verified.',
+    ],
+    example: {
+      label: 'Check exact INR paise-to-rupees backfill parity with decimal SQL',
+      lang: 'sql',
+      code: `WITH payment_versions(payment_id, old_amount_paise, new_amount_rupees) AS (
+  VALUES
+    ('p-17', 12500, CAST(125.00 AS DECIMAL(12, 2))),
+    ('p-18', 500, CAST(5.00 AS DECIMAL(12, 2))),
+    ('p-19', 300, CAST(4.00 AS DECIMAL(12, 2)))
+),
+checks AS (
+  SELECT payment_id,
+         old_amount_paise IS NULL OR new_amount_rupees IS NULL AS missing,
+         CASE WHEN old_amount_paise IS NOT NULL AND new_amount_rupees IS NOT NULL
+              THEN CAST(old_amount_paise AS DECIMAL(12, 2)) / 100 <> new_amount_rupees
+              ELSE FALSE END AS mismatched
+  FROM payment_versions
+)
+SELECT COUNT(*) AS compared,
+       SUM(CASE WHEN missing THEN 1 ELSE 0 END) AS missing,
+       SUM(CASE WHEN mismatched THEN 1 ELSE 0 END) AS mismatched
+FROM checks;`,
+    },
+    check: {
+      question: 'Under the usual Schema Registry terminology, what does BACKWARD compatibility check?',
+      options: [
+        'Whether a new reader can read data written with the previous schema',
+        'Whether an old reader can read data written with the new schema',
+        'Whether producer and consumer deployments happen at the same time',
+        'Whether all semantic business rules are true',
+      ],
+      answer: 0,
+      explanation: 'BACKWARD checks new-reader/old-writer resolution. Confirm the exact mode semantics and history scope for the registry you use.',
+    },
+  },
+
   [`${E}/monitoring-observability`]: {
     answer: 'Data observability uses metrics (row counts, durations, error rates), structured logs and lineage to tell you when data is late, incomplete or wrong. SLIs measure, SLOs set internal targets, and SLAs are promises to the business; alerts are tiered by urgency.',
     points: [

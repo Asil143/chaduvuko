@@ -44,6 +44,7 @@ export const PAGE_ORDER: PageMeta[] = [
   { href: '/learn/data-engineering/acid-transactions',          title: 'ACID Transactions',                 section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '12 min' },
   { href: '/learn/data-engineering/idempotency-atomicity',      title: 'Idempotency & Atomicity',           section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '12 min' },
   { href: '/learn/data-engineering/data-quality',               title: 'Data Quality',                      section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '75 min' },
+  { href: '/learn/data-engineering/data-contracts-schema-evolution', title: 'Data Contracts and Schema Evolution', section: 'Data Engineering', difficulty: 'Advanced', color: '#00c2ff', readTime: '75 min' },
   { href: '/learn/data-engineering/error-handling-retries',     title: 'Error Handling & Retries',          section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '12 min' },
   { href: '/learn/data-engineering/pipeline-orchestration',     title: 'Pipeline Orchestration',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '14 min' },
   { href: '/learn/data-engineering/message-brokers-queues',     title: 'Message Brokers & Queues',          section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
