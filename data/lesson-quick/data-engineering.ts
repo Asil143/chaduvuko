@@ -721,31 +721,48 @@ print(retry_caps)  # [1, 2, 4, 8, 16]
   },
 
   [`${E}/pipeline-orchestration`]: {
-    answer: 'An orchestrator such as Airflow decides what runs, in what order, under which conditions, with retries, timeouts and alerts. Pipelines are DAGs of tasks; the scheduler creates runs for each data interval, and backfills rerun past intervals.',
+    answer: 'Airflow orchestrates workflow state, dependencies, retries and recovery. In Airflow 3.4.1, timetables define scheduled runs and intervals: bare cron uses a trigger timetable with a zero-width interval; CronDataIntervalTimetable represents completed windows. Backfills explicitly select historical runs, reprocessing behavior and concurrency.',
     points: [
-      'Cron says when; an orchestrator also handles dependencies, retries and state.',
-      'Airflow\'s logical date is the start of the interval being processed.',
-      'Keep tasks idempotent so retries and backfills are safe.',
+      'Choose an orchestrator when dependencies, recovery, operations, and service needs justify its cost; cron can still suit a small independent job.',
+      'Airflow 3.4.1 logical dates and intervals depend on the timetable and trigger type; use data_interval_start/end and validate manual-run configuration.',
+      'Catchup is distinct from backfill; make the reprocessing policy, bundle version, and concurrency bounds explicit for historical repairs.',
     ],
     example: {
-      label: 'A minimal Airflow DAG',
+      label: 'Airflow 3.4.1 DAG processing an explicit daily interval',
       lang: 'python',
-      code: `from datetime import datetime
-from airflow import DAG
-from airflow.operators.python import PythonOperator
+      code: `import pendulum
+from airflow.sdk import CronDataIntervalTimetable, DAG, get_current_context, task
 
-with DAG("orders_daily", start_date=datetime(2024, 3, 1),
-         schedule="0 6 * * *", catchup=False) as dag:
-    extract = PythonOperator(task_id="extract", python_callable=extract_orders)
-    load = PythonOperator(task_id="load", python_callable=load_orders, retries=3)
-    extract >> load`,
+@task
+def extract_orders():
+    context = get_current_context()
+    start = context["data_interval_start"]
+    end = context["data_interval_end"]
+    print(f"Read orders in [{start}, {end})")
+
+@task
+def load_orders():
+    print("Validate and publish the staged order data")
+
+with DAG(
+    dag_id="orders_daily",
+    start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+    schedule=CronDataIntervalTimetable("0 6 * * *"),
+    catchup=False,
+):
+    extract_orders() >> load_orders()`,
       static: true,
     },
     check: {
-      question: 'A daily DAG runs at 06:00 on March 17. Which day\'s data does its logical date refer to?',
-      options: ['March 17', 'March 16', 'March 18', 'Today\'s date at run time'],
-      answer: 1,
-      explanation: 'The run for an interval starts after the interval ends, so the logical date is the interval start: March 16.',
+      question: 'In Airflow 3.4.1, a DAG runs at 06:00 UTC on March 17. How do a bare cron schedule and CronDataIntervalTimetable differ?',
+      options: [
+        'Bare cron defaults to a trigger timetable with a zero-width March 17 06:00 interval; CronDataIntervalTimetable can process [March 16 06:00, March 17 06:00) with the interval start as logical date.',
+        'Both schedules always process March 16 because every Airflow run is one day behind.',
+        'Both schedules use the worker clock and ignore their timetable.',
+        'The timetable changes the date only for backfills, not scheduled runs.',
+      ],
+      answer: 0,
+      explanation: 'Airflow 3.4.1 uses CronTriggerTimetable by default for a bare cron expression; its default interval is zero-width. An explicit CronDataIntervalTimetable represents the previous completed window. Always verify the actual timetable and run context.',
     },
   },
 

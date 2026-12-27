@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Pipeline Orchestration — Airflow, DAGs, Scheduling, Dependency Management — Data Engineering | Chaduvuko',
   description:
-    'What orchestration actually does, Airflow architecture and DAG design, scheduling patterns, dependency management, backfills, Sensors, task groups, and when to use Prefect or Dagster instead.',
+    'Airflow 3.4.1 architecture, DAG design, timetable-based scheduling, asset dependencies, safe backfills, sensors, task mapping, and version-aware tool selection.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -174,7 +174,7 @@ export default function PipelineOrchestrationModule() {
       title="Pipeline Orchestration — Airflow, DAGs, Scheduling, and Dependency Management"
       description="What orchestration actually does, Airflow architecture, DAG design, scheduling, backfills, Sensors, and when to use alternatives."
       section="Data Engineering — Lesson 31"
-      readTime="70 min"
+      readTime="85 min"
     >
 
       {/* ── Part 01 — What Orchestration Actually Is ─────────────────── */}
@@ -183,22 +183,22 @@ export default function PipelineOrchestrationModule() {
         <SectionTitle>Orchestration Is Not Scheduling — It Is Coordination</SectionTitle>
 
         <Para>
-          A common misconception is that an orchestrator is just a fancy cron job.
-          Cron runs a script at a time. An orchestrator does far more: it manages
-          dependencies between tasks, retries failed tasks with the right policy,
-          records the history of every run, provides visibility into current
-          execution state, handles backfills when pipelines are deployed late,
-          routes failures to the right alert channels, and scales workers to handle
-          parallel execution across dozens of simultaneous pipeline runs.
+          Cron is a time-based trigger, not a complete workflow control plane.
+          A cron-launched script can still implement dependencies, retries,
+          logging, alerts, and history, but your team must build and operate those
+          mechanisms. An orchestrator such as Airflow models tasks, dependencies,
+          run state, retry policy, schedules, concurrency, and recovery together.
+          It is useful when those coordination requirements justify the added
+          platform and operational cost; a single independent script may not need it.
         </Para>
 
         <Para>
-          The distinction matters because the question &ldquo;why do I need Airflow when
-          I have cron?&rdquo; has a precise answer: cron tells you when to run. Airflow
-          tells you what to run, in what order, on what conditions, with what
-          resource limits, and what to do when it fails. This lesson builds up
-          FreshCart&rsquo;s actual morning DAG — the pipeline that turns raw orders
-          into Gold-layer revenue tables every night — one Airflow concept at a time.
+          The practical comparison is not that cron is incapable and Airflow is
+          automatically better. It is whether a workflow needs durable task state,
+          dependency-aware scheduling, controlled parallelism, supported recovery,
+          and operational visibility. This lesson uses FreshCart, an illustrative
+          retailer, to build a daily pipeline and examine the Airflow version and
+          deployment assumptions behind each example.
         </Para>
 
         <HighlightBox>
@@ -206,18 +206,18 @@ export default function PipelineOrchestrationModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 14,
           }}>
-            What an orchestrator provides that cron does not
+            Capabilities an orchestrator integrates in one workflow platform
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             {[
-              { name: 'Dependency management', desc: 'Task B only runs after Task A succeeds. Cross-DAG dependencies. Sensor-based triggers.' },
-              { name: 'Retry intelligence', desc: 'Per-task retry count, delay, exponential backoff, dead lettering on exhaustion.' },
-              { name: 'Execution history', desc: 'Full run history, task logs, duration trends, SLA reports.' },
-              { name: 'Backfill', desc: 'Run pipelines for historical date ranges automatically when deployed late.' },
+              { name: 'Dependency management', desc: 'Task relationships and configurable trigger rules; cross-DAG asset events and external waits have distinct semantics.' },
+              { name: 'Retry policy', desc: 'Per-task attempts, delays, callbacks, and execution limits. Record-level quarantine is application logic, not an automatic Airflow DLQ.' },
+              { name: 'Execution history', desc: 'Run and task state, logs, and duration evidence; production integrations should use supported APIs and observability.' },
+              { name: 'Backfill', desc: 'Create historical runs deliberately with a reprocessing policy, bounded concurrency, and a replay-safe destination.' },
               { name: 'Parallelism control', desc: 'Limit concurrency per pool, per DAG, per task. Prevent resource exhaustion.' },
-              { name: 'Visibility', desc: 'Graph view, Gantt chart, task duration — see the state of the entire platform at a glance.' },
+              { name: 'Visibility', desc: 'Inspect run and task state, logs, and duration in the UI/API; a green DAG state alone does not prove data completeness.' },
               { name: 'Dynamic task generation', desc: 'Generate tasks at runtime based on data (dynamic task mapping).' },
-              { name: 'Alerts', desc: 'SLA misses, task failures, success callbacks — all wired to Slack, PagerDuty, email.' },
+              { name: 'Alerts', desc: 'Callbacks and version-specific run deadlines need configured integrations; a deadline alert notifies but does not cancel work.' },
             ].map((item) => (
               <div key={item.name} style={{
                 background: 'var(--bg2)', border: '1px solid var(--border)',
@@ -243,82 +243,149 @@ export default function PipelineOrchestrationModule() {
         <SectionTitle>Airflow Architecture — How It Actually Works Inside</SectionTitle>
 
         <Para>
-          Apache Airflow is the dominant orchestration tool for data engineering.
-          Understanding its internal architecture — not just how to write DAGs —
-          lets you tune it, scale it, and diagnose failures that are architectural
-          rather than code bugs.
+          The following architecture is pinned to Apache Airflow 3.4.1. Airflow
+          2.x uses a different deployment and task-communication model, so do not
+          combine imports, commands, or operational assumptions from the two
+          versions in one deployment. Understanding which component parses,
+          schedules, executes, and serves a DAG makes failures easier to locate.
         </Para>
 
-        <SubSubTitle>Five components, one job each</SubSubTitle>
+        <SubSubTitle>Airflow 3.4.1 components and deployment shapes</SubSubTitle>
 
-        <CodeBox label="Airflow architecture — every component and what it does">{`WEBSERVER
-  • Flask app serving the UI — graph view, Gantt chart, task logs, run history
-  • Reads state from the metadata database (does not execute tasks)
+        <CodeBox label="Airflow 3.4.1 architecture — required components and optional execution services">{`DAG PROCESSOR + DAG BUNDLE
+  • The processor reads DAG source from a configured bundle and parses it.
+  • Parsed DAG definitions are serialized for the scheduler to use.
+  • Bundles determine which DAG code version a worker can access.
+  • In Airflow 3, the DAG processor is a separate required component.
 
 SCHEDULER
-  • The brain — runs continuously, parses DAG files every heartbeat (30s default)
-  • Creates DagRuns when schedule intervals trigger, queues eligible tasks
-  • Airflow 2.x supports multiple scheduler instances for HA
+  • Creates eligible DAG runs from the timetable, catchup policy, or asset events.
+  • Evaluates task dependencies and concurrency, then submits work to its executor.
+  • The executor is configured as part of the scheduler; it is not always a
+    separate Airflow service.
 
-EXECUTOR
-  • Receives queued task instances from the scheduler and runs them
-  • SequentialExecutor: one task at a time, dev/testing only
-  • LocalExecutor:      subprocesses on the scheduler machine, small teams
-  • CeleryExecutor:     distributes to workers via Redis/RabbitMQ, horizontal scale
-  • KubernetesExecutor: one pod per task, fully isolated, scales to zero — most common in 2026
+API SERVER
+  • Serves the REST API and the user interface for inspecting and operating DAGs.
+  • Airflow 3 task code uses the Task SDK / Execution API rather than direct
+    access to the metadata database.
 
-METADATA DATABASE (PostgreSQL or MySQL)
-  • Stores all state: DAG definitions, DagRuns, TaskInstances, XCom, pools
-  • Source of truth — if the DB is down, Airflow stops
+METADATA DATABASE
+  • Stores orchestration state and metadata; PostgreSQL and MySQL are common
+    production backends.
+  • It is not the pipeline's data warehouse or a supported application API.
 
-WORKERS
-  • Actually execute the task code, write logs, report success/failure back to the DB`}</CodeBox>
+OPTIONAL WORKERS AND TRIGGERER
+  • With LocalExecutor, task execution can share the scheduler host/process.
+  • Distributed executors use worker processes or pods to execute task instances.
+  • The optional triggerer runs asynchronous triggers for deferrable operators.
 
-        <Output>{`Task execution, start to finish:
-1. Scheduler parses DAG file → creates DagRun at schedule time
-2. Scheduler evaluates dependencies → marks eligible tasks QUEUED
-3. Scheduler sends the TaskInstance to the Executor
-4. Executor assigns the task to a Worker
-5. Worker runs the task code, writes logs, reports SUCCESS/FAILURE to metadata DB
-6. Scheduler sees SUCCESS → queues downstream tasks
-7. UI reads state from metadata DB → task shows green`}</Output>
+AIRFLOW 2.x — IMPORTANT DIFFERENCES
+  • A separate webserver serves the UI; task code and components use the
+    Airflow 2.x communication and metadata-database model.
+  • DAG processing, executor, and worker deployment details depend on the
+    Airflow 2.x executor and configuration.
+  • Airflow 3 DAG bundles, the Task SDK, the API server, and removed APIs are
+    not drop-in replacements for every 2.x example.`}</CodeBox>
 
-        <SubSubTitle>Logical date vs execution time — the most confusing concept in Airflow</SubSubTitle>
+        <Output>{`Airflow 3.4.1 task execution, start to finish:
+1. DAG processor reads a bundle, parses DAG code, and serializes the definition.
+2. Scheduler reads the parsed definition and evaluates timetable, dependencies,
+   run limits, pools, and task eligibility.
+3. Scheduler submits an eligible task instance through its configured executor.
+4. Local execution may run alongside the scheduler; a distributed executor
+   dispatches work to its worker processes or pods.
+5. The task runs with the versioned DAG bundle and reports task state through
+   Airflow's task execution interface.
+6. Scheduler observes the state transition and may queue downstream tasks.
+7. API server/UI exposes run state and logs; data-quality checks still determine
+   whether published business data is complete and correct.
+
+The exact process layout depends on the executor and deployment. A component
+diagram must name the Airflow version and executor, not imply one universal topology.`}</Output>
+
+        <SubSubTitle>DAG parsing is not a universal 30-second scheduler heartbeat</SubSubTitle>
 
         <Para>
-          The <code>logical_date</code> (called <code>execution_date</code> before
-          Airflow 2.2; the old name was removed entirely in Airflow 3) is <strong>not</strong> when the DAG run executes — it is the
-          start of the data interval the run is responsible for. Airflow always runs
-          one interval behind, because it waits for the interval to fully close
-          before processing it.
+          In Airflow 3, the DAG processor parses DAG bundles separately from the
+          scheduler. Parse frequency, file-processing limits, bundle refresh, and
+          scheduler heartbeat are separate configuration concerns. A slow import
+          or database lookup at DAG-file import time can still delay parsing, but
+          it is inaccurate to teach that the Airflow 3 scheduler reparses every
+          file on a universal 30-second heartbeat. Check the deployed version's
+          DAG-processor settings and logs when diagnosing parse latency.
         </Para>
 
-        <CodeBox label="What logical_date actually means">{`# DAG schedule: '0 6 * * *' (daily at 06:00 UTC)
-# The run that executes at 2026-03-17 06:00 UTC has:
-#   logical_date:       2026-03-16 06:00:00 UTC
-#   data_interval_start: 2026-03-16 06:00:00 UTC
-#   data_interval_end:   2026-03-17 06:00:00 UTC
-# → at 06:00 on the 17th, all of the 16th's data is complete and safe to process
+        <SubSubTitle>Logical date, timetable, data interval, and actual run time</SubSubTitle>
+
+        <Para>
+          In Airflow 3.4.1, the timetable defines scheduled run times, logical
+          dates, and data intervals. Do not assume that a logical date always
+          means the start of a completed interval or that every run is one period
+          behind. A bare cron schedule uses a trigger timetable by default: its
+          interval can have identical start and end times. Choose a data-interval
+          timetable when the task must process a contiguous completed window.
+          Airflow 2.x defaults and manual-trigger behavior differ; inspect the
+          actual run context and the installed version.
+        </Para>
+
+        <CodeBox label="Airflow 3.4.1 — choose a timetable that matches the data contract">{`import pendulum
+from airflow.sdk import DAG, CronDataIntervalTimetable
+
+# Option A: a bare cron string uses CronTriggerTimetable by default in Airflow 3.
+# At 06:00 UTC on March 17, the run is triggered at that time and the default
+# interval is zero-width: start == end == March 17 06:00 UTC.
+with DAG(
+    dag_id='orders_at_six',
+    schedule='0 6 * * *',
+    start_date=pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup=False,
+):
+    ...
+
+# Option B: explicitly request each completed 06:00-to-06:00 data interval.
+with DAG(
+    dag_id='orders_daily_interval',
+    schedule=CronDataIntervalTimetable('0 6 * * *'),
+    start_date=pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup=False,
+):
+    ...
 
 def process_orders(**context):
-    run_date_wrong = datetime.now().strftime('%Y-%m-%d')                 # NOT reproducible on backfill
-    run_date_right = context['data_interval_start'].strftime('%Y-%m-%d') # reproducible on backfill
+    start = context['data_interval_start']
+    end = context['data_interval_end']
+    # Query with a half-open range: start <= event_time < end.
+    # Do not replace this interval with the worker's current clock.
+    extract_orders(start=start, end=end)
 
-# Jinja templates for the same value:
-# {{ ds }}                  → '2026-03-16'
-# {{ ds_nodash }}           → '20260316'
-# {{ data_interval_start }} → '2026-03-16T06:00:00+00:00'`}</CodeBox>
+# In Option B, a run after the interval closes at March 17 06:00 UTC has:
+#   logical_date:        March 16 06:00 UTC
+#   data_interval_start: March 16 06:00 UTC
+#   data_interval_end:   March 17 06:00 UTC
 
-        <Output>{`# Backfilling 2026-02-15 with the WRONG version:
-run_date_wrong → today's actual date, no matter what's being backfilled — broken
+# A manual run may have a different interval. If dag_run.conf supplies a repair
+# range, parse and validate its explicit start/end; do not assume logical_date,
+# data_interval_start, and the requested business date are interchangeable.`}</CodeBox>
 
-# Backfilling 2026-02-15 with the RIGHT version:
-run_date_right → '2026-02-14'  (logical_date for the Feb 15 run is Feb 14) — correct`}</Output>
+        <Output>{`Airflow 3.4.1, bare cron trigger timetable:
+Run triggered:       2026-03-17 06:00 UTC
+logical_date:        2026-03-17 06:00 UTC
+data_interval_start: 2026-03-17 06:00 UTC
+data_interval_end:   2026-03-17 06:00 UTC
+
+Airflow 3.4.1, explicit CronDataIntervalTimetable:
+Run triggered after interval closes at 2026-03-17 06:00 UTC
+logical_date:        2026-03-16 06:00 UTC
+data_interval:       [2026-03-16 06:00 UTC, 2026-03-17 06:00 UTC)
+
+These are different scheduling contracts, not interchangeable displays of the same
+window. Confirm the timetable and actual context before extracting or publishing data.`}</Output>
 
         <TryThis>
-          A DAG is scheduled <code>&apos;0 2 * * *&apos;</code> and today is March 18. Work
-          out, on paper, the <code>logical_date</code> and <code>data_interval_end</code> of
-          the run that just fired — then check your answer against the pattern above.
+          For Airflow 3.4.1, compare a bare <code>&apos;0 2 * * *&apos;</code> schedule
+          with <code>CronDataIntervalTimetable(&apos;0 2 * * *&apos;)</code>. For each,
+          write down the trigger time, logical date, and interval boundaries for
+          March 18. Which one represents the previous completed 24-hour window?
         </TryThis>
       </section>
 
@@ -339,37 +406,68 @@ run_date_right → '2026-02-14'  (logical_date for the Feb 15 run is Feb 14) —
 
         <SubSubTitle>DAG-level configuration</SubSubTitle>
 
-        <CodeBox label="dags/freshcart_morning_pipeline.py — default_args and the DAG shell">{`from datetime import datetime, timedelta
-# Airflow 2.x import paths. On Airflow 3 use:
-#   from airflow.sdk import DAG, TaskGroup, Variable
-#   from airflow.providers.standard.operators.python import PythonOperator  (same for bash, empty)
-from airflow import DAG
-from airflow.operators.python   import PythonOperator
-from airflow.operators.bash     import BashOperator
-from airflow.operators.empty    import EmptyOperator
-from airflow.utils.task_group   import TaskGroup
-from airflow.models             import Variable
+        <Para>
+          This code targets Airflow 3.4.1 and the standard provider. Airflow 3
+          removed task SLAs: use <code>execution_timeout</code> for a per-attempt
+          runtime limit, and a separately configured deadline/monitor for a
+          run-level freshness target. Deadline Alerts are experimental in 3.4.1,
+          notify when a deadline passes, and do not cancel a running task. The
+          sample anchors a 30-minute alert to queued time; use a fixed or custom
+          timezone-aware reference for an absolute business cutoff. Do not copy
+          this import block unchanged into an Airflow 2.x deployment.
+        </Para>
+
+        <CodeBox label="Airflow 3.4.1 — default_args, imports, run deadline, and DAG shell">{`from datetime import timedelta
+import pendulum
+
+from airflow.sdk import (
+    AsyncCallback,
+    DAG,
+    DeadlineAlert,
+    DeadlineReference,
+    CronDataIntervalTimetable,
+    TaskGroup,
+)
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.slack.notifications.slack_webhook import SlackWebhookNotifier
 
 default_args = {
     'owner': 'data-team', 'depends_on_past': False,
     'retries': 2, 'retry_delay': timedelta(minutes=3),
     'retry_exponential_backoff': True,
     'execution_timeout': timedelta(minutes=30),
-    'email_on_failure': True, 'email': ['data-team@freshcart.com'],
 }
 
 with DAG(
     dag_id          = 'freshcart_morning_pipeline',
     default_args    = default_args,
     description     = 'FreshCart daily data platform — Bronze → Silver → Gold',
-    schedule        = '0 2 * * *',    # 02:00 UTC daily
-    start_date      = datetime(2026, 1, 1),
-    catchup         = False,          # do not backfill on deploy
-    max_active_runs = 1,              # no concurrent runs
+    schedule        = CronDataIntervalTimetable('0 2 * * *'), # completed 02:00-to-02:00 UTC interval
+    start_date      = pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup         = False,          # do not create missed scheduled runs
+    max_active_runs = 1,              # limits concurrent runs of this DAG
+    deadline        = DeadlineAlert(
+        # Anchor this runtime alert to the run being queued, not the prior
+        # interval's logical date. It alerts; it does not cancel the run.
+        reference=DeadlineReference.DAGRUN_QUEUED_AT,
+        interval=timedelta(minutes=30),
+        callback=AsyncCallback(
+            SlackWebhookNotifier,
+            kwargs={'text': 'FreshCart pipeline run deadline exceeded'},
+        ),
+    ),
     tags            = ['daily', 'production', 'silver', 'gold'],
 ) as dag:
     start = EmptyOperator(task_id='start')
-    end   = EmptyOperator(task_id='end')`}</CodeBox>
+    end   = EmptyOperator(task_id='end')
+
+# Airflow 2.10.x uses different core import paths, for example:
+#   from airflow import DAG
+#   from airflow.operators.python import PythonOperator
+# Airflow 2 SLA syntax is not supported in Airflow 3. Pin the target release
+# and provider versions before copying any DAG code.`}</CodeBox>
 
         <SubSubTitle>Extraction — a parallel task group</SubSubTitle>
 
@@ -385,7 +483,7 @@ with DAG(
         return PythonOperator(
             task_id=f'extract_{source}', python_callable=extract_fn,
             pool='source_db_pool', pool_slots=pool_slots,
-            sla=timedelta(minutes=15),
+            execution_timeout=timedelta(minutes=30),
         )
 
     extract_orders     = make_extract_task('orders')
@@ -403,8 +501,8 @@ with DAG(
         '--vars \\'{"run_date": "{{ ds }}"}\\' '
         '&& dbt test --target prod --select staging.* silver.*'
     ),
-    env={'DBT_PROFILES_DIR': '/etc/dbt', 'SNOWFLAKE_ACCOUNT': Variable.get('snowflake_account')},
-    execution_timeout=timedelta(minutes=45), sla=timedelta(minutes=40),
+    env={'DBT_PROFILES_DIR': '/etc/dbt'},
+    execution_timeout=timedelta(minutes=45),
 )
 
 dbt_gold = BashOperator(
@@ -414,8 +512,17 @@ dbt_gold = BashOperator(
         '&& dbt test --target prod --select gold.*'
     ),
     env={'DBT_PROFILES_DIR': '/etc/dbt'},
-    execution_timeout=timedelta(minutes=20), sla=timedelta(minutes=15),
+    execution_timeout=timedelta(minutes=20),
 )`}</CodeBox>
+
+        <Callout type="tip">
+          <code>execution_timeout</code> applies to a task attempt, not to the
+          complete DAG run. The example's DAG-level Deadline Alert is a
+          separate, experimental notification mechanism and does not stop work.
+          Load warehouse credentials through an Airflow Connection or a
+          configured secrets backend; avoid database lookups such as
+          <code>Variable.get()</code> while the DAG file is being parsed.
+        </Callout>
 
         <SubSubTitle>Quality checks and the finance notification</SubSubTitle>
 
@@ -455,7 +562,7 @@ Total duration: 38 min 12 s   Status: success`}</Output>
           limiting overall task parallelism.
         </Para>
 
-        <CodeBox label="Assigning tasks to pools">{`# airflow pools set source_db_pool 5 "Max 5 concurrent source DB connections"
+        <CodeBox label="Airflow 3.4.1 CLI — assigning tasks to pools">{`# airflow pools set source_db_pool 5 "Max 5 concurrent source DB tasks"
 # airflow pools set snowflake_pool  8 "Max 8 concurrent Snowflake queries"
 # airflow pools set api_pool        3 "Max 3 concurrent API calls"
 
@@ -476,76 +583,111 @@ extract_orders = PythonOperator(
         <SectionTitle>Scheduling — Cron, Datasets, and Waiting on External Conditions</SectionTitle>
 
         <Para>
-          Airflow supports three scheduling styles: cron-based (fixed time),
-          dataset-driven (run when upstream data changes), and manual
-          (human- or system-triggered). Knowing all three — and when each is
-          appropriate — is the foundation of a well-designed strategy.
+          Airflow 3.4.1 schedules time-based runs through timetables and can
+          create data-aware runs from Asset events. A manual trigger creates a
+          run; it is not a third timetable. These mechanisms answer different
+          questions: when should a run be eligible, what data does it represent,
+          and what external condition must be true before work can proceed?
         </Para>
 
         <SubSubTitle>Cron-based scheduling — the baseline</SubSubTitle>
 
-        <CodeBox label="Cron schedules and catchup/backfill defaults">{`schedule = '0 2 * * *'     # daily at 02:00 UTC
+        <CodeBox label="Airflow 3.4.1 cron schedules, time zones, and catchup">{`schedule = '0 2 * * *'     # daily at 02:00 in the DAG's timezone
 schedule = '*/15 * * * *'  # every 15 minutes
-schedule = '@daily'        # Airflow shorthand for '0 0 * * *'
-schedule = None            # manual trigger only
+schedule = '@daily'        # cron timetable at midnight
+schedule = None            # no automatic schedule; a trigger/API can create runs
 
-# ALWAYS use UTC for schedules — a schedule that silently shifts 30 minutes
-# with another country's DST change is very hard to debug.
+# Use UTC when the business schedule is an absolute UTC time.
+# If the requirement is local wall-clock time (for example, 02:00 in New York),
+# use an explicit timezone-aware start_date and test daylight-saving transitions.
+# A local-time cron schedule and a fixed timedelta do not mean the same thing
+# around DST changes. Airflow timetables define the actual run and interval.
 
-# catchup=True (default in some versions): a DAG paused 3 days creates
-#   3 DagRuns for the missed intervals on resume — useful for date-range
-#   pipelines, dangerous for high-frequency ones (hundreds of runs).
-# catchup=False: only the latest interval runs on resume — set this
-#   explicitly on production DAGs, never rely on the default.
+# In Airflow 3.4.1, scheduler.catchup_by_default defaults to False, but a DAG's
+# catchup setting and deployment configuration should be made explicit.
+# catchup=True creates runs for missed scheduled times; execution concurrency
+# is still constrained by DAG, task, executor, pool, and scheduler limits.
+# catchup=False avoids creating every missed scheduled run; it does not prohibit
+# a separately requested historical backfill.
 
 with DAG(catchup=False, max_active_runs=1, ...): ...`}</CodeBox>
 
-        <SubSubTitle>Asset-driven scheduling — Airflow 3 (Datasets in Airflow 2.4+)</SubSubTitle>
+        <SubSubTitle>Asset scheduling — Airflow 3.4.1 (Datasets in Airflow 2.4–2.10)</SubSubTitle>
 
         <Para>
-          Airflow 3 (April 2025) renamed Datasets to <strong>Assets</strong> and moved
-          DAG-authoring imports to <code>airflow.sdk</code>. The idea is unchanged, and
-          many production teams still run Airflow 2.x, so you will see both names.
-          Asset scheduling replaces complex <code>ExternalTaskSensor</code> polling
-          with a declarative dependency: a consumer DAG waits for the datasets
-          its upstream producers declare, with no time-based polling at all.
+          Airflow 3 calls these dependencies <strong>Assets</strong>; Airflow 2.4
+          through 2.10 calls them <strong>Datasets</strong>. The Airflow 3 SDK
+          import is <code>airflow.sdk.Asset</code>. A producer task emits an
+          asset update only when that task succeeds; a failed or skipped producer
+          does not emit one. The event signals that a task reported success, not
+          that the consumer's data contract has been independently verified.
+          For a consumer scheduled on several assets, Airflow waits until every
+          required asset has been updated at least once since that consumer DAG
+          last ran. Repeated events can be coalesced, so the consumer must decide
+          whether to process the latest snapshot or each event's explicit range.
         </Para>
 
         <CodeBox label="Declaring producers and consumers of the same logical asset (Airflow 3)">{`from airflow.sdk import Asset, DAG
-# Airflow 2.4–2.10: from airflow import Dataset, DAG — and use Dataset(...) below
+from airflow.providers.standard.operators.python import PythonOperator
+# Airflow 2.4–2.10 uses Dataset and version-specific imports; do not mix APIs.
 
 ORDERS_SILVER    = Asset('snowflake://freshcart/silver/orders')
 CUSTOMERS_SILVER = Asset('snowflake://freshcart/silver/customers')
 PAYMENTS_SILVER  = Asset('snowflake://freshcart/silver/payments')
 
-# Producer DAG: declares which asset a task produces
-with DAG('orders_silver_pipeline', schedule='0 2 * * *') as dag:
+# Producer DAG: publish and validate the table before the task succeeds.
+with DAG(
+    dag_id='orders_silver_pipeline',
+    schedule='0 2 * * *',
+    start_date=pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup=False,
+) as orders_dag:
     load_orders = PythonOperator(task_id='load_orders', python_callable=run_orders_pipeline,
                                   outlets=[ORDERS_SILVER])
 
-# Consumer DAG: triggers when ALL three listed assets have been updated
-with DAG(dag_id='gold_daily_revenue', schedule=[ORDERS_SILVER, CUSTOMERS_SILVER, PAYMENTS_SILVER]) as dag:
+# The list is an AND condition: all three assets need a new event since the
+# consumer's previous run. Use the right interval/version for each source.
+with DAG(
+    dag_id='gold_daily_revenue',
+    schedule=[ORDERS_SILVER, CUSTOMERS_SILVER, PAYMENTS_SILVER],
+    start_date=pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup=False,
+) as gold_dag:
     build_gold = PythonOperator(task_id='build_gold_revenue', python_callable=run_gold_pipeline)`}</CodeBox>
 
         <Callout type="tip">
-          Use dataset scheduling when Gold genuinely depends on several Silver
-          pipelines finishing and you want that dependency visible in the DAG
-          definition itself. Skip it for very high-frequency pipelines (too much
-          dataset-update overhead) or conditional logic like &ldquo;only trigger if
-          more than 10,000 rows loaded&rdquo; — that still needs a Sensor or a custom check.
+          Use Assets when a downstream DAG should react to a successfully
+          completed producer task and its data dependency is meaningful. Put
+          validation before the asset-emitting task succeeds. For a row-count
+          condition, validate the threshold in the producer and fail or skip
+          deliberately; an Asset event alone cannot encode &ldquo;only trigger if
+          more than 10,000 rows loaded.&rdquo; Verify whether coalescing events fits
+          the consumer's freshness and correction contract.
         </Callout>
 
         <SubSubTitle>Sensors — waiting for a file, another DAG, or a custom condition</SubSubTitle>
 
-        <CodeBox label="S3KeySensor and ExternalTaskSensor — always mode='reschedule'">{`from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
-from airflow.sensors.external_task import ExternalTaskSensor
+        <Para>
+          Choose a sensor mode from its wait duration, polling interval, provider
+          support, and available resources. <code>poke</code> occupies a worker slot
+          for the whole wait and can suit short, frequent checks. <code>reschedule</code>
+          releases the slot between checks but still starts a task attempt for
+          each poll. A provider's deferrable sensor can wait through the
+          triggerer without holding a worker slot during the deferred period;
+          it requires a running triggerer and a sensor implementation that
+          supports deferral.
+        </Para>
+
+        <CodeBox label="Airflow 3.4.1 sensors — use a matching provider and choose the wait mode">{`from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
+from airflow.providers.standard.sensors.external_task import ExternalTaskSensor
 
 wait_for_vendor_file = S3KeySensor(
     task_id='wait_for_shipfast_weekly_file',
-    bucket_key='s3://freshcart-landing/shipfast/weekly_deliveries_{{ ds_nodash }}.csv',
+    bucket_name='freshcart-landing',
+    bucket_key='shipfast/weekly_deliveries_{{ ds_nodash }}.csv',
     poke_interval=300, timeout=7200,
-    mode='reschedule',   # releases the worker slot between polls — never 'poke'
-    soft_fail=True,      # SKIPPED (not FAILED) on timeout — DAG continues
+    mode='reschedule',   # releases the worker slot between checks
+    soft_fail=False,     # timeout is a failure; alert and gate publication
 )
 
 wait_for_upstream = ExternalTaskSensor(
@@ -554,13 +696,37 @@ wait_for_upstream = ExternalTaskSensor(
     mode='reschedule', poke_interval=60, timeout=3600,
 )`}</CodeBox>
 
-        <CodeBox label="PythonSensor — waiting on any custom condition">{`def check_source_row_count(**context) -> bool:
-    """Return True once source has >= 1000 rows for today's date."""
-    run_date = context['data_interval_start'].strftime('%Y-%m-%d')
-    count    = get_source_row_count(run_date)
+        <CodeBox label="Deferrable sensor — only when the provider supports it and a triggerer is running">{`from airflow.providers.standard.sensors.filesystem import FileSensor
+
+wait_for_local_file = FileSensor(
+    task_id='wait_for_local_file',
+    filepath='/data/incoming/orders.csv',
+    poke_interval=60,
+    timeout=7200,
+    deferrable=True,
+)
+
+# Deferrable support is operator/provider-specific. If the triggerer or
+# compatible sensor implementation is unavailable, use a supported mode and
+# account for its worker-slot and polling costs.`}</CodeBox>
+
+        <Callout type="warning">
+          <code>soft_fail=True</code> changes a sensor timeout to <code>SKIPPED</code>,
+          not success. The downstream result then depends on trigger rules and
+          DAG leaf tasks. Do not let a skipped freshness check make a required
+          data publication appear complete.
+        </Callout>
+
+        <CodeBox label="Airflow 3.4.1 — PythonSensor waiting on a custom condition">{`from airflow.providers.standard.sensors.python import PythonSensor
+
+def check_source_row_count(**context) -> bool:
+    """Return True once the expected source interval is ready."""
+    start = context['data_interval_start']
+    end   = context['data_interval_end']
+    count = get_source_row_count(start=start, end=end)
     if count >= 1000:
         return True
-    print(f'Source has {count} rows — waiting for at least 1000')
+    print(f'Source has {count} rows for [{start}, {end}) — waiting for the contract threshold')
     return False
 
 wait_for_data = PythonSensor(
@@ -575,10 +741,10 @@ Source has 640 rows — waiting for at least 1000
 Source has 1120 rows — condition met, proceeding`}</Output>
 
         <TryThis>
-          Find a sensor you&apos;d write for your own project — waiting on a file, an
-          API becoming healthy, a row count threshold. Would <code>mode=&apos;poke&apos;</code> or{' '}
-          <code>mode=&apos;reschedule&apos;</code> be correct for it, and why does the
-          expected wait time change your answer?
+          For a 2-second health check and a 30-minute vendor-file wait, compare
+          <code>poke</code>, <code>reschedule</code>, and a provider-supported
+          deferrable sensor. Which deployment component and worker costs change
+          your choice? What should happen if the file never arrives?
         </TryThis>
       </section>
 
@@ -590,64 +756,101 @@ Source has 1120 rows — condition met, proceeding`}</Output>
         <SectionTitle>Backfills — Processing Historical Data Correctly</SectionTitle>
 
         <Para>
-          A backfill runs a pipeline for historical date ranges — either because
-          it was just deployed and needs to process existing data, or because
-          historical runs failed and need re-execution. Backfills are a routine,
-          first-class operation, not an emergency procedure.
+          A backfill creates runs for historical schedule dates. In Airflow
+          3.4.1 it is an explicit operation with a reprocessing policy and its
+          own concurrency setting. It is distinct from scheduler catchup and
+          does not automatically coordinate every downstream DAG. Treat it as
+          a planned data change: define the source snapshot, target intervals,
+          write policy, publication gate, and rollback/reconciliation plan first.
         </Para>
 
         <SubSubTitle>Running a backfill from the CLI</SubSubTitle>
 
-        <CodeBox label="airflow dags backfill — date range, single date, and dry run">{`airflow dags backfill --dag-id freshcart_morning_pipeline \\
-    --start-date 2026-01-01 --end-date 2026-03-16 \\
-    --max-active-runs 3     # run 3 days in parallel
+        <CodeBox label="Airflow 3.4.1 backfill — choose which existing runs may be reprocessed">{`airflow backfill create --dag-id freshcart_morning_pipeline \\
+    --from-date 2026-01-01 --to-date 2026-03-16 \\
+    --reprocess-behavior failed \\
+    --max-active-runs 3
 
-airflow dags backfill --dag-id freshcart_morning_pipeline \\
-    --start-date 2026-03-15 --end-date 2026-03-15   # single date
+# Preview the schedule dates considered by the dry run before creating them:
+airflow backfill create --dag-id freshcart_morning_pipeline \\
+    --from-date 2026-01-01 --to-date 2026-03-16 \\
+    --reprocess-behavior failed --max-active-runs 3 --dry-run
 
-airflow dags backfill --dag-id freshcart_morning_pipeline \\
-    --start-date 2026-01-01 --end-date 2026-03-16 --dry-run   # shows what would run`}</CodeBox>
+# Reprocess one date only when policy allows it:
+airflow backfill create --dag-id freshcart_morning_pipeline \\
+    --from-date 2026-03-15 --to-date 2026-03-15 \\
+    --reprocess-behavior completed --max-active-runs 1
 
-        <Output>{`Backfill: freshcart_morning_pipeline, 2026-01-01 → 2026-03-16 (75 days)
-Running with max_active_runs=3: 25 batches
-[1/25] 2026-01-01 ... 2026-01-03: RUNNING
-[2/25] 2026-01-04 ... 2026-01-06: RUNNING
+# Airflow 2.x uses the legacy CLI family and flags. Check that release's help;
+# do not paste the Airflow 3 command into a 2.x environment.`}</CodeBox>
+
+        <Output>{`Illustrative dry-run plan for a timetable with one daily run:
+Backfill: freshcart_morning_pipeline, 2026-01-01 → 2026-03-16
+Date bounds: inclusive
+Reprocess behavior: failed (create missing runs and replace failed runs)
+Backfill max_active_runs: 3
+[1] 2026-01-01 ... eligible interval: included
+[2] 2026-01-02 ... existing successful run: not reprocessed by this policy
 ...
-Backfill complete: 75 succeeded, 0 failed`}</Output>
+[90] 2026-03-16 ... eligible interval: included
+
+The exact dates depend on the DAG timetable. Successful runs are kept by
+the 'failed' policy; queued or running runs are not duplicated.`}</Output>
 
         <SubSubTitle>Clearing tasks and triggering manual runs</SubSubTitle>
 
-        <CodeBox label="Clearing a task for rerun, and passing custom config">{`# Clear a specific task and everything downstream of it — re-runs on next heartbeat
-airflow tasks clear --dag-id freshcart_morning_pipeline \\
-    --task-id dbt_gold --start-date 2026-03-17 --downstream
+        <CodeBox label="Airflow 3.4.1 — clear task instances and pass explicit repair parameters">{`        # Check 'airflow tasks clear --help' for your pinned release before execution.
+# A clear changes task-instance state; it does not create a new business interval.
+airflow tasks clear freshcart_morning_pipeline \\
+            -t '^dbt_gold$' \\
+            -s 2026-03-16 -e 2026-03-16 -y
 
 # Manual trigger with custom configuration:
 airflow dags trigger --dag-id freshcart_morning_pipeline \\
-    --conf '{"run_date": "2026-03-17", "force_full_reload": true}'
+    --conf '{"interval_start": "2026-03-16T02:00:00Z", "interval_end": "2026-03-17T02:00:00Z", "force_full_reload": true}'
 
-# Reading the conf in the DAG:
+# Validate explicit repair boundaries; do not assume conf changes the timetable.
 def run_fn(**context):
     conf         = context['dag_run'].conf or {}
-    run_date     = conf.get('run_date', context['ds'])
+    interval_start = parse_utc(conf['interval_start'])
+    interval_end   = parse_utc(conf['interval_end'])
+    if interval_start >= interval_end:
+        raise ValueError('Repair interval must have start < end')
     force_reload = conf.get('force_full_reload', False)`}</CodeBox>
 
-        <SubSubTitle>What a pipeline must do to support backfills correctly</SubSubTitle>
+        <SubSubTitle>Five controls a safe backfill needs</SubSubTitle>
 
-        <CodeBox label="The four design requirements">{`1. IDEMPOTENCY IS ESSENTIAL
-   Backfills re-run pipelines for dates that may already be processed.
-   A non-idempotent pipeline (plain INSERT) creates duplicates. Use upserts.
+        <CodeBox label="Backfill correctness — run identity, reprocessing, workload, dependency, and publication controls">{`1. DEFINE THE DATA AND REPROCESSING CONTRACT
+   A run date is not enough. Pin the timetable, half-open data interval,
+   source snapshot/version, transformation version, and intended correction rule.
+   Airflow 3.4.1 supports 'none', 'failed', and 'completed' reprocessing behavior.
+   The command's policy controls which DagRuns it creates; destination logic still
+   must prevent duplicate or stale business effects.
 
-2. BACKFILL RATE
-   90 days at max_active_runs=3, 10 min/run → 30 batches × 10 min = 5 hours.
-   Plan backfills during low-traffic hours.
+2. BOUND THE WORKLOAD
+   90 intervals at 10 minutes each and 3 concurrent runs is an idealized lower
+   bound of about 5 hours (ceil(90 / 3) × 10 minutes). Real time is longer when
+   tasks serialize, sources throttle, pools are full, runs retry, or scheduled
+   work shares capacity. Backfill max_active_runs is independent of the DAG's
+   max_active_runs in Airflow 3.4.1; also account for pools and source quotas.
 
-3. DEPENDENCY ORDERING
-   Backfills respect task dependencies WITHIN a DAG, not ACROSS DAGs.
-   If Gold depends on Silver, backfill Silver first, then Gold.
+3. PLAN CROSS-DAG DEPENDENCIES
+   A backfill command targets one DAG. It does not create a coordinated
+   historical replay of every downstream DAG. Sequence producer and consumer
+   backfills deliberately, or verify that the deployed asset/sensor dependency
+   and its event/interval semantics cover the historical repair.
 
-4. SOURCE AVAILABILITY
-   Historical data must still exist in the source — a CDC pipeline
-   backfilling 90 days needs 90 days of WAL, or a separate bulk extract.`}</CodeBox>
+4. VERIFY SOURCE RETENTION
+   Confirm the requested history still exists in the source, CDC log/archive,
+   snapshot, or landing zone. A replication slot or log-retention policy may not
+   retain enough history for a long repair; use an approved snapshot or bulk
+   extract when the original change stream is no longer available.
+
+5. CONTROL PUBLICATION AND OVERLAP
+   A live scheduled run and a repair can target the same partition. Build into
+   isolated staging, validate counts/cohorts and source version, then publish
+   through one writer/commit policy that rejects stale output. Keep a run
+   manifest so an interrupted repair can be reconciled rather than guessed.`}</CodeBox>
       </section>
 
       <Divider />
@@ -658,29 +861,48 @@ def run_fn(**context):
         <SectionTitle>Dynamic Task Mapping — Generating Tasks at Runtime</SectionTitle>
 
         <Para>
-          Dynamic task mapping (Airflow 2.3+) generates one task per entity at
-          runtime — instead of hardcoding a task per store, FreshCart reads the
-          active store list from the database and gets one independent task
-          instance per store, each with its own logs, retries, and status.
+          Dynamic task mapping (introduced in Airflow 2.3) lets the scheduler
+          create task instances from an upstream task's runtime output. In this
+          Airflow 3.4.1 example, FreshCart reads a bounded list of active stores
+          and creates one independently tracked task instance per store. Unlike
+          a loop in DAG-file code, task-generated mapping does not fetch the
+          runtime list during DAG parsing.
         </Para>
 
         <SubSubTitle>Mapping over a runtime-fetched list</SubSubTitle>
 
-        <CodeBox label="process_all_stores — one task instance per active store">{`from airflow.decorators import task, dag
+        <CodeBox label="Airflow 3.4.1 — process each active store from a bounded runtime list">{`import pendulum
+from airflow.sdk import (
+    CronDataIntervalTimetable,
+    DAG,
+    get_current_context,
+    task,
+)
 
-@dag(dag_id='process_all_stores', schedule='0 6 * * *', start_date=datetime(2026, 1, 1))
-def process_all_stores_dag():
+with DAG(
+    dag_id='process_all_stores',
+    schedule=CronDataIntervalTimetable('0 6 * * *'),
+    start_date=pendulum.datetime(2026, 1, 1, tz='UTC'),
+    catchup=False,
+):
 
     @task
     def get_active_stores() -> list[str]:
+        # Return only compact identifiers. Bound and validate the list before
+        # Airflow stores it for the scheduler to expand.
         conn = get_db_connection()
         rows = conn.execute("SELECT store_id FROM reference.stores WHERE is_active = TRUE").fetchall()
-        return [row[0] for row in rows]   # ['ST001', ..., 'ST010']
+        stores = [row[0] for row in rows]
+        if len(stores) > 500:
+            raise ValueError(f'Expected a bounded store list; got {len(stores)}')
+        return stores
 
     @task
-    def process_store_data(store_id: str, **context) -> dict:
-        run_date = context['ds']
-        result   = run_store_pipeline(store_id=store_id, run_date=run_date)
+    def process_store_data(store_id: str) -> dict:
+        context = get_current_context()
+        start = context['data_interval_start']
+        end = context['data_interval_end']
+        result = run_store_pipeline(store_id=store_id, start=start, end=end)
         return {'store_id': store_id, 'rows_written': result.rows_written}
 
     @task
@@ -688,11 +910,10 @@ def process_all_stores_dag():
         total = sum(r['rows_written'] for r in store_results)
         print(f'All stores complete: {len(store_results)} stores, {total} total rows')
 
-    stores        = get_active_stores()
-    store_results = process_store_data.expand(store_id=stores)   # one task per store, in parallel
+    stores = get_active_stores()
+    store_results = process_store_data.expand(store_id=stores)
     aggregate_results(store_results)
-
-dag = process_all_stores_dag()`}</CodeBox>
+`}</CodeBox>
 
         <Output>{`Graph view: process_all_stores, 2026-03-17
 get_active_stores → process_store_data[0..9] (parallel, per store) → aggregate_results
@@ -712,11 +933,23 @@ combinations = [
 results = process_store_category.expand_kwargs(combinations)   # 3 task instances`}</CodeBox>
 
         <Callout type="warning">
-          Use dynamic task mapping for N entities where each needs independent
-          retries and its own log — not a loop inside one task (single retry,
-          single log, hard to debug). Avoid it above roughly 1,000 mapped tasks
-          per run — that many task instances measurably slows the scheduler.
+          Use mapping when each entity benefits from independent retries,
+          observability, and resource limits. A loop inside one task can be
+          cheaper for tiny homogeneous work, but failures and retries then apply
+          to that whole task. Airflow 3.4.1's <code>[core] max_map_length</code>
+          defaults to 1,024; the actual safe scale also depends on scheduler,
+          metadata database, executor, pool, and downstream capacity. Chunk
+          large inputs and benchmark the deployed system instead of treating
+          1,000 as a universal performance cliff.
         </Callout>
+
+        <Para>
+          Mapping also has data-shape limits: the upstream output used to expand
+          tasks must be serializable and stored through the configured XCom
+          backend. Do not return a large source table or one object per raw row.
+          Return compact work descriptors (for example, partition IDs), then
+          let each mapped task read its own bounded input from durable storage.
+        </Para>
       </section>
 
       <Divider />
@@ -735,13 +968,18 @@ results = process_store_category.expand_kwargs(combinations)   # 3 task instance
 
         <SubSubTitle>Push and pull — the manual API</SubSubTitle>
 
-        <CodeBox label="Pushing metrics, pulling them downstream">{`def extraction_task(**context):
-    result = run_extraction(run_date=context['ds'])
+        <CodeBox label="Pushing metrics, pulling them downstream">{`from airflow.sdk import get_current_context
+
+def extraction_task():
+    context = get_current_context()
+    start = context['data_interval_start']
+    end = context['data_interval_end']
+    result = run_extraction(start=start, end=end)
     context['ti'].xcom_push(key='rows_extracted', value=result.rows_extracted)
-    context['ti'].xcom_push(key='rows_rejected',  value=result.rows_rejected)
-    # Keep XCom values small — Airflow's own guidance is roughly tens of KB as a
-    # practical ceiling. The actual backend-enforced limit is much larger and varies
-    # (MySQL ~64 KB, PostgreSQL ~1 GB, SQLite ~2 GB) — don't rely on hitting it
+    context['ti'].xcom_push(key='rows_rejected', value=result.rows_rejected)
+    # Keep XCom values small: counts and identifiers, not the extracted rows.
+    # Airflow 3 task code uses the Task SDK interface rather than editing XCom
+    # records through the metadata database model.
 
 def quality_check_task(**context):
     ti = context['ti']
@@ -756,11 +994,15 @@ def quality_check_task(**context):
 
         <SubSubTitle>The TaskFlow API — return values are XCom automatically</SubSubTitle>
 
-        <CodeBox label="@task return values flow into the next task without manual push/pull">{`from airflow.decorators import task
+        <CodeBox label="Airflow 3.4.1 TaskFlow — return values flow as XCom">{`from airflow.sdk import get_current_context, task
 
 @task
-def extract_orders(run_date: str) -> dict:
-    result = run_extraction(run_date=run_date)
+def extract_orders() -> dict:
+    context = get_current_context()
+    result = run_extraction(
+        start=context['data_interval_start'],
+        end=context['data_interval_end'],
+    )
     return {'rows_extracted': result.rows_extracted, 'rows_rejected': result.rows_rejected}
 
 @task
@@ -769,30 +1011,44 @@ def quality_check(extraction_result: dict) -> None:
         raise ValueError('No rows extracted')
 
 # In the DAG:
-result = extract_orders(run_date='{{ ds }}')
+result = extract_orders()
 quality_check(result)   # result is passed as XCom automatically`}</CodeBox>
 
-        <SubSubTitle>The one XCom anti-pattern that actually breaks Airflow</SubSubTitle>
+        <SubSubTitle>Keep payloads out of the metadata database</SubSubTitle>
 
-        <CodeBox label="Never push large data — push a reference to it instead">{`# BAD — passing 500 MB through the metadata database
+        <CodeBox label="Never push large data — push a reference to it instead">{`from airflow.sdk import get_current_context, task
+
+# BAD — passing 500 MB through the metadata database
 @task
-def load_data_bad(**context):
+def load_data_bad():
+    context = get_current_context()
     df = pd.read_csv('s3://bucket/orders.csv')
     context['ti'].xcom_push(key='dataframe', value=df.to_dict())   # bloats/slows the metadata DB
 
 # GOOD — write the data, push only the path
 @task
-def load_data_good(**context):
+def load_data_good():
+    context = get_current_context()
     df = pd.read_csv('s3://bucket/orders.csv')
     output_path = f's3://bucket/tmp/run-{context["run_id"]}/orders.parquet'
     df.to_parquet(output_path)
     context['ti'].xcom_push(key='output_path', value=output_path)`}</CodeBox>
 
         <Output>{`load_data_bad pushes a serialized DataFrame (hundreds of MB) into a single
-metadata-database row — depending on the backend this either fails outright
-or succeeds while bloating the metadata DB and slowing every task that reads
-XCom. load_data_good pushes a ~60-byte S3 path instead — that's the actual
-fix, regardless of which backend enforces which size limit.`}</Output>
+XCom value. The result may fail during serialization/storage or create avoidable
+database, scheduler, and task-read pressure; the exact behavior depends on the
+configured backend and provider. load_data_good writes the data durably and passes
+a small path/reference. Airflow also supports object-storage XCom backends, but
+they do not turn XCom into a substitute for a governed data product or manifest.`}</Output>
+
+        <Callout type="tip">
+          Airflow documents XCom as suitable for small values and recommends
+          object storage when larger values are necessary. There is no universal
+          byte ceiling to memorize: storage engine, serialization, provider,
+          configuration, and deployment determine actual limits. Prefer a
+          versioned output URI plus a small manifest/checksum, and define cleanup
+          and permissions for any external payload.
+        </Callout>
       </section>
 
       <Divider />
@@ -803,11 +1059,12 @@ fix, regardless of which backend enforces which size limit.`}</Output>
         <SectionTitle>Airflow vs Prefect vs Dagster — Choosing the Right Tool</SectionTitle>
 
         <Para>
-          Airflow is dominant but not the only option. Prefect and Dagster have
-          both gained significant adoption in the past three years, each addressing
-          specific pain points of Airflow. Understanding the trade-offs helps you
-          both choose the right tool and speak intelligently about the ecosystem
-          in interviews.
+          These tools offer different workflow models and deployment choices;
+          the table is a decision aid, not a market-share ranking or a claim that
+          one tool is best for every data team. Capabilities and hosted offerings
+          change, so verify the exact product and version you plan to operate.
+          Airflow's asset events, Prefect's flow/task model, and Dagster's
+          software-defined assets are useful starting points for comparison.
         </Para>
 
         <CompareTable
@@ -819,21 +1076,22 @@ fix, regardless of which backend enforces which size limit.`}</Output>
           ]}
           keys={['dim', 'airflow', 'prefect', 'dagster']}
           rows={[
-            { dim: 'Market share', airflow: 'Dominant — used everywhere', prefect: 'Growing — popular for Python-native teams', dagster: 'Growing — popular for software-engineering-focused teams' },
-            { dim: 'Core concept', airflow: 'DAG of tasks with dependencies and schedule', prefect: 'Flow of tasks — more Pythonic, less configuration', dagster: 'Software-defined assets — data as first-class objects' },
-            { dim: 'Local development', airflow: 'Complex — needs metadata DB, scheduler, webserver', prefect: 'Simple — runs locally with no infrastructure', dagster: 'Simple — runs locally, good DX' },
-            { dim: 'Dynamic workflows', airflow: 'Dynamic Task Mapping (2.3+) — improved but still complex', prefect: 'Native — Python loops and conditions work naturally', dagster: 'Native — partitions and dynamic jobs built-in' },
-            { dim: 'Data lineage', airflow: 'Limited — tasks know nothing about data assets', prefect: 'Limited — similar to Airflow', dagster: 'First-class — assets track upstream/downstream data' },
-            { dim: 'Testing', airflow: 'Hard — requires Airflow infrastructure to test DAGs', prefect: 'Easy — flows are regular Python functions', dagster: 'Easy — well-designed for unit testing' },
-            { dim: 'When to choose', airflow: 'Large teams, complex multi-team platforms, broad ecosystem', prefect: 'Python-native teams, simpler pipelines, easier local dev', dagster: 'Teams that want strong data asset lineage, modern DX' },
+            { dim: 'Workflow model', airflow: 'DAGs and task instances; Airflow 3 also models data dependencies with Assets', prefect: 'Python flows and tasks with orchestration state and deployment options', dagster: 'Jobs and software-defined assets with materialization and partition concepts' },
+            { dim: 'Local and production shape', airflow: 'A local install can use a simple executor; production components and workers depend on the selected executor', prefect: 'Flows can run locally; deployments and remote execution require the selected Prefect server/cloud and worker setup', dagster: 'Definitions can be developed locally; schedules, sensors, and production execution use a configured instance and daemon' },
+            { dim: 'Dynamic work', airflow: 'Dynamic Task Mapping creates runtime task instances with a configured map limit', prefect: 'Python control flow can express dynamic work; inspect task state and retries at the chosen task boundary', dagster: 'Partitions, asset jobs, and dynamic orchestration represent data-oriented work' },
+            { dim: 'Data dependencies', airflow: 'Asset events represent task-declared updates; they do not prove the data contract', prefect: 'Flows/tasks can express dependencies; assess whether asset lineage is a required first-class concept', dagster: 'Software-defined assets make materializations and asset dependencies central concepts' },
+            { dim: 'Testing and operations', airflow: 'Test DAG parsing and task logic separately; deployment configuration still matters', prefect: 'Test Python flow/task logic and the deployment/execution configuration separately', dagster: 'Test asset/op logic and separately validate instance, resources, schedules, and sensors' },
+            { dim: 'Evaluate when', airflow: 'Existing Airflow expertise, provider integrations, DAG-based scheduling, and operational fit meet the requirements', prefect: 'The flow/task model and available execution/deployment modes fit the team\'s workflows', dagster: 'Asset lineage, partitions, and materialization-oriented workflows fit the team\'s data model' },
           ]}
         />
 
         <Callout type="tip">
-          <strong>For interview purposes</strong> and for most data engineering
-          roles in 2026: know Airflow deeply. It is the tool you will encounter
-          at most companies. Know Prefect and Dagster conceptually — enough to
-          discuss trade-offs and express a considered opinion.
+          <strong>For interviews</strong>, explain how you would compare a
+          candidate orchestrator against the team's current job descriptions,
+          provider requirements, data-dependency model, deployment skills,
+          reliability targets, and operating cost. Avoid claiming a tool is
+          universally dominant or that local development removes production
+          infrastructure requirements.
         </Callout>
       </section>
 
@@ -847,23 +1105,23 @@ fix, regardless of which backend enforces which size limit.`}</Output>
         {[
           {
             wrong: '"logical_date is just a fancy name for when the DAG happened to run"',
-            right: 'It is specifically the start of the data interval being processed, deliberately one interval behind real time — Part 02\'s example run at 06:00 on the 17th has a logical_date of the 16th. Using datetime.now() instead of context[\'data_interval_start\'] is the single most common bug that silently breaks backfills.',
+            right: 'The timetable defines the logical date and interval. In Airflow 3.4.1, a bare cron string uses a trigger timetable by default, where a run at 06:00 can have a zero-width interval at 06:00. An explicit CronDataIntervalTimetable can instead represent the previous completed 06:00-to-06:00 window. Manual triggers also need their supplied business date/range validated; do not infer it from logical_date alone.',
           },
           {
             wrong: '"Sensors are the correct tool for any cross-DAG dependency"',
-            right: 'A Sensor polls repeatedly and, in mode=\'poke\', holds a worker slot the entire time — Part 04\'s comparison with Dataset scheduling (Airflow 2.4+) shows an event-driven alternative with zero polling overhead for the common case of "wait for another DAG\'s output." Sensors remain the right tool for conditions Airflow doesn\'t control, like a vendor SFTP drop.',
+            right: 'Airflow 3.4.1 Assets can express a successful producer task\'s data update without polling. Use a sensor when the dependency is an external condition or task state that is not represented by an Asset. For waiting, choose poke, reschedule, or a provider-supported deferrable operator based on latency, worker capacity, and triggerer availability; no mode is universally best.',
           },
           {
             wrong: '"catchup=True is a safe default because Airflow will just handle whatever backlog exists"',
-            right: 'Airflow does handle it — by creating one DagRun per missed interval simultaneously. For a 15-minute DAG paused two weeks, that\'s 1,344 DagRuns competing for scheduler and worker resources at once, exactly the failure mode in this lesson\'s Error Library. catchup=False plus a deliberate, rate-limited CLI backfill is the production-safe pattern.',
+            right: 'With catchup=True, the scheduler can create runs for missed scheduled times; actual concurrent execution remains bounded by the DAG, task, pool, executor, and scheduler limits. Airflow 3.4.1 defaults scheduler.catchup_by_default to False, but the DAG and deployment settings should be explicit. Use the versioned backfill command and reprocessing policy when you deliberately need historical runs.',
           },
           {
             wrong: '"XCom is fine for passing a DataFrame between tasks since Airflow handles serialization"',
-            right: 'XCom is a row in the metadata database, not a general message bus — Part 07\'s anti-pattern example shows why: a serialized DataFrame pushed through XCom bloats that row and slows every task that reads it, and depending on the backend can exceed it outright. Airflow\'s own guidance is to keep XCom values to roughly tens of KB, nowhere near a multi-hundred-MB DataFrame. Write the data to S3 and pass the path; that\'s the entire fix.',
+            right: 'The default XCom backend stores values in the metadata database and XCom is designed for small values, not dataframes. The actual behavior and limits depend on storage and serialization configuration; Airflow also supports object-storage XCom backends. Prefer durable, versioned data files or tables and pass a small URI/manifest reference.',
           },
           {
             wrong: '"Dynamic task mapping and a for loop inside one PythonOperator are basically the same thing"',
-            right: 'A for loop inside one task gives you one combined log, one retry for all N entities together, and a single failure that hides which entity actually failed. Part 06\'s .expand() creates N independent task instances with independent logs and independent retries — the difference matters the moment store #7 out of 10 fails and #1-6 shouldn\'t have to re-run.',
+            right: 'A loop inside one task shares a task attempt, log, and failure boundary; .expand() creates separately tracked task instances. Mapping also adds scheduler and metadata work and is bounded by max_map_length (1,024 by default in Airflow 3.4.1). Choose based on failure isolation and workload size, then chunk and benchmark large inputs.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -907,24 +1165,37 @@ fix, regardless of which backend enforces which size limit.`}</Output>
           </div>
 
           <Para>
-            The SLA for the morning pipeline is 10:30 PM ET (previous day). It used
-            to complete by 10:10 PM ET. Over the last four weeks it has been
-            completing later: 10:14, 10:21, 10:28, and this week it missed the SLA
-            at 10:34 PM ET. No code was changed. You are asked to investigate.
+            FreshCart's business freshness deadline is 10:30 PM America/New_York
+            on the previous local calendar day. These illustrative March timings
+            occur during daylight time; the pipeline stores and reports UTC
+            timestamps as well. This is a business deadline, not Airflow's
+            removed task-SLA feature. It used to complete by 10:10 PM local time.
+            Over four weeks it finished at 10:14, 10:21, 10:28, and then 10:34
+            PM, missing the target. No code was changed. You are asked to investigate.
           </Para>
 
-          <CodeBox label="Step 1-2 — isolating which task is actually slow">{`-- Historical run durations from the Airflow metadata DB:
--- (Postgres metadata DB, Airflow 3 column names; Airflow 2.x dag_run uses execution_date)
-SELECT DATE(logical_date) run_date,
+          <Callout type="tip">
+            The SQL below is a read-only Airflow 3.4.1 PostgreSQL metadata-schema
+            diagnostic for this exercise, not a stable integration contract.
+            Use the supported Airflow REST API, UI, or exported metrics for
+            production integrations, and do not query the metadata database
+            from task code.
+          </Callout>
+
+          <CodeBox label="Step 1-2 — isolating which task is actually slow">{`          -- Historical wall-clock run durations from the Airflow metadata DB:
+-- (illustrative, read-only PostgreSQL query for the pinned Airflow 3.4.1 schema)
+          -- start_date is actual execution time; logical_date identifies the scheduled interval.
+          SELECT DATE(start_date) started_date,
        ROUND(EXTRACT(EPOCH FROM end_date - start_date) / 60.0, 1) total_minutes
 FROM dag_run WHERE dag_id = 'freshcart_morning_pipeline' AND state = 'success'
-  AND logical_date > NOW() - INTERVAL '30 days'
-ORDER BY logical_date DESC;
--- 2026-03-17: 64 min ← SLA BREACH   2026-03-10: 51 min   2026-02-24: 38 min ← was fine
+            AND start_date > NOW() - INTERVAL '30 days'
+          ORDER BY start_date DESC;
+-- 2026-03-17: 64 min ← freshness deadline missed   2026-03-10: 51 min
+-- 2026-02-24: 38 min ← was within the target
 -- total duration grew 68% in 3 weeks — something is scaling linearly
 
--- Break duration down by task:
-SELECT ti.task_id, DATE(dr.logical_date) run_date, ROUND(ti.duration / 60.0, 1) minutes
+-- Break duration down by task (task_instance schema is also version-specific):
+SELECT ti.task_id, DATE(dr.start_date) started_date, ROUND(ti.duration / 60.0, 1) minutes
 FROM task_instance ti
 JOIN dag_run dr ON dr.dag_id = ti.dag_id AND dr.run_id = ti.run_id
 WHERE ti.dag_id = 'freshcart_morning_pipeline' AND ti.state = 'success'
@@ -947,19 +1218,23 @@ GROUP BY 1 ORDER BY 1 DESC LIMIT 30;
 -- This window function reads ALL historical orders on every run —
 -- as the table grows, the model gets slower even though only today's rows are new.`}</CodeBox>
 
-          <Output>{`Fix: materialise the monthly running total as a separate Gold model.
-  silver.orders:              just cleans and validates (fast — only new rows)
-  gold.monthly_store_revenue: the full window-function aggregate (slow, but runs once, persisted)
+          <Output>{`Fix: keep Silver at the order-row grain and recompute only affected Gold partitions.
+  silver.orders:              validate and merge new/corrected order versions
+  gold.monthly_store_revenue: recompute affected store-months; persist the published result
 
-After fix:
-2026-03-18  freshcart_morning_pipeline  2340s  39 min  ← back to baseline`}</Output>
+After the illustrative change:
+2026-03-18  freshcart_morning_pipeline  2340s  39 min  ← measured target must be verified`}</Output>
 
           <Para>
             The investigation used Airflow&rsquo;s metadata database to isolate the
             slow task, dbt logs to isolate the slow model, and SQL analysis to
-            understand the growth pattern. The fix was architectural — moving
-            the expensive computation from an incremental Silver model (runs
-            daily on all data) to a Gold model (runs once, result persisted).
+            understand the growth pattern. The fix was architectural: preserve
+            order-level facts in Silver and maintain a Gold aggregation that
+            recomputes only affected partitions, with a full-reconciliation path
+            for late corrections. A materialized result is persisted, but its
+            computation still runs when scheduled; it does not run only once.
+            The synthetic timings are a worked case, not a claim about a real
+            company's production telemetry.
           </Para>
         </div>
       </section>
@@ -974,59 +1249,55 @@ After fix:
         {[
           {
             q: 'Q1. What is a DAG in Airflow and how does it differ from a simple cron job?',
-            a: `A DAG (Directed Acyclic Graph) in Airflow is a Python object that defines a workflow: a set of tasks and the dependencies between them. "Directed" means dependencies have direction (A must run before B). "Acyclic" means there are no circular dependencies (B cannot depend on A while A depends on B). The DAG tells Airflow what to run, in what order, when to schedule it, how to handle failures, and what retry policy to apply.
+            a: `A DAG (Directed Acyclic Graph) declares tasks and directed dependencies: a downstream task becomes eligible according to its upstream states and trigger rule. Acyclic means the dependency graph has no circular path. In Airflow 3.4.1, the DAG processor parses DAG code from a bundle, the scheduler creates and schedules runs, and a configured executor dispatches eligible task instances. The API server provides the UI/API. The deployment may co-locate or separate execution processes depending on the executor.
 
-The difference from cron is substantial. Cron runs a script at a time and does nothing else. It does not know whether the script succeeded or failed (unless you build that logging yourself). It does not retry on failure. It does not manage dependencies between multiple scripts. It does not provide any visibility into running or historical executions. If you need to run B after A succeeds, you must manage that yourself in the shell scripts.
+Cron can launch scripts, and those scripts can implement logging, retries, and dependencies. The difference is who owns the state and coordination. Airflow stores task/run state, applies configured retries and timeouts, limits eligible work with pools and concurrency settings, and supports explicit backfills. It does not automatically validate data, quarantine bad records, guarantee a downstream data contract, or create a record-level dead-letter queue.
 
-Airflow's DAG gives you dependency management (B only runs after A succeeds, even if A takes varying amounts of time), retry intelligence (B retries twice with 3-minute delays if it fails), execution history (every run is recorded with duration, status, and logs), parallelism control (never run more than 5 tasks concurrently on the source database pool), SLA monitoring (alert if the whole DAG doesn't complete within 2 hours), and backfill (re-run the workflow for historical dates without manual intervention).
+Version matters for alerts: Airflow 3 removed the old task-SLA feature. Airflow 3.4.1 has experimental Deadline Alerts that notify when a run-level deadline passes but do not cancel a task. The execution_timeout parameter is a per-task-attempt limit, not the total DAG runtime. External monitoring may still be needed for a business freshness objective.
 
-For a single pipeline that runs once a night with no dependencies on anything else, cron is sufficient. For ten pipelines with interdependencies, shared resource limits, and a shared SLA, Airflow is the appropriate tool.`,
+For one independent nightly script, a cron service plus carefully maintained operational code may be simpler. For interdependent workflows with durable state, bounded concurrency, recovery requirements, and shared operations, an orchestrator may justify its deployment and maintenance cost. Choose from the actual reliability and team requirements, not from a claim that every pipeline needs Airflow.`,
           },
           {
             q: 'Q2. What is the Airflow execution date and why does it confuse people?',
-            a: `The execution date (called logical_date in Airflow 2.2+) is the start of the data interval that the DAG run is processing — not the time at which the DAG actually ran. This confuses people because the word "execution" implies when the run happened, but it actually refers to what time period of data the run is responsible for.
+            a: `The historical name "execution_date" was renamed to "logical_date" in Airflow 2.2, but the name does not mean wall-clock execution time. In Airflow 3.4.1 the timetable determines the logical date and the run's data interval.
 
-For a daily DAG scheduled at 06:00 UTC: the run that executes at 2026-03-17 06:00 UTC has a logical_date of 2026-03-16 06:00 UTC. The run that processes March 17 data actually runs on March 18. Airflow always runs one interval behind because it waits for the interval to complete before processing it. At 06:00 March 17, all of March 16's data is available and settled. This is correct behaviour for data engineering pipelines — you process complete periods, not partial ones.
+For a bare cron expression "0 6 * * *", Airflow 3.4.1 uses CronTriggerTimetable by default. A run triggered at 06:00 UTC on March 17 has a zero-width interval at that instant and a logical date at the trigger time. If the task must process the previous completed 06:00-to-06:00 window, use CronDataIntervalTimetable("0 6 * * *") explicitly; that run has logical date/data_interval_start March 16 06:00 UTC and data_interval_end March 17 06:00 UTC. Airflow 2.x defaults can differ.
 
-The practical implication: if you use the logical_date or {{ ds }} template in your pipeline code, a backfill for 2026-02-15 will correctly process February 14 data. If you instead call datetime.now() inside the task function, a backfill will incorrectly process today's data regardless of the date being backfilled. This breaks historical reprocessing entirely.
+For a scheduled extraction, use the run's explicit interval with a half-open query (start <= event_time < end) so adjacent windows do not overlap. Do not substitute datetime.now() for a historical interval. For a manual run, validate any requested business date/range in dag_run.conf; the manual trigger's logical date and data interval are not guaranteed to equal the user's requested range.
 
-The rule is: always use context['data_interval_start'] (or {{ ds }} in templates) as the date for data extraction, never datetime.now(). This makes every pipeline run deterministic and backfill-correct.`,
+The rule is not "logical_date always equals interval start for every possible run." The rule is to identify the timetable/trigger type, inspect data_interval_start and data_interval_end, and make the extraction contract explicit before reading or publishing data.`,
           },
           {
             q: 'Q3. What are Airflow pools and when would you use them?',
             a: `Airflow pools are named buckets with a fixed number of slots. Tasks assigned to a pool consume slots from that pool. When the pool is full (all slots occupied by running tasks), additional tasks wait in the queue until a slot becomes available. Pools limit concurrent resource usage at the task level, independently of Airflow's overall parallelism settings.
 
-The problem pools solve: Airflow's global parallelism setting limits the total number of concurrent tasks across all DAGs, but it does not limit concurrent usage of a specific shared resource. If you have 50 tasks across 10 DAGs that all need to query the same PostgreSQL read replica, running 50 simultaneous queries will exhaust the connection pool and cause all 50 to fail. You want to limit concurrent access to 5 connections without limiting everything else.
+The problem pools solve: Airflow's global parallelism setting limits the total number of concurrent tasks across all DAGs, but it does not by itself limit usage of one shared resource. If 50 Airflow tasks all query the same PostgreSQL read replica, a pool can limit the tasks that use it. The pool is an Airflow scheduling limit, not a database-enforced connection cap; every relevant task must use it, and other clients remain outside its control.
 
-The solution: create a source_db_pool with 5 slots and assign all source extraction tasks to it. No more than 5 extraction tasks will run simultaneously, protecting the database connection pool. Other tasks that do not use the pool run freely up to the global parallelism limit.
+The solution: size a source_db_pool from the replica's safe workload and assign every relevant extraction task to it. Five slots means at most five pool slots are allocated to those Airflow tasks; tasks can consume multiple slots, deferred-task pool behavior is configurable, and the value does not guarantee exactly five database connections. Other tasks not assigned to the pool still follow global/DAG/task concurrency limits.
 
 Typical pools in a medium data platform: source_db_pool (5 slots) to limit concurrent source database connections, snowflake_pool (8 slots) to limit concurrent Snowflake warehouse queries and control compute cost, api_pool (3 slots) to stay within rate limits for external APIs, and dbt_pool (2 slots) to prevent multiple memory-intensive dbt runs from running simultaneously and causing OOM failures.
 
-Pools are created in the Airflow UI under Admin → Pools or via the CLI: airflow pools set pool_name 5 "Description". They are stored in the metadata database and apply globally across all DAGs.`,
+Pools are created in the Airflow UI or through the CLI supported by the installed Airflow release. They are stored as orchestration configuration and can coordinate tasks across DAGs that use the same pool name. Verify the pool's deferred-task setting, slot weights, and executor behavior before treating the pool as a hard source-system rate limit.`,
           },
           {
             q: 'Q4. How does Airflow handle backfills? What must a pipeline do to support backfills correctly?',
-            a: `Airflow backfills are triggered via the CLI command airflow dags backfill with a date range. The scheduler creates DagRun objects for each date in the range (one per schedule interval) and processes them, respecting task dependencies within each run. Multiple date runs can execute in parallel up to the max_active_runs limit.
+            a: `In Airflow 3.4.1, create a backfill with "airflow backfill create", specifying "--from-date", "--to-date", a reprocessing behavior, and the backfill's "--max-active-runs". The choices are "none" (create only missing runs), "failed" (create missing runs and replace failed runs), and "completed" (create missing runs and replace completed or failed runs). A dry run previews candidate dates, but existing run state and the chosen policy determine which will actually be created. The date bounds are inclusive. Airflow 2.x uses a legacy CLI family; use the documentation and --help for the pinned release.
 
-For backfills to produce correct results, the pipeline must satisfy two requirements.
+Correctness depends on more than the CLI. First, define the timetable and exact data interval. In Airflow 3.4.1, a bare cron timetable and an explicit data-interval timetable can represent different windows. Use an explicit interval and source snapshot/version for the repair; validate manual configuration rather than assuming logical_date names the business date.
 
-First, idempotency. Backfills re-run pipelines for dates that may have already been successfully processed. If the pipeline uses plain INSERT, the backfill doubles the data. If it uses upsert semantics (ON CONFLICT DO UPDATE), the backfill updates existing rows to their correct values and inserts any that were previously missing — producing the same final result whether the date was processed once or ten times.
+Second, make the destination replay-safe. A PostgreSQL upsert needs a matching enforced unique arbiter and may need a source-version guard; other warehouses have different constraint and merge semantics. Replaying an interval must not duplicate effects or allow stale data to overwrite newer state.
 
-Second, date-parameterisation. The pipeline must use the Airflow execution context to determine which data to process, not datetime.now(). In the task function: run_date = context['data_interval_start'].strftime('%Y-%m-%d'). This ensures that a backfill for 2026-02-15 processes the February 14 data interval (because logical_date for the Feb 15 run is Feb 14), not today's data. A pipeline that calls datetime.now() processes current data regardless of the backfill date, making backfills produce incorrect results.
+Third, bound the repair. Backfill max_active_runs is independent of the DAG's limit in Airflow 3.4.1. Pools, executor capacity, source rate limits, current scheduled work, retries, and publication coordination also matter. Backfilling one DAG does not automatically schedule a coordinated historical replay of every downstream DAG.
 
-Additional practical considerations: set catchup=False on production DAGs to prevent accidental automatic backfills when a DAG is unpaused. Use max_active_runs=3 or less during manual backfills to prevent overwhelming the source system. Backfill downstream DAGs only after upstream DAGs have completed — cross-DAG dependencies are not automatically respected by the backfill command.`,
+Finally, confirm the historical source data still exists. A CDC slot/log may not retain the full requested period; an approved snapshot, archive, or bulk extraction may be required. Airflow 3.4.1 exposes experimental backfill options to select the latest DAG bundle version; inspect the pinned CLI and deployment configuration, choose the intended code version explicitly, and record that choice because code version can change output. Stage results, reconcile counts and required cohorts, then publish through a single-writer or version-checked commit policy.`,
           },
           {
-            q: 'Q5. Compare Airflow Sensors to Dataset scheduling. When would you use each?',
-            a: `Both Sensors and Dataset scheduling solve the problem of making one pipeline wait for another to complete, but they work differently and are appropriate for different situations.
+            q: 'Q5. Compare Airflow Sensors to Asset scheduling. When would you use each?',
+            a: `In Airflow 3.4.1, an Asset represents a logical data dependency. A producer task declares an outlets=[Asset(...)] relationship; when that task succeeds, Airflow emits an update event. A consumer DAG can schedule from one or more Assets. With multiple required Assets, each must have been updated at least once since the consumer's previous run. Events can be coalesced, so the consumer must decide whether to process the latest snapshot or each event's recorded interval. An Asset event does not prove that the table passed a quality contract.
 
-A Sensor is a task that polls a condition at a fixed interval and does not allow downstream tasks to proceed until the condition is true. ExternalTaskSensor polls the Airflow metadata database to check whether a specific task in another DAG has completed. S3KeySensor polls S3 for a specific file key. FileSensor checks the filesystem. Sensors are flexible and can check any condition you can express in Python, but they require ongoing polling (worker slot usage with mode='poke', or periodic re-scheduling with mode='reschedule'), and they couple DAGs implicitly through runtime polling rather than explicit dependency declaration.
+A Sensor is a task that waits for a condition such as a vendor file, API readiness, or another task's state. In poke mode it occupies a worker slot while waiting. In reschedule mode it releases the slot between checks but still polls. A provider-supported deferrable sensor can wait through the triggerer; that triggerer must be deployed, and deferrable support is operator-specific. soft_fail=True makes a timeout SKIPPED, not successful; downstream trigger rules and DAG leaf states determine the final result.
 
-Dataset scheduling (Airflow 2.4+; renamed Asset scheduling in Airflow 3) makes cross-DAG dependencies declarative. Producer DAGs declare which assets their tasks produce (outlets=[Asset('s3://bucket/table')], or Dataset(...) on 2.x). Consumer DAGs declare which assets they need (schedule=[Asset('s3://bucket/table')]). Airflow automatically triggers the consumer DAG when all its required datasets have been updated by producer DAGs. There is no polling — the trigger is event-driven.
-
-Use Dataset scheduling when: you are on Airflow 2.4+, the dependency is simply "run after another DAG produces data," the dependency can be expressed as a logical data asset name, and you want the dependency to be visible in the Airflow UI's dataset graph. This is cleaner and less resource-intensive than sensors for straightforward DAG-to-DAG dependencies.
-
-Use Sensors when: you need to check an external condition that is not controlled by Airflow (a vendor dropping a file on SFTP, a source system becoming ready), the condition requires custom logic that cannot be expressed as a dataset update, you need a timeout and soft-fail behaviour, or you are on Airflow < 2.4. Always use mode='reschedule' for sensors that may wait more than a few minutes — never mode='poke', which holds a worker slot continuously.`,
+Use Assets for event-driven data dependencies when a successful producer task's update is the right signal. Use a sensor for external conditions or cross-DAG task state that is not represented by an Asset. Use explicit interval/version data to decide what the consumer processes. In Airflow 2.4–2.10, the feature was called Dataset scheduling and uses that release's imports and behavior; pin the version before copying examples.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1053,23 +1324,23 @@ Use Sensors when: you need to check an external condition that is not controlled
         {[
           {
             q: 'Writing all the extraction, transformation, and notification logic directly inside the DAG file',
-            a: 'The DAG file gets re-parsed by the scheduler every heartbeat (30s default) — heavy imports or slow top-level code in the DAG file slows down every DAG the scheduler manages, not just this one. Part 03\'s pattern keeps the DAG file to task wiring and imports the actual logic (pipelines.extract, pipelines.quality) inside each task function.',
+            a: 'In Airflow 3.4.1, the separate DAG processor parses DAG bundles; there is no universal 30-second scheduler parse heartbeat. Top-level DAG code can still run repeatedly during parsing, so expensive imports, network calls, database lookups, or data-dependent work can delay parsing. Keep DAG definitions cheap and move runtime work into tasks. Check the deployed DAG-processor and bundle settings rather than assuming one parse interval.',
           },
           {
             q: 'Leaving a Sensor on the default mode="poke" because it "works fine in testing"',
-            a: 'It works fine with one sensor. This lesson\'s Error Library entry — 100 sensors stuck "running," workers busy, nothing processing — is exactly what happens once several poke sensors exist at once, because each one permanently occupies a worker slot for its entire wait. mode="reschedule" costs nothing and prevents this entirely.',
+            a: 'A poke sensor holds a worker slot for its wait; that can be appropriate for a short, frequent check but can starve work when many long waits overlap. Reschedule releases the slot between polls but has polling and scheduling costs. A supported deferrable operator can wait through the triggerer without holding a worker slot, but requires a running triggerer and provider support. Measure wait duration and capacity, set a timeout, and make skip/failure behavior explicit.',
           },
           {
             q: 'Assuming catchup=False means old data will never be processed',
-            a: 'catchup=False only disables automatic backfill on unpause — it says nothing about whether historical data can be processed. Part 05\'s CLI backfill (airflow dags backfill --start-date ... --end-date ...) works regardless of the catchup setting; the two are independent controls, not the same thing.',
+            a: 'catchup=False controls automatic creation of missed scheduled runs; it does not prevent an explicit backfill or a repair workflow. In Airflow 3.4.1 the default deployment setting is catchup_by_default=False, but a DAG can override it. Use the pinned release\'s `airflow backfill create` command, specify its reprocessing behavior, and bound the workload.',
           },
           {
             q: 'Testing a DAG only by triggering it manually in the Airflow UI',
-            a: 'A manual trigger doesn\'t exercise scheduled-run behavior (logical_date, data_interval_start) the way a real scheduled run does, so a bug that only shows up through the logical_date calculation — like Part 02\'s datetime.now() mistake — passes a manual test and fails in production. Test with the actual context values a scheduled run would produce.',
+            a: 'A manual trigger does not necessarily have the same logical date or data interval as a scheduled run. The Airflow 3.4.1 timetable and trigger path define the context; a run-level conf value does not automatically replace the interval. Test scheduled and manual paths separately, assert the exact half-open extraction boundaries, and verify backfill behavior with the selected timetable.',
           },
           {
             q: 'Adding a new task to a DAG and assuming it just works without checking pool assignment',
-            a: 'A new extraction task that isn\'t assigned to source_db_pool competes for connections outside the pool\'s limit, defeating the entire point of Part 03\'s pool strategy. Every task that touches a shared, rate-limited resource needs an explicit pool assignment — it\'s not inherited automatically from similar tasks nearby.',
+            a: 'A task without the shared-resource pool is outside that pool\'s Airflow scheduling limit; pool assignment is not inherited from neighboring tasks. Assign every relevant task and size pool slots for task weights and executor capacity. A pool does not constrain other clients or guarantee a hard database connection count, so keep source-side limits too.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1091,29 +1362,29 @@ Use Sensors when: you need to check an external condition that is not controlled
 
         {[
           {
-            error: `Airflow scheduler fails to parse DAG file — ERROR: No module named 'pipeline.extract' — DAG disappears from the UI`,
-            cause: 'The DAG file imports from a pipeline package that is not installed in the Airflow scheduler\'s Python environment, or the package is installed but on a different Python path than the one the scheduler uses. When the scheduler cannot parse a DAG file, it marks that DAG as broken and it disappears from the UI. No DAG runs are created until the import error is fixed.',
-            fix: 'Install the pipeline package in the Airflow scheduler\'s environment: pip install -e /path/to/pipeline or add it to requirements.txt and redeploy. Verify: airflow dags list-import-errors shows the exact import error. For KubernetesExecutor: ensure the Docker image used by the scheduler contains the pipeline package. Test the import manually: python -c "from pipeline.extract import run_extraction" in the scheduler container. Add a CI check that runs this import test on every PR to catch import errors before deployment.',
+            error: `Airflow 3.4.1 DAG processor reports a broken DAG — ERROR: No module named 'pipeline.extract' — the DAG is unavailable`,
+            cause: 'The DAG bundle or the DAG-processor environment cannot import a package used at DAG-parse time. A separate worker image may also lack a package imported only when a task runs. Airflow 3 separates DAG parsing, scheduler, API server, and task execution; installing a dependency in only one component can leave another component unable to parse or execute the DAG.',
+            fix: 'Identify whether the traceback came from the DAG processor or a task worker. Pin and install parse-time dependencies in the DAG-processor environment, and task-time dependencies in the worker image/environment; keep both compatible with the Airflow core and provider constraints. Verify DAG import errors with the CLI/UI supported by the pinned release, then run a parser/serialization check in CI and a task import test in the actual worker image. Do not assume the scheduler container is the parser or worker in every Airflow 3 deployment.',
           },
           {
             error: `All Sensor tasks stuck in 'running' state for hours — Airflow UI shows 100 running tasks, workers are busy but no data is being processed`,
-            cause: 'Sensors are configured with mode="poke" (the default). Each poke sensor holds an Airflow worker slot for its entire waiting period. With 100 sensors each waiting for a file, 100 worker slots are consumed by tasks that are just sleeping. No slots remain for actual data processing tasks. The sensors are "running" in the sense that they occupy a slot, but they are just sleeping between polls.',
-            fix: 'Change all sensors to mode="reschedule": the sensor releases its worker slot between polls and reschedules itself. This allows worker slots to be used by real processing tasks between sensor polls. Update every sensor: FileSensor(..., mode="reschedule"), S3KeySensor(..., mode="reschedule"), ExternalTaskSensor(..., mode="reschedule"). As a rule, any sensor that might wait more than 30 seconds should use mode="reschedule". After the fix, sensors use zero worker slots between polls.',
+            cause: 'Many long-running sensors are using poke mode, so each holds a worker slot while idle. The impact depends on executor, pool, task concurrency, and how many waits overlap; 100 waits do not imply that every cluster has exactly 100 workers or that the scheduler has no other capacity.',
+            fix: 'For waits that do not need second-level polling, consider reschedule mode to release the worker slot between checks. If the installed provider offers a deferrable implementation and a triggerer is running, compare that option as well. Keep poke mode for short, frequent checks when its latency/cost trade-off is justified. Configure a timeout, monitor triggerer/worker capacity, and do not treat a soft-failed skip as successful data readiness.',
           },
           {
-            error: `Backfill creates duplicate data — the same rows appear twice in silver.orders after running airflow dags backfill for 30 days`,
+            error: `A historical backfill duplicates rows in silver.orders after replaying previously processed intervals`,
             cause: 'The pipeline uses plain INSERT without ON CONFLICT handling. The 30 days of data were already loaded by the original scheduled runs. The backfill re-ran the pipeline for each of those 30 days and inserted all rows again. No unique constraint on order_id means no conflict was detected — all rows were inserted a second time.',
-            fix: 'The pipeline must be idempotent before backfills can be run safely. Fix the INSERT to use ON CONFLICT (order_id) DO UPDATE. Add a UNIQUE constraint on order_id. After these changes, a backfill for already-processed dates will upsert rows to their correct current values rather than creating duplicates. For the immediate cleanup: DELETE FROM silver.orders WHERE ctid NOT IN (SELECT MIN(ctid) FROM silver.orders GROUP BY order_id). Test idempotency before the next backfill: run the pipeline for one date twice and verify the row count is unchanged.',
+            fix: 'Stop or coordinate writers and preserve a recoverable snapshot before repair. Define the canonical row using an authoritative source version and business tie-breaker; do not select duplicates by physical row location or run a generic DELETE. Build a deduplicated staging replacement, reconcile counts and financial totals, review affected keys, and publish it transactionally or with the target table format\'s commit mechanism. Then enforce the target platform\'s actual key semantics and use a version-guarded idempotent merge. In Airflow 3.4.1, select backfill reprocessing behavior explicitly with `airflow backfill create`; test the exact target statement and repeat run.',
           },
           {
             error: `DAG catchup=True creates hundreds of DagRuns when unpaused after a 2-week vacation — scheduler overwhelmed, other DAGs delayed`,
-            cause: 'The DAG has catchup=True (or relies on the default, which is True in some Airflow versions). When the DAG is unpaused after being paused for 14 days, Airflow immediately creates DagRuns for every missed schedule interval — for a DAG running every 15 minutes, this is 14 × 24 × 4 = 1,344 DagRuns. The scheduler and workers are overwhelmed creating and processing 1,344 concurrent runs, starving other DAGs of resources.',
-            fix: 'Set catchup=False on all production DAGs unless backfill behavior is explicitly needed: DAG(catchup=False, ...). If the 14 days of backlogged data genuinely needs to be processed, do it deliberately with a rate-limited backfill: airflow dags backfill --max-active-runs 3 --start-date ... --end-date ..., which processes 3 days at a time rather than all 1,344 simultaneously. Going forward: audit all DAGs for catchup settings during deployment review.',
+            cause: 'If the DAG has catchup=True, a 15-minute UTC schedule can represent 14 × 24 × 4 = 1,344 missed scheduled times. Airflow may create runs for those times, but that arithmetic is not a promise that 1,344 tasks run concurrently. Actual scheduling and execution are bounded by Airflow configuration, task/DAG limits, pools, executor capacity, existing run state, and source-system limits. In Airflow 3.4.1, the deployment default scheduler.catchup_by_default is False; a DAG can explicitly override it.',
+            fix: 'Decide whether missed intervals should be created automatically and set `catchup` explicitly on the DAG. If history must be repaired, use Airflow 3.4.1 `airflow backfill create` with a reviewed date range, reprocessing policy, and backfill `--max-active-runs`; remember that this limit is independent of the DAG-level limit. Coordinate pools, source quotas, scheduled work, publication, and downstream DAGs. Monitor the actual queue rather than assuming all missed runs start at once.',
           },
           {
             error: `A task pushing a large object to XCom — a serialized pandas DataFrame, a big list of dicts, a large query result set — either fails outright or silently bloats the metadata database and slows every task that reads XCom`,
-            cause: 'XCom is stored as a row in the Airflow metadata database, not a general-purpose message bus. The size limit that actually gets enforced is backend-dependent — roughly 64 KB on MySQL, about 1 GB on PostgreSQL, about 2 GB on SQLite — so whether a large push fails outright or just succeeds while bloating the metadata DB depends on which backend is running underneath. Airflow\'s own guidance is to treat XCom as being for values in the tens of KB, well below any of those limits, precisely because a DataFrame-sized value causes real problems (DB bloat, slow reads, memory pressure on the scheduler/webserver) long before it hits a hard wall.',
-            fix: 'Never pass large data through XCom, regardless of what your specific backend would technically allow. Pass a reference instead: write the large data to S3 or a database, then push the path or identifier to XCom: xcom_push(key="output_path", value="s3://bucket/tmp/run-abc123/result.parquet"). Downstream tasks read the path from XCom and load the data themselves. If you have a legitimate need for larger XCom values, configure a custom XCom backend (AIRFLOW__CORE__XCOM_BACKEND) that stores the payload in S3 and keeps only a reference in the metadata database.',
+            cause: 'The default XCom backend stores serialized values in the Airflow metadata database. XCom is designed for small inter-task values, not a data-transfer channel. A large payload may fail serialization/storage or increase database and task-read costs; exact behavior depends on the backend, provider, and configuration. Airflow also supports object-storage XCom backends, which still require access, retention, and cleanup policies.',
+            fix: 'Write large data to governed durable storage and pass a small versioned URI or manifest reference through XCom. Include the run/partition identity and a checksum or row-count contract when useful; ensure downstream tasks can read the object and that cleanup respects retention. Use an object-storage XCom backend only when its lifecycle and access semantics fit the use case. Do not cite database-specific byte ceilings as an Airflow-wide limit.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1167,20 +1438,33 @@ Backfill parameters:
           <p>Use a shared writer policy covering both scheduled and manual work. Build isolated staging outputs, validate them and publish through one coordinator or optimistic table commit. Give each run a manifest and reject stale publication when a newer authorized version already exists. A dependency on a task reporting success is useful only if that task also verifies its promised data contract.</p>
           <p>Assessment: simulate an upstream failure, a skipped optional task and a retry after output commit. Check downstream trigger rules deliberately. Backfill every missing required interval rather than blindly skipping runs because an earlier one is still active.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html">Airflow DAG runs and intervals</a>.</p>
+        <p>Reference: <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/dag-run.html">Airflow 3.4.1 DAG runs and intervals</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginBottom: 48 }}>
+        <SectionTag text="// Official References" />
+        <SectionTitle>Apache Airflow 3.4.1 documentation</SectionTitle>
+        <ul style={{ color: 'var(--muted)', lineHeight: 1.9, paddingLeft: 24 }}>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/overview.html">Architecture overview</a> — DAG processor, scheduler, executor, API server, metadata database, and deployment shapes.</li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/timetable.html">Timetables</a> and <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/dag-run.html">DAG runs and data intervals</a>.</li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/backfill.html">Backfills</a> and the <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/cli-and-env-variables-ref.html">CLI reference</a> for the pinned release.</li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/assets.html">Assets</a> and <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/sensors.html">Sensors</a>.</li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/authoring-and-scheduling/dynamic-task-mapping.html">Dynamic task mapping</a> and <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/xcoms.html">XComs</a>.</li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/deadline-alerts.html">Deadline Alerts</a> and the <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/sla-to-deadlines.html">SLA-to-deadlines migration guide</a>.</li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'An orchestrator is not a fancy cron job. Cron tells you when to run. Airflow tells you what to run, in what order, on what conditions, with what resource limits, with what retry policy, and what to do when it fails. For multiple interdependent pipelines with shared resources and SLAs, an orchestrator is necessary.',
-        'Airflow has five components: Webserver (UI, reads from metadata DB), Scheduler (creates DagRuns, queues tasks, continuously runs), Executor (dispatches tasks to workers), Metadata Database (single source of truth — PostgreSQL), Workers (actually run task code). The scheduler and workers must both be able to read DAG files.',
-        'The Airflow logical_date (execution_date) is the start of the data interval being processed, not when the run actually executed. A daily DAG at 06:00 UTC on March 17 has a logical_date of March 16 — it processes March 16 data. Always use context["data_interval_start"] in pipeline code, never datetime.now(). This makes every pipeline correctly backfillable.',
-        'Always set catchup=False on production DAGs unless backfill is explicitly needed. catchup=True can create hundreds or thousands of DagRuns when a DAG is unpaused after a pause. Use max_active_runs=1 to prevent concurrent runs of the same DAG.',
-        'Pools limit concurrent resource usage per resource type. Create pools for: source database connections (limit 5), Snowflake warehouse queries (limit 8), external API calls (limit 3). Assign tasks to pools with pool="pool_name". Without pools, parallel tasks can exhaust shared resources and all fail together.',
-        'Sensors must use mode="reschedule" for any wait longer than a few seconds. mode="poke" holds a worker slot continuously — 100 poke sensors = 100 workers blocked sleeping. mode="reschedule" releases the slot between polls. This is one of the most common Airflow performance mistakes in production.',
-        'Asset scheduling (Airflow 3; called Dataset scheduling in 2.4–2.10) is the modern way to express cross-DAG dependencies declaratively. Producer tasks declare outlets=[Asset("s3://bucket/table")]. Consumer DAGs declare schedule=[Asset(...)]. Airflow triggers the consumer when producers update the dataset. Prefer this over ExternalTaskSensor for data-driven dependencies.',
-        'Dynamic task mapping generates tasks at runtime from a list. @task.process_store.expand(store_id=stores) creates one task instance per store with independent logs, retries, and status. Use for processing N entities in parallel when N is data-driven. Avoid for N > 1,000 (scheduler performance impact).',
-        'XCom is for small values only — Airflow\'s guidance is roughly tens of KB as a practical ceiling, well below the actual backend-enforced limit (which varies: ~64 KB on MySQL, ~1 GB on PostgreSQL, ~2 GB on SQLite). Use it for run IDs, row counts, file paths, status flags — never DataFrames, query results, or large JSON. Push an S3 path and have the downstream task load the data from that path. Monitor the xcom table size for high-frequency pipelines.',
-        'Airflow is dominant and must be known deeply. Prefect is Pythonic and easier for local development. Dagster is asset-centric and has strong data lineage — aligns well with the dbt+ELT pattern. For interviews: know Airflow thoroughly, know Prefect/Dagster conceptually, have an opinion on trade-offs.',
+        'An orchestrator adds durable run/task state, dependency evaluation, retries, concurrency controls, recovery, and operational visibility around work. Cron can be sufficient for a small independent job; choose an orchestrator when workflow dependencies, recovery requirements, team operations, and service objectives justify its deployment and maintenance cost.',
+        'Airflow 3.4.1 has a required standalone DAG processor that parses DAG bundles, a scheduler that creates runs and submits eligible tasks through its configured executor, an API server for the UI/API, and a metadata database for orchestration state. Worker processes/pods and a triggerer depend on the selected executor and operators; Airflow 2.x has a different architecture. Do not teach one universal five-service topology.',
+        'A timetable determines scheduled run times, logical dates, and data intervals. In Airflow 3.4.1 a bare cron schedule defaults to CronTriggerTimetable and can produce a zero-width interval; an explicit CronDataIntervalTimetable represents completed windows. Use data_interval_start/end as the extraction contract, and validate manual-run configuration instead of inferring a business date from logical_date.',
+        'Catchup controls creation of missed scheduled runs; it is not the same as an explicit backfill. Set catchup and DAG concurrency deliberately for the workload. Airflow 3.4.1 defaults scheduler.catchup_by_default to False, while a DAG can override it; pools, task limits, executor capacity, and source quotas also constrain actual work.',
+        'Pools allocate scheduler slots to tasks assigned to a named shared-resource pool. Size them from the protected workload and assign every relevant task. A pool is not a database-enforced connection cap: other clients remain outside it, tasks can consume multiple slots, and deferred-task pool behavior is configurable.',
+        'Choose sensor waiting behavior from expected latency, polling cost, worker capacity, and provider support. Poke holds a worker slot while waiting; reschedule releases it between polls; a deferrable sensor uses a triggerer when that operator supports deferral. soft_fail=True can turn timeout into SKIPPED, so check downstream trigger rules and publication gates.',
+        'Airflow 3 Assets (called Datasets in Airflow 2.4–2.10) express logical data dependencies. A successful producer task can emit an update event, but the event does not itself prove a data-quality contract; multiple required assets and coalesced events also affect consumer scheduling. Use a sensor for external conditions or task-state dependencies that an Asset does not represent.',
+        'Dynamic task mapping creates separately tracked task instances from runtime output, unlike a loop inside one task. Airflow 3.4.1 max_map_length defaults to 1,024, but safe scale depends on scheduler, metadata database, executor, pools, and payload size. Return bounded identifiers, chunk large inputs, and benchmark the deployed system rather than applying a universal 1,000-task cutoff.',
+        'XCom is designed for small serializable values, not dataframes or bulk query results. Airflow supports object-storage XCom backends, but no universal byte ceiling applies across deployments. Prefer a durable, permissioned, versioned data object or table plus a small URI/manifest/checksum, and define cleanup for external payloads.',
+        'Compare Airflow, Prefect, Dagster, and simpler schedulers against the team’s workflow model, asset/lineage needs, integrations, deployment skills, reliability requirements, and operating cost. Product capabilities change; pin and test the chosen versions rather than repeating market-share or tool-superiority claims.',
       ]} />
 
 
