@@ -846,11 +846,11 @@ ORDER BY revenue DESC;`,
   },
 
   [`${E}/lakehouse-architecture`]: {
-    answer: 'A lakehouse puts warehouse features on top of a data lake: open table formats (Delta Lake, Apache Iceberg, Apache Hudi) add ACID commits, schema enforcement, time travel and fast metadata to Parquet files on object storage, and many engines (Spark, Trino, Snowflake) can query the same tables.',
+    answer: 'A lakehouse combines object storage, table-format metadata, catalogs/governance, and compute engines. ACID and interoperability depend on storage configuration, table features, and compatible readers and writers.',
     points: [
-      'One copy of data serves BI and ML, instead of a lake plus a warehouse.',
-      'A transaction log commit makes new files visible atomically.',
-      'Time travel reads a table as it was at an earlier version.',
+      'Compatible engines can share governed tables, but some workloads still need copies or materializations.',
+      'Delta commits rely on a supported storage-specific coordination path; table commits do not deduplicate business events.',
+      'Time travel needs retained metadata and data files; VACUUM and log cleanup are separate.',
     ],
     example: {
       label: 'Delta Lake: write, then read an older version',
@@ -864,10 +864,10 @@ yesterday = (spark.read.format("delta")
       static: true,
     },
     check: {
-      question: 'How does Delta Lake make a write atomic on S3?',
-      options: ['It locks the bucket', 'New files become visible only when a single log entry commits them', 'It writes one huge file', 'S3 is transactional by itself'],
+      question: 'What must Delta Lake storage coordination provide for safe transactional writes?',
+      options: ['Any successful S3 PUT is sufficient', 'A supported commit path with atomic visibility, mutual exclusion, and consistent listing', 'All writers must use the same table path', 'S3 bucket versioning makes writes transactional'],
       answer: 1,
-      explanation: 'Readers follow the transaction log; until the commit entry exists, the new files are ignored.',
+      explanation: 'Delta relies on a compatible LogStore/commit implementation and storage guarantees. S3 multi-cluster writes require the documented coordination configuration.',
     },
   },
 

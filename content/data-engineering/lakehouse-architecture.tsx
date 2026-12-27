@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Lakehouse Architecture — Data Engineering | Chaduvuko',
   description:
-    'How the lakehouse converges the data lake and data warehouse — what it solves, how open table formats enable it, the ACID implementation, Unity Catalog, Apache Iceberg in practice, and when a lakehouse is the right choice.',
+    'How lakehouse architectures combine object storage, table formats, catalogs, governance, and compute; explore transaction and interoperability trade-offs, Unity Catalog, Iceberg, and workload-led selection.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function LakehouseArchitectureModule() {
   return (
     <LearnLayout
       title="Lakehouse Architecture"
-      description="How the lakehouse converges lake and warehouse, open table format mechanics, ACID on object storage, Unity Catalog, Iceberg in practice, and when to choose it."
+      description="How lakehouse architectures combine object storage, table formats, catalogs, governance, and compute, with transaction trade-offs, interoperability limits, and workload-led selection."
       section="Data Engineering — Lesson 35"
       readTime="60 min"
     >
@@ -180,22 +180,26 @@ export default function LakehouseArchitectureModule() {
       {/* ── Part 01 — The Problem the Lakehouse Solves ────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 01 — The Problem That Created the Lakehouse" />
-        <SectionTitle>Why Two Systems Were Worse Than One</SectionTitle>
+        <SectionTitle>Why Some Teams Ran Two Systems—and Their Trade-offs</SectionTitle>
 
         <Para>
-          Before the lakehouse, every serious data platform maintained two
-          separate systems: a data lake for raw storage, ML training data, and
-          large-scale batch processing, and a data warehouse for structured SQL
-          analytics served to BI tools. This two-system architecture was expensive,
-          inconsistent, and operationally complex in ways that compounded over time.
+          Many organisations have combined a data lake for files, machine-learning
+          inputs, or large-scale processing with a separate warehouse for managed
+          SQL analytics. That is one common architecture, not a requirement for
+          every platform: some teams use a warehouse alone, a lake with query
+          engines, or other managed services. A second serving copy can add storage,
+          transfer, pipeline, freshness, and reconciliation work, but the actual
+          cost and operational burden depend on the workload and the systems used.
         </Para>
 
         <Para>
-          The lakehouse is the architectural answer: a single storage layer with
-          open table formats that adds warehouse-quality features — ACID
-          transactions, schema enforcement, row-level updates, time travel —
-          directly to the lake. One system. One copy of the data. Every engine
-          that supports the open format can query it.
+          A lakehouse is one architectural approach: object storage is paired with
+          a transactional table format, catalog/governance services, and compute
+          engines. Supported combinations can provide features such as atomic table
+          commits, schema rules, deletes, and historical snapshots over files.
+          This can let several consumers share a table, but it does not guarantee
+          one physical copy, identical behavior across engines, or that a separate
+          warehouse will no longer be useful.
         </Para>
 
         <HighlightBox>
@@ -203,34 +207,34 @@ export default function LakehouseArchitectureModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 16,
           }}>
-            The two-system problem — what it cost
+            Illustrative two-system symptoms — measure them in your own platform
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
             {[
               {
                 problem: 'Data duplication',
                 color: '#ff4757',
-                detail: 'The same data existed twice — once in the lake (raw/Silver), once in the warehouse (for analytics). Double storage cost. Double pipeline maintenance. Two versions of the truth to reconcile.',
+                detail: 'When both systems keep serving copies of the same data — for example, lake raw/Silver and warehouse analytics tables — storage and pipeline work can be duplicated. Separately maintained versions then need reconciliation.',
               },
               {
                 problem: 'ETL pipeline between systems',
                 color: '#f97316',
-                detail: 'A pipeline moved data from lake to warehouse daily. This pipeline had its own failure modes, its own schedule, its own lag. Analysts waited 8 hours for yesterday\'s data.',
+                detail: 'A scheduled lake-to-warehouse pipeline adds its own failure modes, schedule, and lag. An 8-hour wait is an illustrative freshness measurement, not a default for every platform.',
               },
               {
                 problem: 'Schema inconsistency',
                 color: '#facc15',
-                detail: 'Lake had the raw schema. Warehouse had a different transformed schema. When source systems changed, both needed updating independently — and got out of sync.',
+                detail: 'The lake may retain a source-oriented schema while the warehouse exposes a transformed one. When both representations are independently maintained, source changes can require coordinated updates and validation.',
               },
               {
                 problem: 'ML and analytics separated',
                 color: '#7b61ff',
-                detail: 'ML engineers read from the lake (Spark, Python). Analysts queried the warehouse (SQL). Two teams, two systems, no shared data layer. Feature engineering done twice.',
+                detail: 'Some teams use the lake for Spark/Python ML and a warehouse for SQL analytics. Without shared contracts or reusable transformations, feature engineering and metric definitions can diverge.',
               },
               {
                 problem: 'Governance complexity',
                 color: '#4285f4',
-                detail: 'Access control, lineage, and data quality had to be managed separately in two systems. PII masked in the warehouse but exposed in the lake. Lineage broken at the lake-to-warehouse boundary.',
+                detail: 'When governance is configured separately, access control, lineage, and data-quality evidence can diverge across systems. For example, PII protections or lineage capture may not be equivalent on both sides of a lake-to-warehouse boundary.',
               },
             ].map((item) => (
               <div key={item.problem} style={{
@@ -248,19 +252,21 @@ export default function LakehouseArchitectureModule() {
         </HighlightBox>
 
         <Callout type="info">
-          The lakehouse does not eliminate the warehouse entirely for every
-          organisation. Snowflake, BigQuery, and Redshift remain excellent choices
-          for structured SQL analytics at scale. The lakehouse is most compelling
-          when an organisation needs ML and analytics on the same data, wants
-          to avoid double storage costs, or is building a new platform without an
-          existing warehouse investment to protect.
+          A lakehouse does not eliminate the need for a managed warehouse in every
+          organisation. Services such as Snowflake, BigQuery, and Redshift continue
+          to be options for structured SQL analytics. A lakehouse may be useful when
+          measured requirements justify sharing governed tables across analytics,
+          machine learning, and multiple engines. Compare the whole design—including
+          storage, compute, transfer, operations, security, and existing commitments—
+          rather than assuming that either architecture is cheaper or simpler.
         </Callout>
 
         <TryThis>
           Think of a platform you know that runs both a warehouse and a lake.
-          Ask: is there an ETL job copying data between them right now, and how
-          stale does that make the warehouse copy? That staleness number is
-          exactly what Part 09&rsquo;s migration case study measures and eliminates.
+          Ask whether a pipeline copies data between them, how freshness is measured,
+          and which consumers need each copy. Part 09 uses a clearly labeled
+          synthetic scenario to examine those questions; sharing a lakehouse table
+          can reduce one copy path, but does not by itself eliminate all staleness.
         </TryThis>
       </section>
 
@@ -328,17 +334,17 @@ Test the exact versions and workflows you need before claiming interchangeabilit
           ]}
           keys={['prop', 'lake', 'warehouse', 'lakehouse']}
           rows={[
-            { prop: 'Storage cost', lake: 'Very low (S3)', warehouse: 'Higher (managed)', lakehouse: 'Very low (S3)' },
-            { prop: 'ACID transactions', lake: 'No', warehouse: 'Yes', lakehouse: 'Yes (via open table format)' },
-            { prop: 'Row-level updates', lake: 'No (partition overwrite)', warehouse: 'Yes', lakehouse: 'Yes (MERGE, UPDATE, DELETE)' },
-            { prop: 'SQL analytics', lake: 'Depends on query engine', warehouse: 'Depends on service and workload', lakehouse: 'Depends on engine and table features' },
-            { prop: 'ML training', lake: 'Depends on available compute', warehouse: 'Depends on service and connectors', lakehouse: 'Use only with tested engine support' },
-            { prop: 'Streaming ingestion', lake: 'Yes (Spark Streaming)', warehouse: 'Limited', lakehouse: 'Yes (Spark Streaming → same tables)' },
-            { prop: 'Schema enforcement', lake: 'No (schema-on-read)', warehouse: 'Yes (schema-on-write)', lakehouse: 'Yes (enforced at commit time)' },
-            { prop: 'Time travel', lake: 'No (plain Parquet)', warehouse: 'Limited', lakehouse: 'Yes (transaction log versions)' },
-            { prop: 'Open format', lake: 'Yes (Parquet)', warehouse: 'No (proprietary)', lakehouse: 'Yes (Parquet + open table format)' },
+            { prop: 'Storage cost', lake: 'Provider, storage class, access, and lifecycle dependent', warehouse: 'Service, storage, and contract dependent', lakehouse: 'Storage plus table, catalog, and compute costs' },
+            { prop: 'ACID transactions', lake: 'Plain files alone do not provide table transactions', warehouse: 'Service-specific guarantees and scope', lakehouse: 'Supported operations depend on format, engine, catalog, and storage' },
+            { prop: 'Row-level updates', lake: 'Requires a table/compute layer or rewriting files', warehouse: 'Service-specific SQL capabilities', lakehouse: 'Depends on format, enabled features, and engine support' },
+            { prop: 'SQL analytics', lake: 'Depends on query engine and file/table layout', warehouse: 'Depends on service and workload', lakehouse: 'Depends on engine, table features, and workload' },
+            { prop: 'ML training', lake: 'Depends on available compute and data access', warehouse: 'Depends on service and connectors', lakehouse: 'Test the selected engine, format, permissions, and features' },
+            { prop: 'Streaming ingestion', lake: 'Depends on ingestion and table services', warehouse: 'Service and ingestion-path dependent', lakehouse: 'Possible when the streaming engine supports the table and sink' },
+            { prop: 'Schema enforcement', lake: 'Plain files do not enforce a table schema', warehouse: 'Service-specific write rules', lakehouse: 'Depends on format, writer, and configured validation' },
+            { prop: 'Time travel', lake: 'Plain files alone have no table history', warehouse: 'Service-specific historical query/restore features', lakehouse: 'Snapshots/logs and retention are format- and engine-dependent' },
+            { prop: 'Open format', lake: 'May use open file formats such as Parquet', warehouse: 'Managed storage and external-table options vary', lakehouse: 'Open table formats do not make all integrations interchangeable' },
             { prop: 'Portability', lake: 'Depends on file formats and catalog', warehouse: 'Depends on APIs and proprietary features', lakehouse: 'Depends on format, catalog, engines, and governance' },
-            { prop: 'Data duplication', lake: 'May be one or more copies', warehouse: 'May coexist with a lake copy', lakehouse: 'Can share tables when consumers and engines support them' },
+            { prop: 'Data duplication', lake: 'May be one or more copies', warehouse: 'May coexist with a lake copy', lakehouse: 'Can share compatible tables; pipelines and copies may still be needed' },
             { prop: 'Governance', lake: 'Catalog and access-control dependent', warehouse: 'Service-specific capabilities', lakehouse: 'Catalog and engine capabilities vary' },
           ]}
         />
@@ -352,12 +358,13 @@ Test the exact versions and workflows you need before claiming interchangeabilit
         <SectionTitle>How Open Table Formats Implement ACID on Object Storage</SectionTitle>
 
         <Para>
-          S3 is not a database. It has no transaction coordinator, no locking,
-          no concept of &ldquo;uncommitted writes.&rdquo; Two concurrent writers can overwrite
-          each other&rsquo;s files silently. Object storage&rsquo;s atomicity guarantee is only
-          at the level of a single object PUT. Getting ACID semantics on top of
-          this requires careful protocol design — which is exactly what Delta Lake,
-          Iceberg, and Hudi implement.
+          Object storage exposes object operations, not a general transaction that
+          atomically changes many data files and a table catalog together. Its
+          consistency and conditional-write guarantees vary by provider and API.
+          Table formats add commit protocols, but those guarantees also depend on
+          a compatible storage connector, catalog, and engine configuration. A
+          successful object PUT alone is not proof that concurrent table commits
+          are safe; validate the supported deployment combination.
         </Para>
 
         <SubSubTitle>Atomicity and consistency — the commit protocol</SubSubTitle>
@@ -368,41 +375,53 @@ The log determines which files are part of the current table version.
 
 ATOMICITY (all or nothing):
   Writer's steps:
-    1. Write new Parquet files to the table directory (side effect-free)
-       These files EXIST on S3 but are INVISIBLE to readers — not in the log yet
-    2. Write a new commit entry to _delta_log/000...042.json
-       This is a SINGLE S3 PUT — an atomic operation
-  If step 1 fails: no log entry written → files invisible → table unchanged
-  If step 2 fails: log entry not written → files invisible → table unchanged
-  If step 2 succeeds: both files visible simultaneously → atomic commit ✓
+    1. Write new data files to the table's storage location.
+       They may exist as objects, but a table-aware reader does not include
+       them in a snapshot until a valid table commit references them.
+    2. Commit the versioned actions that add the new files and remove old files.
+       Delta uses a LogStore/storage-specific commit path to provide the
+       required atomic visibility, mutual exclusion, and listing guarantees.
+  If data-file writing fails: no complete table commit references those files.
+  If the table commit fails: readers continue to use the prior committed version.
+  If the commit succeeds: readers can see the new table snapshot atomically.
+  Direct object-store readers that bypass the table protocol can see orphan files.
 
 CONSISTENCY (schema enforced at every commit):
-  Before writing the log entry, Delta checks the new data's schema is
-  compatible with the table schema, types match (or evolution is explicitly
-  allowed), and required columns are not missing.
-  If the check fails: log entry rejected → no data written → consistent ✓`}</CodeBox>
+  Delta validates writes against the table schema and enabled evolution rules.
+  The exact checks and options depend on the writer/runtime and table features.
+  A failed validation does not make the attempted data part of a committed
+  table snapshot; previously committed data files may still need cleanup.
+  A valid schema is only one consistency invariant—business constraints and
+  cross-table rules require their own checks.`}</CodeBox>
 
         <SubSubTitle>Isolation and durability</SubSubTitle>
 
-        <CodeBox label="Optimistic concurrency control, and why committed data survives failures">{`ISOLATION (concurrent writers do not corrupt each other):
-  Delta uses optimistic concurrency control:
-    Writer A reads current table version: v41
-    Writer B reads current table version: v41
-    Writer A writes Parquet files, attempts to commit log entry v42
-    Writer B writes Parquet files, attempts to commit log entry v42
-    → S3 atomic PUT: only one can succeed (Delta uses conditional PUT or
-      atomic rename strategies, depending on the storage backend)
-    Writer A succeeds → table is now v42
-    Writer B detects conflict (log entry v42 already exists):
-      → If appending non-overlapping partitions: REBASE and commit as v43
-      → If touching overlapping partitions: ABORT and retry
-  Result: only valid committed states are visible → isolation ✓
+        <CodeBox label="Optimistic concurrency control, and why committed data survives failures">{`        ISOLATION (concurrent writers do not corrupt each other):
+          Delta validates staged writes against the current table version and the
+          operations' read/write sets. For example:
+
+            Two insert-only APPEND operations prepare new files from independent input.
+            Delta documents INSERT + INSERT as a pair that cannot conflict; on a
+            supported storage configuration, both may commit in sequence as v42 and v43.
+            This does not deduplicate repeated business keys in the two inputs.
+
+            A different transaction reads files in partition P while another operation
+            adds files to P. The first transaction can fail with ConcurrentAppendException
+            because the added files affect its read set. Other conflicts depend on the
+            operations' read/write sets and the selected table features.
+
+          Recovery: re-read/validate against the latest committed snapshot, then retry
+          only if the operation's assumptions still hold. Do not blindly resubmit stale
+          results or assume every engine automatically rebases a transaction.
+          The LogStore and storage configuration must also support concurrent commits.
 
 DURABILITY (committed data survives failures):
-  S3 has 99.999999999% (11 nines) durability for stored objects. Once the
-  log entry is committed, the data is durable. Log entries are immutable —
-  once written, never modified. Recovery after failure: read the log from
-  the beginning (or last checkpoint) to reconstruct the current table state ✓`}</CodeBox>
+  AWS documents 99.999999999% designed durability for specified S3 storage
+  classes; this is provider- and service-specific, not a general object-store
+  property or a substitute for backup, recovery testing, or retention controls.
+  A table's committed snapshot is reconstructed using its log/metadata and
+  checkpoints. Object retention, versioning, deletion, and recovery procedures
+  remain deployment responsibilities.`}</CodeBox>
 
         <SubSubTitle>Iceberg&rsquo;s approach — a metadata tree instead of a sequential log</SubSubTitle>
 
@@ -419,13 +438,16 @@ COMMIT PROTOCOL:
   1. Write new data files (Parquet) — invisible until committed
   2. Write new manifest file listing new data files
   3. Write new manifest list referencing new manifest
-  4. Atomically swap the metadata file pointer: v1.metadata.json → v2.metadata.json
-     (catalog-level atomic pointer swap — varies by catalog implementation)
+  4. Ask the configured catalog to commit the new metadata location using the
+     catalog's supported atomic commit operation.
+     (The exact mechanism and guarantees depend on catalog and storage support.)
   5. If pointer swap succeeds: new snapshot is current state ✓
 
-KEY DIFFERENCE FROM DELTA: Iceberg's tree of metadata objects (not a
-sequential log) enables better performance for very large tables (millions
-of files) — reading the manifest list is O(1) rather than scanning the full log.`}</CodeBox>
+METADATA PLANNING: Iceberg snapshots reference manifest lists and manifests;
+Delta uses a transaction log with checkpoints. Both use metadata and file
+statistics to plan reads. Planning cost depends on metadata size, pruning,
+checkpoint/manifest maintenance, catalog behavior, and engine implementation.
+Do not infer a universal performance winner from the metadata shape alone.`}</CodeBox>
 
         <SubTitle>Row-level deletes and updates — how MERGE works</SubTitle>
 
@@ -434,43 +456,49 @@ of files) — reading the manifest list is O(1) rather than scanning the full lo
           UPDATE and DELETE work by writing new files, not modifying existing ones.
         </Para>
 
-        <SubSubTitle>Copy-on-Write — the Delta Lake and Iceberg default</SubSubTitle>
+        <SubSubTitle>Copy-on-Write — one common update strategy</SubSubTitle>
 
-        <CodeBox label="An UPDATE, traced through Copy-on-Write">{`UPDATE silver.orders SET status = 'delivered'
+        <CodeBox label="An UPDATE, traced through a Copy-on-Write implementation">{`UPDATE silver.orders SET status = 'delivered'
 WHERE order_id = 9284751 AND order_date = '2026-03-17';
 
-Step 1: Read micro-partition containing order_id 9284751
-        (file: date=2026-03-17/part-00042.parquet)
+Step 1: Read the data file(s) containing order_id 9284751
+        (illustrative file: date=2026-03-17/part-00042.parquet)
 Step 2: Apply update in memory: status changed to 'delivered'
-Step 3: Write ENTIRE FILE with the update applied:
-        new file: date=2026-03-17/part-00043.parquet (full partition)
+Step 3: In a copy-on-write implementation, write replacement file(s)
+        containing the affected rows and the update.
 Step 4: Commit new log entry:
         REMOVE: date=2026-03-17/part-00042.parquet
         ADD:    date=2026-03-17/part-00043.parquet
 
-RESULT: the new snapshot shows part-00043 (updated), not part-00042 (old).
-Old file stays on S3 until VACUUM removes it (supports time travel).
+RESULT: a table-aware reader uses the files in the new committed snapshot.
+The old file may remain until retention and cleanup policies allow removal.
 
-CoW write amplification: 1 row updated in a 128 MB file → 128 MB rewritten.
-Expensive at write time for high-update-rate tables — but reads are fast
-(no merge needed at read time).`}</CodeBox>
+If one 128 MB file must be rewritten, this example writes about 128 MB to
+update one row. That is a workload illustration, not a fixed amplification
+ratio: file sizes, row-level features, data layout, and the chosen engine
+change the actual work. Copy-on-write can make reads simpler while increasing
+write work for updates; measure both paths before selecting a strategy.`}</CodeBox>
 
         <SubSubTitle>Merge-on-Read — cheap writes, more expensive reads</SubSubTitle>
 
-        <CodeBox label="The Hudi default, and an Iceberg option">{`Instead of rewriting the full file on every update:
-  Write a small "delete file" recording which rows are deleted
-  Write a small "position delete" or "equality delete" file
-  New data written as new small files
-On READ: the engine merges base files + delete files → current state
+        <CodeBox label="Merge-on-Read concepts and format-specific implementations">{`A merge-on-read design can record updates/deletes separately from base files.
+Depending on the format, this may use log files or position/equality delete
+files; new data may be written separately from existing base files.
 
-MoR write cost: cheap (write small delta files only)
-MoR read cost:  more expensive (must merge delete files on every read)
-Use MoR when: high write velocity, low read frequency (e.g. CDC ingestion)
-Use CoW when: high read frequency, moderate write rate (e.g. analytics tables)`}</CodeBox>
+On READ: a compatible engine combines the base data with applicable changes.
+Compaction may later materialize a new base-file layout.
+
+Trade-offs: writes can avoid immediately rewriting every affected base file,
+while reads or compaction may do more work. The actual write/read paths depend
+on the table format, configured table type, engine, and delete-file support.
+Apache Hudi exposes Copy-on-Write and Merge-on-Read table types. Iceberg
+supports delete files, with behavior depending on the reader and operation.
+Do not assume one CoW/MoR mode is the default for every Delta, Iceberg, or
+Hudi deployment. Benchmark representative writes, reads, and compaction.`}</CodeBox>
 
         <SubSubTitle>MERGE INTO — the SQL syntax for upserts</SubSubTitle>
 
-        <CodeBox label="A standard upsert, and how Delta Lake executes it under the hood">{`-- Snowflake / Databricks / BigQuery equivalent:
+        <CodeBox label="An illustrative Delta Lake MERGE; syntax and execution vary by engine">{`-- Example only: verify syntax and supported clauses for the target engine.
 MERGE INTO silver.orders AS target
 USING (
     SELECT order_id, status, amount, updated_at
@@ -484,12 +512,11 @@ WHEN NOT MATCHED
   THEN INSERT (order_id, status, amount, updated_at)
        VALUES (source.order_id, source.status, source.amount, source.updated_at);`}</CodeBox>
 
-        <Output>{`Delta Lake executes this as:
-1. Hash join target and source on order_id
-2. For matched rows where condition is true: mark old file for removal,
-   write updated rows to a new file (CoW)
-3. For unmatched rows: write new rows to a new file
-4. Commit: REMOVE old files, ADD new files in one atomic log entry`}</Output>
+        <Output>{`A MERGE evaluates the target/source match and commits table changes
+through the format and engine's transaction path. The physical plan may use
+different joins, file rewrites, deletion vectors, or other supported features.
+Validate source uniqueness and ordering first: a table format's atomic commit
+does not enforce business-key uniqueness or make an ambiguous source safe.`}</Output>
       </section>
 
       <Divider />
@@ -502,15 +529,16 @@ WHEN NOT MATCHED
         <Para>
           Time travel is the ability to query a table as it existed at a previous
           point in time or at a specific transaction version. It is one of the
-          most practically valuable features of the lakehouse — both for debugging
-          (&ldquo;what did the data look like before that pipeline bug?&rdquo;) and for
-          regulatory compliance (&ldquo;prove what we reported to the regulator on
-          March 17&rdquo;).
+          useful features for debugging (&ldquo;what did the table contain before that
+          pipeline change?&rdquo;) and reproducible analysis. Historical queries only
+          work while the required table metadata and data files remain available.
+          Time travel alone does not prove what an organisation reported, provide
+          an immutable audit archive, or satisfy a regulatory retention requirement.
         </Para>
 
         <SubSubTitle>Delta Lake syntax</SubSubTitle>
 
-        <CodeBox label="Version and timestamp queries, plus the Spark API and history">{`-- Query table at a specific version number:
+        <CodeBox label="Delta Lake/Spark examples; confirm syntax for the selected engine and version">{`-- Query table at a specific version number:
 SELECT * FROM silver.orders VERSION AS OF 41;
 
 -- Query table at a specific timestamp:
@@ -533,7 +561,7 @@ RESTORE TABLE silver.orders TO VERSION AS OF 41;`}</CodeBox>
 
         <SubSubTitle>Iceberg syntax, and retention configuration</SubSubTitle>
 
-        <CodeBox label="Iceberg's snapshot-based time travel, and how long history is kept">{`-- Query at snapshot ID:
+        <CodeBox label="Iceberg snapshot examples; SQL procedures vary by catalog and engine">{`-- Query at snapshot ID:
 SELECT * FROM silver.orders FOR SYSTEM_VERSION AS OF 5765671814693002000;
 -- Query at timestamp:
 SELECT * FROM silver.orders FOR SYSTEM_TIME AS OF '2026-03-16 23:59:59';
@@ -542,13 +570,23 @@ SELECT * FROM silver.orders.snapshots;
 -- Rollback to snapshot:
 CALL system.rollback_to_snapshot('freshcart.silver.orders', 5765671814693002000);
 
-TIME TRAVEL RETENTION (Delta Lake):
-  delta.logRetentionDuration (default 30 days) and
-  delta.deletedFileRetentionDuration (default 7 days) control the window.
-  VACUUM removes files older than the retention window.
-  SET TBLPROPERTIES (delta.logRetentionDuration = 'interval 90 days')
-  CAUTION: longer retention = more storage cost. Valuable for GDPR/audit,
-  expensive for high-write tables.`}</CodeBox>
+DELTA RETENTION (defaults documented by Delta Lake; verify the deployed version):
+  delta.deletedFileRetentionDuration (commonly 7 days) controls the minimum
+  age of unreferenced data files before VACUUM can remove them.
+  delta.logRetentionDuration (commonly 30 days) controls transaction-log
+  cleanup; log cleanup is separate from VACUUM.
+
+  ALTER TABLE silver.orders SET TBLPROPERTIES (
+    delta.deletedFileRetentionDuration = 'interval 30 days',
+    delta.logRetentionDuration = 'interval 90 days'
+  );
+
+  Time travel requires both the relevant history/metadata and data files.
+  VACUUM removes eligible unreferenced data files; it does not delete log
+  files. CDF files also follow table retention and may be removed by VACUUM.
+  Longer retention can increase storage use, but the actual amount depends
+  on write volume, file sizes, cleanup, and the chosen retention policy.
+  Retention is not by itself proof of legal compliance or an audit control.`}</CodeBox>
 
         <SubSubTitle>Four practical use cases</SubSubTitle>
 
@@ -561,7 +599,8 @@ TIME TRAVEL RETENTION (Delta Lake):
 2. REGULATORY AUDIT:
    Regulator asks for total active customer count as of Q4 end.
    SELECT COUNT(*) FROM silver.customers TIMESTAMP AS OF '2026-03-31 23:59:59';
-   -- Returns the exact count from that date — provable, reproducible.`}</CodeBox>
+   -- Reproduces the table snapshot if its required history and files remain.
+   -- Preserve separate evidence if an audit requires immutable proof.`}</CodeBox>
 
         <CodeBox label="ML reproducibility, and recovering from an accidental delete">{`3. ML REPRODUCIBILITY:
    Reproduce the exact training dataset used on March 1 for an audit:
@@ -572,7 +611,8 @@ TIME TRAVEL RETENTION (Delta Lake):
 4. RECOVER FROM AN ACCIDENTAL DELETE:
    Someone ran DELETE FROM silver.orders WHERE store_id = 'ST001' by mistake.
    RESTORE TABLE silver.orders TO VERSION AS OF (current_version - 1);
-   -- Table recovered to the state before the accidental delete.`}</CodeBox>
+   -- Creates a new table version based on an earlier retained snapshot.
+   -- Confirm the target version and downstream effects before restoring.`}</CodeBox>
       </section>
 
       <Divider />
@@ -580,15 +620,17 @@ TIME TRAVEL RETENTION (Delta Lake):
       {/* ── Part 05 — Iceberg In Practice ────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 05 — Apache Iceberg In Practice" />
-        <SectionTitle>Apache Iceberg — The Most Portable Open Table Format</SectionTitle>
+        <SectionTitle>Apache Iceberg — Portability Features and Trade-offs</SectionTitle>
 
         <Para>
           Lesson 32 introduced the three open table formats. This lesson goes
-          deeper on Apache Iceberg specifically, because its engine-agnostic design
-          is the most relevant for teams building multi-engine platforms in 2026.
-          Iceberg is natively supported by Spark, Flink, Trino, Athena, Snowflake,
-          BigQuery, and Hive — you can write with Spark and query with Snowflake
-          on the same Iceberg table, with no conversion.
+          deeper on Apache Iceberg as one option for multi-engine platforms.
+          Integrations exist across engines such as Spark, Flink, Trino, Athena,
+          Snowflake, BigQuery, and Hive, but the level of support is not identical.
+          Read, write, delete-file, schema-evolution, catalog, authentication, and
+          table-version support must be checked for the exact product versions.
+          Sharing Parquet files does not prove that two engines interpret every
+          Iceberg table feature the same way or can safely write to the same table.
         </Para>
 
         <SubSubTitle>Iceberg&rsquo;s metadata hierarchy, and the catalog</SubSubTitle>
@@ -604,12 +646,11 @@ TIME TRAVEL RETENTION (Delta Lake):
     ├── date=2026-03-16/part-00001-def456.parquet
     └── date=2026-03-17/part-00001-ghi789.parquet
 
-CATALOG: the external service that stores the current metadata pointer.
-  Maps table_name → current metadata file path. Without the catalog, you
-  cannot know which metadata file is current.
-  Supported implementations: Hive Metastore, AWS Glue Data Catalog, Apache
-  Nessie (git-like, with branching/tagging), REST Catalog (Tabular,
-  Databricks Unity Catalog), JDBC Catalog (dev only).`}</CodeBox>
+CATALOG: a catalog commonly resolves the current table metadata location.
+  Examples include Hive Metastore, AWS Glue Data Catalog, Apache Nessie,
+  REST-catalog implementations, and JDBC catalogs. Support, transaction
+  coordination, authentication, and feature compatibility vary by implementation.
+  Path-based workflows and catalog integrations have their own requirements.`}</CodeBox>
 
         <SubSubTitle>How a query reads an Iceberg table</SubSubTitle>
 
@@ -622,17 +663,29 @@ CATALOG: the external service that stores the current metadata pointer.
    (min/max/null_count) — apply data file pruning
 5. READ RELEVANT PARQUET FILES: predicate pushdown at the row group level
 
-PERFORMANCE: steps 1-4 are metadata-only (small files, fast). Step 5 is
-where actual data I/O happens. Well-pruned queries skip 90-99% of data
-files → dramatic speedup.`}</CodeBox>
+PLANNING: catalog and metadata reads happen before data-file reads. Metadata
+can itself be large, and planning includes catalog and manifest work. Predicates
+and file statistics may prune files, but the number skipped depends on data
+layout, selectivity, statistics, deletes, and engine support.
 
-        <SubTitle>Iceberg partition evolution — the feature Delta Lake lacks</SubTitle>
+Measure planning time, files considered/read, bytes scanned, and total latency
+on the actual table. A high pruning percentage is not guaranteed and does not
+by itself predict a proportional wall-clock speedup.`}</CodeBox>
 
-        <CodeBox label="The problem in Delta Lake, and Iceberg's no-rewrite fix">{`PROBLEM IN DELTA LAKE:
-  Table created with PARTITION BY (order_date) in 2024. By 2026: 50 TB,
-  queries now filter by (store_id, order_date). Changing partition
-  strategy in Delta requires a full table rewrite — 8-12 hours, hundreds
-  of dollars, outage risk.
+        <SubTitle>Iceberg partition evolution — and how it differs from Delta layouts</SubTitle>
+
+        <CodeBox label="A synthetic layout-change example; not a benchmark or migration estimate">{`EXAMPLE REQUIREMENT:
+  A table was created with PARTITION BY (order_date). Later, queries also
+  filter by store_id. Changing the physical partition columns of an existing
+  partitioned Delta table is not the same metadata-only operation as evolving
+  an Iceberg partition spec. A migration may require a new/rebuilt table or a
+  rewrite, depending on the current layout, Delta/runtime features, and plan.
+  Do not infer a fixed runtime, cost, outage, or rewrite size without measuring.
+
+  Databricks liquid clustering can evolve clustering keys without rewriting
+  all existing data on supported versions. That is a separate layout feature;
+  it is not identical to Iceberg's per-file partition-spec evolution. Check
+  the exact runtime, table type, and supported conversion path.
 
 ICEBERG PARTITION EVOLUTION (no data rewrite needed):
   ALTER TABLE silver.orders DROP PARTITION FIELD months(order_date);
@@ -640,11 +693,12 @@ ICEBERG PARTITION EVOLUTION (no data rewrite needed):
   ALTER TABLE silver.orders ADD PARTITION FIELD identity(store_id);
   -- New data written with: partitioned by (day(order_date), store_id)
 
-  Old data files still have month-based partition metadata in their
-  manifests; new data files have (day, store_id) metadata. Each manifest
-  records which spec was used for its files — a query prunes old manifests
-  by month and new manifests by day+store, with no rewrite and no
-  correctness gap.`}</CodeBox>
+  Old data files retain their earlier spec; new files use the new spec.
+  manifests. Metadata records the spec associated with each file, and the
+  engine plans against the applicable layouts. Iceberg partition evolution
+  is a metadata operation; it does not eagerly rewrite old files. Confirm
+  the engine's SQL syntax and verify pruning on both old and new data rather
+  than promising identical performance or no operational work.`}</CodeBox>
 
         <SubSubTitle>Hidden partition transforms</SubSubTitle>
 
@@ -656,11 +710,10 @@ These are HIDDEN from query writers — a query WHERE order_date =
 '2026-03-17' is internally mapped by Iceberg to the days(2026-03-17)
 partition. The user never needs to know the partition granularity.
 
-BENEFIT: queries do not break when partition granularity changes. The same
-query WHERE order_date BETWEEN '2026-03-01' AND '2026-03-17' scans all
-March files under months(order_date) partitioning, but only March 1-17
-files once re-partitioned to days(order_date) — same query, better
-performance, no migration.`}</CodeBox>
+BENEFIT: queries do not have to name the physical partition field. Iceberg
+can derive partition predicates from supported filters and apply them to each
+spec. The same logical query can remain valid as layouts evolve, but pruning
+and performance depend on the data, spec, metadata, and engine.`}</CodeBox>
       </section>
 
       <Divider />
@@ -671,65 +724,80 @@ performance, no migration.`}</CodeBox>
         <SectionTitle>Unity Catalog — Governance for the Lakehouse Era</SectionTitle>
 
         <Para>
-          A lakehouse with no governance is just a large lake with ACID semantics.
-          Unity Catalog (Databricks) is the most mature lakehouse governance layer
-          in production as of 2026. It provides a three-level namespace
-          (catalog.schema.table), column-level access control, row-level security,
-          cross-engine lineage, and audit logging — all from a single control plane.
+          A lakehouse still needs identity, permissions, lineage, and audit
+          controls. Unity Catalog is Databricks' governance service for supported
+          data objects and integrations. It uses a catalog.schema.table namespace
+          and supports privileges, row filters, column masks, lineage, and audit
+          features with product, runtime, compute, and integration limitations.
+          Treat the following SQL as a version-sensitive example and test it in
+          the target workspace rather than assuming every engine enforces it.
         </Para>
 
         <SubSubTitle>The three-level namespace, and access control</SubSubTitle>
 
-        <CodeBox label="catalog.schema.table, and grant/revoke at any level">{`freshcart_prod.silver.orders               ← production Silver orders
+        <CodeBox label="Catalog/schema usage privileges, inherited SELECT, and table-specific access">{`freshcart_prod.silver.orders               ← production Silver orders
 freshcart_prod.gold.daily_revenue          ← production Gold metrics
 freshcart_dev.silver.orders                ← dev environment (separate catalog)
 freshcart_prod.ml_features.order_features  ← ML feature store tables
 
-GRANT SELECT ON CATALOG freshcart_prod TO GROUP analysts;
-GRANT SELECT ON SCHEMA  freshcart_prod.silver TO USER priya@freshcart.com;
-GRANT SELECT ON TABLE   freshcart_prod.gold.daily_revenue TO GROUP finance;
+GRANT USE CATALOG ON CATALOG freshcart_prod TO analysts;
+GRANT USE SCHEMA ON SCHEMA freshcart_prod.silver TO analysts;
+GRANT SELECT ON SCHEMA freshcart_prod.silver TO analysts;
+GRANT USE SCHEMA ON SCHEMA freshcart_prod.gold TO finance;
+GRANT SELECT ON TABLE freshcart_prod.gold.daily_revenue TO finance;
 
--- Deny access to PII columns in Silver, grant only non-PII columns:
-REVOKE SELECT ON TABLE freshcart_prod.silver.customers FROM GROUP analysts;
-GRANT SELECT (customer_id, tier, city, lifetime_orders)
-  ON TABLE freshcart_prod.silver.customers TO GROUP analysts;`}</CodeBox>
+-- In the current inherited-privilege model, schema-level SELECT applies to
+-- child tables. A table-level REVOKE removes a direct grant; it is not a
+-- deny rule that cancels SELECT inherited from the schema.
+-- For least privilege, grant SELECT only to the required tables, or apply
+-- supported row filters/column masks when access to a table is appropriate.
+-- Reading a table also requires USE CATALOG and USE SCHEMA on its parents.`}</CodeBox>
 
         <SubSubTitle>Column masking and row-level security</SubSubTitle>
 
-        <CodeBox label="Masking PII dynamically, and restricting rows by user attribute">{`-- COLUMN MASKING:
-CREATE OR REPLACE MASKING POLICY mask_email AS (val STRING)
-RETURNS STRING ->
-  CASE WHEN is_account_group_member('data_engineers')
-       THEN val                          -- engineers see raw email
-       ELSE SHA2(val, 256)               -- others see hash
-  END;
+        <CodeBox label="Unity Catalog SQL UDFs applied as a column mask and row filter">{`-- COLUMN MASK: create a SQL UDF, then attach it to one column.
+CREATE OR REPLACE FUNCTION freshcart_prod.security.mask_email(email STRING)
+RETURNS STRING
+RETURN CASE
+  WHEN IS_ACCOUNT_GROUP_MEMBER('data_engineers') THEN email
+  ELSE SHA2(email, 256)
+END;
 
 ALTER TABLE freshcart_prod.bronze.customers
-ALTER COLUMN email SET MASKING POLICY mask_email;
+ALTER COLUMN email SET MASK freshcart_prod.security.mask_email;
 
--- ROW-LEVEL SECURITY:
-CREATE OR REPLACE ROW ACCESS POLICY store_partition_policy
-AS (store_id STRING) RETURNS BOOLEAN ->
-    is_account_group_member('all_stores')
-    OR store_id = current_user_store_id();
+-- ROW FILTER: this illustrative policy maps a named group to one store.
+CREATE OR REPLACE FUNCTION freshcart_prod.security.store_partition_filter(store_id STRING)
+RETURNS BOOLEAN
+RETURN IS_ACCOUNT_GROUP_MEMBER('all_stores')
+  OR (IS_ACCOUNT_GROUP_MEMBER('store_001_managers') AND store_id = 'ST001');
 
 ALTER TABLE freshcart_prod.gold.store_performance
-ADD ROW ACCESS POLICY store_partition_policy ON (store_id);
--- Store managers only see their own store's performance data`}</CodeBox>
+SET ROW FILTER freshcart_prod.security.store_partition_filter ON (store_id);
+
+-- These functions and table bindings require the relevant Unity Catalog
+-- privileges and supported compute/runtime. A real deployment should use
+-- governed group or mapping data instead of hard-coding user assignments.`}</CodeBox>
 
         <SubSubTitle>Automatic lineage, and the metastore</SubSubTitle>
 
-        <CodeBox label="Lineage captured from every engine, and how the metastore is structured">{`UNITY CATALOG LINEAGE (captured automatically from Spark queries,
-Databricks SQL queries, and dbt runs via the Unity Catalog integration):
-  SELECT * FROM system.information_schema.column_lineage
-  WHERE target_table_name = 'daily_revenue';
-  -- Returns: gold.daily_revenue.net_revenue ←
-  --   silver.orders.order_amount, silver.orders.discount_amount
+        <CodeBox label="Query supported Unity Catalog column-lineage records">{`-- Lineage system tables must be enabled and may contain only a subset
+-- of events for which lineage can be inferred.
+SELECT *
+FROM system.access.column_lineage
+WHERE target_table_full_name = 'freshcart_prod.gold.daily_revenue';
 
-METASTORE ARCHITECTURE: one Databricks-managed metastore per cloud region
-per account. Multiple workspaces share the same metastore → same
-governance. Tables live on customer-owned S3/ADLS — Databricks never
-holds the data itself, only the metastore endpoint.`}</CodeBox>
+-- Inspect the returned source/target table and column fields, entity,
+-- and event time. Do not assume every engine, query, or external path
+-- emits a lineage record.
+
+METASTORE AND STORAGE:
+  Unity Catalog metadata and permissions are separate from table data files.
+  Managed tables use the configured managed-storage location; external tables
+  use registered external locations. Depending on the deployment, storage can
+  be customer-managed or Databricks-managed. Workspace/metastore assignment,
+  regions, access paths, and supported integrations determine what is shared.
+  Do not assume Databricks never stores or manages table data.`}</CodeBox>
 
         <SubTitle>Apache Polaris — an Iceberg REST Catalog option</SubTitle>
 
@@ -770,12 +838,12 @@ Nessie and Arctic (Dremio's managed Nessie offering).`}</Output>
         <SectionTitle>Streaming Ingestion Into Lakehouse Tables</SectionTitle>
 
         <Para>
-          One of the lakehouse&rsquo;s most compelling properties is that streaming and
-          batch workloads can read and write the same tables. A Spark Structured
-          Streaming job appends events to a Delta Lake table in near-real-time.
-          A dbt batch job reads the same table for daily Gold aggregation. An ML
-          training job reads the same table for feature extraction. No copies,
-          no synchronisation.
+          A supported table format can let streaming and batch workloads use the
+          same table snapshots. For example, a Spark Structured Streaming job can
+          append events to Delta Lake while a batch job reads a consistent snapshot.
+          This can remove a particular copy pipeline, but does not eliminate all
+          materializations, caches, or coordination. Verify engine/table support,
+          permissions, schema contracts, freshness objectives, and retention.
         </Para>
 
         <SubSubTitle>Writing CDC events to Bronze Delta Lake</SubSubTitle>
@@ -792,21 +860,30 @@ orders_cdc = spark.readStream.format("kafka") \\
     .option("subscribe", "freshcart.cdc.public.orders") \\
     .load()
 
-def write_to_bronze(batch_df, batch_id):
-    batch_df.select(from_json(col("value").cast("string"), order_schema).alias("e")) \\
-        .select("e.*").withColumn("_bronze_ts", current_timestamp()) \\
-        .withColumn("_batch_id", batch_id) \\
-        .write.format("delta").mode("append") \\
-        .option("mergeSchema", "true") \\
-        .save("s3://freshcart-lake/bronze/orders")
+bronze_rows = orders_cdc.select(
+    from_json(col("value").cast("string"), order_schema).alias("e")
+).select("e.*").withColumn("_bronze_ts", current_timestamp())
 
-query = orders_cdc.writeStream.foreachBatch(write_to_bronze) \\
+# The native Delta streaming sink uses the table transaction log. Exactly-once
+# behavior depends on a supported storage setup and a durable query checkpoint.
+query = bronze_rows.writeStream.format("delta").outputMode("append") \\
     .option("checkpointLocation", "s3://freshcart-lake/checkpoints/orders_bronze") \\
-    .trigger(processingTime="1 minute").start()
+    .trigger(processingTime="1 minute") \\
+    .start("s3://freshcart-lake/bronze/orders")
 
-# WHILE THIS STREAMING WRITE IS HAPPENING: dbt runs against silver.orders
-# (reads Bronze) with NO conflict. Analysts query silver.orders with NO
-# conflict. Delta Lake's optimistic concurrency handles concurrent readers.`}</CodeBox>
+# A table-aware batch reader sees a consistent committed snapshot. Readers do
+# not need a writer lock, but concurrent writes can still conflict depending on
+# their read/write sets and the table features in use.`}</CodeBox>
+
+        <Para>
+          The native Delta streaming sink is different from arbitrary side effects
+          inside <code>foreachBatch</code>. Spark may rerun a micro-batch after a
+          failure; a <code>foreachBatch</code> function is at-least-once unless its
+          writes are made idempotent. For Delta batch writes, the documented
+          <code> txnAppId</code>/<code>txnVersion</code> mechanism can identify
+          duplicate attempts when configured correctly. External side effects need
+          their own idempotency and recovery strategy.
+        </Para>
 
         <SubSubTitle>Change Data Feed — merging only what changed</SubSubTitle>
 
@@ -814,22 +891,65 @@ query = orders_cdc.writeStream.foreachBatch(write_to_bronze) \\
     .option("readChangeFeed", "true") \\
     .option("startingVersion", "latest") \\
     .load("s3://freshcart-lake/bronze/orders")
-# changes includes: _change_type (insert/update_preimage/update_postimage/delete)
+        # CDF also exposes _commit_version and _commit_timestamp.
+        # _change_type values include insert, update_preimage, update_postimage, and delete.
+        # Without an explicit start version, a stream first emits its current snapshot
+        # as inserts; choosing "latest" intentionally does not backfill older history.
 
 def merge_to_silver(batch_df, batch_id):
     from delta.tables import DeltaTable
     from pyspark.sql.window import Window
     from pyspark.sql.functions import row_number
 
-    # Keep only the latest CDC event per order_id in this batch:
-    latest = batch_df.filter(col("_change_type").isin("insert", "update_postimage")) \\
-        .withColumn("rn", row_number().over(
-            Window.partitionBy("order_id").orderBy(col("updated_at").desc()))) \\
-        .filter(col("rn") == 1)
+            # Assume source_sequence is a monotonic per-order sequence supplied by
+            # the source contract. Keep the final supported change for each order.
+            latest = (
+                batch_df.filter(
+                    col("_change_type").isin("insert", "update_postimage", "delete")
+                )
+                .withColumn(
+                    "rn",
+                    row_number().over(
+                        Window.partitionBy("order_id").orderBy(
+                            col("_commit_version").desc(),
+                            col("source_sequence").desc(),
+                        )
+                    ),
+                )
+                .filter(col("rn") == 1)
+                .drop("rn")
+            )
 
-    DeltaTable.forPath(spark, "s3://freshcart-lake/silver/orders").alias("target") \\
-        .merge(latest.alias("source"), "target.order_id = source.order_id") \\
-        .whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()
+            target = DeltaTable.forPath(spark, "s3://freshcart-lake/silver/orders")
+            (
+                target.alias("target")
+                .merge(latest.alias("source"), "target.order_id = source.order_id")
+                .whenMatchedDelete(
+                    condition="source._change_type = 'delete' "
+                              "AND source.source_sequence > target.source_sequence"
+                )
+                .whenMatchedUpdate(
+                    condition="source._change_type IN ('insert', 'update_postimage') "
+                              "AND source.source_sequence > target.source_sequence",
+                    set={
+                        "status": "source.status",
+                        "amount": "source.amount",
+                        "updated_at": "source.updated_at",
+                        "source_sequence": "source.source_sequence",
+                    }
+                )
+                .whenNotMatchedInsert(
+                    condition="source._change_type IN ('insert', 'update_postimage')",
+                    values={
+                        "order_id": "source.order_id",
+                        "status": "source.status",
+                        "amount": "source.amount",
+                        "updated_at": "source.updated_at",
+                        "source_sequence": "source.source_sequence",
+                    }
+                )
+                .execute()
+            )
 
 silver_stream = changes.writeStream.foreachBatch(merge_to_silver) \\
     .option("checkpointLocation", "s3://checkpoints/orders_silver") \\
@@ -837,9 +957,20 @@ silver_stream = changes.writeStream.foreachBatch(merge_to_silver) \\
 
         <Output>{`ENABLING CHANGE DATA FEED ON A DELTA TABLE:
 ALTER TABLE bronze.orders SET TBLPROPERTIES (delta.enableChangeDataFeed = true);
-From this point, Delta records change type alongside each row change. CDF
-adds storage overhead (~10-20% for typical workloads) — only enable it
-when Change Data Feed is actively consumed.`}</Output>
+Only changes after enablement are available. CDF exposes change type and commit
+metadata; some insert-only changes can be derived from the transaction log rather
+than separate files. Change records follow table retention and can be removed by
+VACUUM. Storage overhead and read cost vary, so measure them for the workload.`}</Output>
+
+        <Para>
+          <code>foreachBatch</code> replays and source ordering need explicit
+          treatment. The example assumes one row per <code>order_id</code> after
+          deterministic deduplication and a monotonic <code>source_sequence</code>.
+          If older events can arrive after a delete, retain a tombstone or
+          high-watermark so replay cannot recreate deleted state. The checkpoint,
+          CDF retention, initial snapshot choice, and delete handling are part of
+          the pipeline contract—not optional implementation details.
+        </Para>
       </section>
 
       <Divider />
@@ -851,10 +982,15 @@ when Change Data Feed is actively consumed.`}</Output>
 
         <Para>
           The lakehouse is not the right architecture for every team or every
-          use case. It adds operational complexity over a plain warehouse, and
-          it does not match the query performance of Snowflake or BigQuery for
-          pure SQL analytics workloads. The decision is architectural — based
-          on the specific characteristics of the platform being built.
+          use case. Compared with a fully managed warehouse, a lakehouse may
+          require more platform ownership for compute, table maintenance,
+          interoperability, and workload tuning; managed lakehouse services can
+          reduce, but do not automatically remove, that work. There is no
+          product-independent query-performance winner: compare the same data,
+          SQL, concurrency, freshness target, cache state, and cost boundary on
+          the exact service configurations under consideration. The decision is
+          architectural—based on workload requirements, team capability, and
+          the platform being built.
         </Para>
 
         {[
@@ -862,23 +998,26 @@ when Change Data Feed is actively consumed.`}</Output>
             condition: 'Choose the lakehouse when',
             color: '#00e676',
             points: [
-              'ML and SQL analytics must share the same data — you want ML engineers using Spark and analysts using SQL on the same tables without data duplication.',
-              'Data volume is measured in petabytes — at this scale, duplicating data between lake and warehouse is cost-prohibitive.',
-              'Multiple compute engines are required — Spark for batch, Flink for streaming, Trino for ad-hoc, and a SQL warehouse for BI, all on the same data.',
-              'Open format is a strategic requirement — you want to avoid proprietary formats and preserve the ability to switch compute engines without migrating data.',
-              'Streaming and batch must share the same tables — Spark Streaming writes and dbt batch reads the same Delta/Iceberg table.',
-              'You are building a new platform from scratch — no existing warehouse investment to protect, no migration cost.',
+              'ML and SQL analytics must share governed data — compatible engines can read supported tables, but confirm feature, security, and schema compatibility rather than assuming every engine behaves identically.',
+              'Data volume is large enough that storage duplication is material — model storage, compute, maintenance, network/egress, and migration costs; petabyte scale alone does not prove that a lakehouse is cheaper.',
+              'Multiple compute engines are a real requirement — for example Spark for batch, Flink for streaming, Trino for ad-hoc queries, and a SQL warehouse for BI. Validate that each engine supports the table-format features the workload needs.',
+              'Open formats are a strategic requirement — formats such as Delta Lake, Iceberg, and Hudi can improve data access choices, but catalog, governance, writes, advanced features, and operational tooling can still create service-specific dependencies.',
+              'Streaming and batch need to use the same table — this can reduce a separate serving copy when the selected format, engine versions, transaction semantics, and freshness objectives support the access pattern.',
+              'You are building a new platform from scratch — there may be no existing warehouse investment to protect, but migration, staffing, service maturity, governance, and operating costs still need evaluation.',
+              'The team can own the required platform operations — define responsibility for table maintenance, compaction, schema changes, observability, access control, recovery, and engine compatibility.',
+              'Workload isolation and cost attribution can be designed explicitly — separate or govern compute by workload, then measure concurrency, queueing, idle capacity, and storage/compute spend.',
             ],
           },
           {
             condition: 'Stick with a managed warehouse when',
             color: '#ff4757',
             points: [
-              'The primary workload is SQL analytics — Snowflake and BigQuery have superior query optimisers, better caching, and simpler operational models for pure SQL.',
-              'The team has no Spark/Databricks expertise — the lakehouse\'s operational complexity (cluster management, Delta tuning, schema evolution) requires specific skills.',
-              'Strong BI tool integration is required — Tableau, Power BI, and Looker have deep optimisations for Snowflake and BigQuery that do not exist for Databricks SQL.',
-              'Sub-second dashboard query performance is required — Snowflake\'s result cache and micro-partition pruning are more mature than Databricks SQL for interactive queries.',
-              'An existing Snowflake or BigQuery investment is in place — migration cost often exceeds the lakehouse benefit for established platforms.',
+              'The primary workload is SQL analytics and a managed warehouse meets the measured requirements — compare optimizers, caching, concurrency, freshness, and total operating cost for the actual service tiers instead of relying on a universal product ranking.',
+              'The team does not want to own the additional platform work — assess the skills and operational burden for compute, table maintenance, schema evolution, governance, reliability, and support before selecting a lakehouse.',
+              'Specific BI tool integration or support is a requirement — validate connector behavior, authentication, query pushdown, semantic-layer features, concurrency, and vendor support for the exact warehouse or lakehouse SQL service.',
+              'Sub-second dashboard performance is required — benchmark representative dashboard queries with realistic concurrency, cold and warm cache behavior, refresh cadence, and end-to-end latency; caching and data layout differ by service and configuration.',
+              'An existing Snowflake or BigQuery investment is in place — include migration engineering, dual-running, retraining, governance, and contract costs; compare them with a measured benefit rather than assuming migration is worthwhile or never worthwhile.',
+              'The warehouse already meets data sharing, ML, governance, and cost requirements — adding a second platform can create more operational surfaces without enough benefit.',
             ],
           },
         ].map((section, i) => (
@@ -911,23 +1050,23 @@ when Change Data Feed is actively consumed.`}</Output>
         {[
           {
             wrong: '"A lakehouse is a specific product you buy, like Databricks"',
-            right: 'Part 02 is explicit that the lakehouse is an architectural pattern, not a product — three composable layers (object storage, an open table format, and query engines), where Databricks is one implementation but Iceberg + Polaris + Trino/Spark/Snowflake is an equally valid, vendor-neutral one.',
+            right: 'A lakehouse is an architectural pattern, not a single product. Implementations combine storage, table formats, catalogs/governance, and compute in different ways. Databricks is one implementation; an Iceberg table with Polaris and compatible Trino/Spark or other engines is another possible design. They are not automatically equivalent in features, operations, governance, or support.',
           },
           {
             wrong: '"Since Parquet is already an open format, a plain data lake already has everything a lakehouse offers"',
-            right: 'Part 02\'s comparison table draws the exact distinction: plain Parquet on a lake has no ACID transactions, no row-level UPDATE/DELETE, and no schema enforcement — the open table format layer (Delta Lake, Iceberg, Hudi) is what adds those on top of the same Parquet files, and it\'s the thing a plain lake is missing.',
+            right: 'Parquet is a columnar file format; by itself it does not define a table-wide transaction log, snapshot protocol, or coordinated row-level mutation semantics. A catalog, query engine, or governance service may add schema checks and access controls around plain files, so those capabilities are not categorically absent from every data lake. Open table formats such as Delta Lake, Iceberg, and Hudi add their own metadata and write/read protocols over data files; consumers must use compatible engines and catalogs to honor those semantics.',
           },
           {
             wrong: '"Adopting the lakehouse means giving up sub-second dashboard performance entirely"',
-            right: 'Part 08\'s decision framework is more precise than that: Snowflake and BigQuery genuinely do outperform Databricks SQL for sub-second interactive queries today, but this lesson\'s Real World migration shows teams commonly keep a smaller warehouse instance for exactly that workload while moving the bulk of storage and ML/analytics sharing to the lakehouse — it isn\'t all-or-nothing.',
+            right: 'A lakehouse can serve interactive dashboards, but performance depends on the SQL service, data layout, cache state, workload concurrency, query shape, and freshness target. Benchmark representative queries on the specific products and configurations; some teams also retain a managed warehouse for a workload where measured latency or existing integrations justify it.',
           },
           {
             wrong: '"Changing a table\'s partitioning strategy always requires a full rewrite, regardless of table format"',
-            right: 'Part 05\'s partition evolution section is specifically about the case where this ISN\'T true — Iceberg lets old and new data coexist under different partition specs with no rewrite, which Delta Lake (as of this lesson\'s writing) cannot do without a full 50TB-scale rewrite.',
+            right: 'Iceberg supports partition evolution: new files can use a new partition spec while existing files retain the spec under which they were written. Queries must account for both layouts, and rewriting old files may still be useful for uniform pruning. Do not equate this metadata evolution with every format\'s clustering or layout features; check the exact format version and engine capabilities.',
           },
           {
             wrong: '"Time travel retention should just be set as long as possible, since storage is cheap"',
-            right: 'Part 04 and this lesson\'s Error Library both flag the real trade-off: retention window length directly controls VACUUM behavior, and a retention set too SHORT silently makes older versions permanently unrecoverable — while setting it unnecessarily long on a high-write table accumulates real, avoidable storage cost.',
+            right: 'Retention settings govern when historical metadata and unreferenced files can be cleaned up. If required data files are removed, Delta time travel cannot read them unless an independent storage-level recovery copy exists; log cleanup is separate from VACUUM. Longer retention can increase storage use, so set both policies to the workload, active-reader, CDF, and recovery requirements.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -966,6 +1105,14 @@ when Change Data Feed is actively consumed.`}</Output>
           </div>
 
           <Para>
+            This is a deliberately modeled teaching scenario, not published
+            FreshCart or vendor billing data. The cost figures and service
+            configuration below are assumptions for practicing a migration
+            analysis; replace them with measured invoices, workload telemetry,
+            contract terms, and a pilot before making a real decision.
+          </Para>
+
+          <Para>
             FreshCart runs two separate systems: a Spark + S3 data lake (used by
             ML engineers) and a Snowflake warehouse (used by analysts). The daily
             ETL job that copies Silver tables from S3 to Snowflake costs $1,800/month
@@ -976,19 +1123,23 @@ when Change Data Feed is actively consumed.`}</Output>
 
           <SubSubTitle>Current state vs. target state</SubSubTitle>
 
-          <CodeBox label="What exists today, and what the lakehouse replaces it with">{`CURRENT STATE:
+          <CodeBox label="What exists today, and what the lakehouse replaces it with">{`          ILLUSTRATIVE CURRENT STATE:
   S3 (lake):    raw/bronze/silver/gold layers, ML team reads silver via Spark
   Snowflake:    silver/gold tables (copy of lake silver, 4h stale),
                 analyst team queries via Snowflake SQL
   ETL pipeline: copies silver from S3 to Snowflake daily (4h, $1,800/mo)
   Problem:      two copies, inconsistency, stale data, unnecessary cost
 
-TARGET STATE:
-  S3 (Delta Lake): raw/bronze/silver/gold layers — single copy
+ILLUSTRATIVE TARGET STATE:
+  S3 (Delta Lake): raw/bronze/silver/gold layers — shared authoritative tables
   Databricks SQL:  queries Silver/Gold Delta tables directly (replaces Snowflake)
   ML team:         reads same Delta tables via Spark (no change)
   Analyst team:    queries via Databricks SQL (new tool, same SQL)
-  ETL pipeline:    eliminated`}</CodeBox>
+  ETL pipeline:    the specific lake-to-warehouse copy is removed after validation
+
+The shared table provides a common source of truth, not a guarantee that
+independent queries observe the same snapshot at the same instant. Governance,
+freshness, and recovery still require explicit design.`}</CodeBox>
 
           <SubSubTitle>Migration phases 1-2 — enabling Delta Lake, dual-write validation</SubSubTitle>
 
@@ -1022,16 +1173,21 @@ PHASE 4 (Week 13+): Optimise
   - Configure auto-suspend appropriately
   - Enable Unity Catalog lineage and access control`}</CodeBox>
 
-          <Output>{`EXPECTED OUTCOMES:
-ETL cost eliminated:               -$1,800/month
-Snowflake compute eliminated:      -$3,200/month (warehouse credits)
-Snowflake storage eliminated:      -$800/month
-Databricks SQL new cost:           +$1,600/month (smaller warehouse, less data)
-Net saving:                        $4,200/month ($50,400/year)
+          <Output>{`MODELED MONTHLY RUN-RATE (ASSUMPTIONS, NOT A QUOTE):
+Avoided lake-to-warehouse ETL compute:      -$1,800/month
+Avoided Snowflake warehouse compute:       -$3,200/month
+Avoided Snowflake storage:                   -$800/month
+New Databricks SQL compute:                +$1,600/month
+Modeled net run-rate difference:           -$4,200/month (-$50,400/year)
 
-Data freshness:                    4 hours → 15 minutes (pipeline interval)
-ML/analyst consistency:            guaranteed (one copy)
-Operational pipelines to maintain: from 2 (lake + ETL) to 1 (lake only)`}</Output>
+Excluded until measured: migration and dual-run costs, engineering/support time,
+incremental lake storage and maintenance, network/egress, contract minimums,
+and any retained warehouse workload. This is not a guaranteed saving.
+Freshness target:                          4 hours → 15 minutes (if achieved)
+Data consistency:                          common governed table, not instant
+                                           cross-query snapshot synchronization
+Pipeline operations:                       copy pipeline removed; table upkeep
+                                           and platform operations remain`}</Output>
         </div>
       </section>
 
@@ -1045,75 +1201,69 @@ Operational pipelines to maintain: from 2 (lake + ETL) to 1 (lake only)`}</Outpu
         {[
           {
             q: 'Q1. What is a lakehouse and what problem does it solve compared to having both a data lake and a data warehouse?',
-            a: `A lakehouse is an architectural pattern that adds warehouse-quality features — ACID transactions, schema enforcement, row-level updates, time travel — directly to a data lake's object storage layer using open table formats. The result is a single storage system that serves both analytical SQL workloads and large-scale Spark-based ML workloads, without duplicating data.
+            a: `A lakehouse is an architectural pattern that combines data-lake storage with table-format metadata and protocols intended to support reliable analytical and ML workloads. Formats such as Delta Lake, Iceberg, and Hudi provide different transaction, schema, mutation, snapshot, and interoperability capabilities. The exact guarantees depend on the format version, catalog, storage configuration, and reader/writer engines; an open file format alone does not make every engine behavior identical.
 
-The two-system problem it solves is this: organisations that run both a data lake and a data warehouse maintain two copies of the same data. The lake has raw and transformed data used by ML engineers with Spark and Python. The warehouse has a copy of the transformed data used by analysts with SQL. A daily ETL pipeline moves data from lake to warehouse, introducing 4–8 hours of staleness, its own failure modes, and significant compute cost.
+A common problem it can address is maintaining a data lake for ML engineers and a separate warehouse copy for analysts. A scheduled ETL pipeline may introduce staleness, duplicated storage and compute, additional failure/reconciliation paths, and the risk that separately maintained transformations produce different results. These are risks to measure in a specific architecture, not inevitable properties of every lake-and-warehouse design.
 
-The inconsistency compounds over time. The ML team's Silver table and the analyst's Snowflake table start diverging as each is maintained separately. When a bug fix is applied to one, it must be applied to the other — often with a delay. Two teams discover their "same" metric has different values because they are reading from different systems with different update schedules.
+When the chosen engines can use the same governed table and required table features, Spark-based processing and SQL analytics can access a shared authoritative representation. A transformation can then be maintained once rather than copied into separate serving systems. Consumers still need clear freshness and snapshot expectations: two queries issued at different times can observe different committed versions, and some workloads may still need materialized views, caches, or purpose-built serving stores.
 
-The lakehouse eliminates the copy and the ETL pipeline. Both ML engineers (Spark) and analysts (Databricks SQL or Trino) read the same Delta Lake or Iceberg table. The table is updated once by the Silver pipeline. There is no lag between what ML sees and what analysts see. Schema changes are made once. Data quality issues are visible to both teams simultaneously.
-
-The trade-off is that a managed warehouse like Snowflake or BigQuery has more mature query optimisation, better BI tool integration, and simpler operations for pure SQL workloads. The lakehouse is the right choice when ML and SQL workloads must share data, not when SQL analytics is the only workload.`,
+The trade-off is operational and workload-specific. A managed warehouse may provide the desired SQL operations, integrations, and latency with less platform work; a lakehouse may fit when shared data, ML, multiple engines, or open formats offer measured value. Benchmark actual service configurations and include governance, maintenance, staffing, reliability, migration, and total cost rather than treating either architecture as universally superior.`,
           },
           {
             q: 'Q2. How does Delta Lake achieve ACID transactions on S3, which has no native transaction support?',
-            a: `Delta Lake achieves ACID by layering a transaction protocol on top of S3's object model, exploiting S3's single-object atomic PUT operation as its primitive.
+            a: `Delta Lake layers a table transaction protocol over data files and a transaction log; it does not turn a generic object-store PUT into a complete table transaction by itself.
 
-The transaction log is the core mechanism. Delta maintains a directory called _delta_log/ alongside the data files. This directory contains a sequential series of JSON files — one per committed transaction. Each JSON file records which Parquet data files were added to the table and which were removed in that transaction. The current state of the table is defined by replaying this log from the beginning (or from the last checkpoint).
+The log is the table's committed-state record. A Delta table has a _delta_log/ directory with commit actions and periodic checkpoints. Actions describe files added or removed, metadata, protocol features, and other table state. A reader that understands the Delta protocol uses the log to construct a consistent snapshot rather than treating every Parquet object in the directory as current table data.
 
-Atomicity is achieved because writing a new Parquet data file to S3 is side-effect-free — the file exists but is invisible to any reader until a log entry references it. The actual commit is a single S3 PUT of the JSON log entry. This PUT is atomic: either the log entry exists (all referenced files are now part of the table) or it does not (no effect). If the process crashes after writing data files but before writing the log entry, the data files are orphaned and invisible — cleaned up by VACUUM. The table is unchanged.
+Writers commonly prepare new data files before publishing a commit. Files that are not referenced by a successful commit are not part of the table snapshot and may become eligible for later orphan-file cleanup. The commit path must safely coordinate publication of the next log version. Delta's storage-specific LogStore/commit implementation and configuration provide that coordination; an atomic write of one object is not, by itself, proof of correct concurrent table commits. On S3, the supported configuration matters especially for writers running from multiple clusters or drivers. Follow the Delta documentation for the exact runtime and storage setup.
 
-Isolation is achieved through optimistic concurrency control. Two concurrent writers both read the table at version 41, write their data files, and attempt to commit as version 42. Only one S3 PUT for the log entry can succeed — Delta uses protocol-level conflict detection to determine which writer wins and whether the other can safely rebase to version 43 or must abort and retry. For appending to non-overlapping partitions, both can succeed in sequence. For modifying the same rows, one must retry.
+Delta uses optimistic concurrency control: writers plan against a snapshot, then validate their reads and writes when committing. Whether concurrent operations can both commit depends on their predicates, affected files/partitions, operation types, isolation configuration, and protocol implementation. Some compatible appends can both succeed; overlapping operations may conflict and require retry or failure handling. Do not infer that two appends are duplicate-safe: transaction conflict handling does not deduplicate repeated business events.
 
-Schema enforcement (consistency) is applied when the writer constructs the log entry — the new data's schema is validated against the table schema before the commit is written. An incompatible write never produces a log entry and is therefore never visible.
+Schema enforcement and other table checks are performed by compatible writers according to the table protocol and enabled features. A reader that bypasses the table protocol and scans files directly can miss deletes or include files no longer in the current snapshot.
 
-Durability relies on S3's own guarantees: once a PUT to S3 returns success, the object is durably stored across multiple availability zones with 11 nines reliability.`,
+Durability has multiple layers. Amazon S3 Standard is designed for 99.999999999% object durability across multiple Availability Zones, but that storage-level figure is not a guarantee of table correctness, recoverability after VACUUM, cross-system transactions, or availability of every dependent service. Backups, retention, configuration, monitoring, and recovery tests remain necessary.`,
           },
           {
             q: 'Q3. What is Iceberg partition evolution and why is it significant?',
-            a: `Partition evolution is the ability to change a table's partition strategy — the column or derived expression used to organise data into partitions — without rewriting any existing data. It is one of Iceberg's most important differentiators from Delta Lake.
+            a: `Partition evolution is Iceberg's ability to add or change a table's partition specification without requiring an immediate rewrite of all existing data files. A partition specification defines how source columns are transformed into partition values; it is separate from the logical schema queried by users.
 
-In Delta Lake and traditional Hive-partitioned Parquet tables, changing the partition strategy requires a full table rewrite. If a 50 TB table was partitioned by month and you need to change it to partition by day (to improve pruning for daily queries), you must read all 50 TB and write all 50 TB to a new partition layout. This is expensive (hours of compute, hundreds of dollars), risky, and causes downtime.
+Iceberg metadata associates data files with the partition spec used when they were written. After a supported spec change, new files use the new spec while existing files retain their original spec and metadata. Readers use the file and manifest metadata to plan against both layouts. This is a metadata evolution capability, not a guarantee that every historical file is physically reorganized or receives the pruning benefits of the new layout.
 
-In Iceberg, each snapshot records which partition specification was used to write its data files. A table can have multiple active partition specifications simultaneously. When you alter the partition spec, Iceberg creates a new spec version. New data is written using the new spec, while old data retains its original spec in the manifest files. When a query is executed, Iceberg applies the appropriate pruning strategy for each manifest based on the spec that was active when those files were written.
+For example, a table can have historical files partitioned by month and newer files partitioned by day. A date-filtered query remains logically correct when the reader supports Iceberg and its partition evolution; pruning opportunities differ across the two sets of files. Rewriting old data may still improve layout uniformity or performance, and should be evaluated against its compute, concurrency, and operational costs.
 
-For example, a table that was partitioned by month for two years of data but is then re-partitioned by day for new data: queries filtering by a specific date will scan old manifests at month granularity (less pruning) and new manifests at day granularity (better pruning). The query still works correctly and efficiently without any data migration.
+This matters because write and query patterns evolve. A partition strategy selected for initial ingestion may no longer suit later query predicates or data volume. Metadata-level evolution can avoid an immediate full-table migration, but teams still need to review file sizes, skew, maintenance, engine support, and whether rewriting selected data is worthwhile.
 
-This matters in practice because data grows and query patterns change. A table partitioned optimally for write throughput at creation may need a different partition scheme two years later when query patterns have evolved. Partition evolution allows the table to evolve with the organisation without expensive migration events.
-
-Iceberg also supports hidden partition transforms — partitioning by days(timestamp) or months(timestamp) where the partition value is derived from the column rather than stored explicitly. Users write WHERE timestamp = '2026-03-17' and Iceberg internally maps this to the appropriate partition — queries don't break when the partition granularity changes.`,
+Iceberg also supports hidden partition transforms such as days(timestamp) or months(timestamp). Users query the source timestamp column while Iceberg derives compatible partition predicates for planning; this reduces dependence on exposing physical partition columns in application SQL. Confirm transform and evolution behavior in the specific engine and Iceberg version, especially when multiple engines write or read the table.`,
           },
           {
             q: 'Q4. What is Unity Catalog and what governance problems does it solve for lakehouse platforms?',
-            a: `Unity Catalog is Databricks' data governance layer for the lakehouse. It provides a three-level namespace (catalog.schema.table), column-level access control, row-level security, cross-engine lineage, and audit logging — all managed through a single control plane that applies consistently regardless of which compute engine queries the data.
+            a: `Unity Catalog is Databricks' governance service for data and AI assets. Its namespace is catalog.schema.object, and it supports centralized discovery, permissions, auditing, and lineage for supported Databricks workloads. The features available to a user depend on workspace configuration, cloud, compute type, object type, and service version; do not assume every engine or external client receives identical governance behavior.
 
-The governance problems it solves are significant. Before Unity Catalog, Databricks clusters had workspace-level access control — permissions were configured per workspace, and data shared across workspaces required manual coordination. There was no column-level access control: you could grant SELECT on a table but not exclude specific sensitive columns. Lineage was not tracked automatically — data engineers had to maintain lineage documentation manually.
+The namespace can help separate environments, for example freshcart_dev and freshcart_prod, while retaining consistent schema and table names. Permissions can be granted at supported hierarchy levels and inherited by child objects. Effective access depends on the actual grants and inheritance: a table-level REVOKE should not be assumed to act as a deny that overrides an inherited schema-level privilege. Inspect the effective permissions and test them with representative principals.
 
-Unity Catalog addresses all of these. The three-level namespace means development and production data are cleanly separated (freshcart_dev vs freshcart_prod) with the same table names — no naming collisions, no accidental production writes from a dev notebook. Access is granted at any level of the hierarchy: you can grant SELECT on an entire catalog, a specific schema, or a specific table, and the most restrictive applicable grant wins.
+For supported Unity Catalog tables and compute, row filters and column masks can apply SQL UDFs to control visible rows or values without maintaining a separate masked copy. For example, a policy can let a store manager see only authorized store rows or mask customer email for a group. Verify the supported object types, compute modes, function requirements, and policy attachment syntax in current Databricks documentation; avoid relying on generic CREATE MASKING POLICY or CREATE ROW ACCESS POLICY syntax.
 
-Column masking policies dynamically mask or hash sensitive values based on the querying user's group membership. An analyst querying silver.customers sees hashed email addresses while a data engineer sees the raw values — without maintaining two copies of the table. Row-level security restricts which rows each user can see — store managers see only their store's data from gold.store_performance.
+Unity Catalog also exposes lineage and audit information. Lineage is inferred for supported events and is not a complete record of every transformation or external action. The system.access.column_lineage system table is useful for supported column-level lineage queries, but coverage is a subset of events for which lineage can be inferred. Use lineage as an operational aid, not as the sole evidence for compliance or impact analysis.
 
-Lineage is captured automatically from Spark queries, Databricks SQL, and dbt runs. For any Gold table, Unity Catalog can show which Silver columns contributed to which Gold columns, through which transformation. This is critical for impact analysis — before changing a Silver column, you can see every downstream Gold model affected.
-
-Apache Polaris is an open-source implementation of the Iceberg REST Catalog specification, but that does not make it feature-equivalent to Unity Catalog. Compare the current features and integrations required by the deployment.`,
+Apache Polaris implements the Iceberg REST Catalog specification, but protocol support does not make it feature-equivalent to Unity Catalog. Compare governance, identity integration, policy enforcement, audit/lineage coverage, catalog behavior, supported engines, and operational responsibilities for the exact deployment.`,
           },
           {
             q: 'Q5. A team asks you whether they should migrate from Snowflake to a Databricks lakehouse. What questions would you ask and how would you evaluate the trade-off?',
-            a: `The decision hinges on the specific characteristics of the platform, not on which technology is more modern or better-marketed. I would ask six questions.
+            a: `The decision hinges on measurable platform requirements, not on which technology is newer or better marketed. I would structure the evaluation around six questions and validate the answers with workload evidence.
 
-First, what is the ratio of SQL analytics to ML/data science workloads? If the team is 90% SQL analysts using Tableau and 10% data scientists, Snowflake is almost certainly the right tool — it has better query optimisation, mature BI integrations, and simpler operations for pure SQL. If the ratio is 50/50 or ML-heavy, the lakehouse case is stronger.
+First, what workloads and service levels must be supported? Measure SQL, ML, streaming, concurrency, data freshness, latency, and governance requirements. Workload percentages can help describe the mix, but no fixed SQL-to-ML ratio selects a product by itself. Benchmark representative queries and training/processing jobs on the actual service tiers.
 
-Second, is there currently a data duplication problem? If the team runs both a lake and a warehouse and has an ETL pipeline between them, the lakehouse directly eliminates this. If there is no lake — just Snowflake — the migration would add lake complexity without eliminating duplication.
+Second, what duplication or operational problem exists today? If a lake and warehouse contain separately maintained copies, quantify copy frequency, lag, reconciliation effort, storage, compute, and failure recovery. A shared lakehouse table may remove a particular copy pipeline if the required engines and governance features are compatible. If the current platform is a warehouse alone, a migration does not automatically eliminate duplication and may add a new platform to operate.
 
-Third, what is the data volume? Below about 10 TB of Snowflake storage, the cost argument for the lakehouse is weaker. Above 100 TB, avoiding duplication becomes economically significant.
+Third, what are the data shape and total costs? Volume matters, but a threshold such as 10 TB or 100 TB cannot determine the answer. Model storage, table maintenance, compute, concurrency, data transfer/egress, support, contracts, migration and dual-run costs, and engineering time using actual usage and price terms.
 
-Fourth, what is the team's Spark expertise? A Databricks lakehouse requires engineers comfortable with Spark tuning, Delta Lake operations, cluster sizing, and Databricks-specific concepts. A team that lives in SQL and dbt will have a significant learning curve.
+Fourth, what skills and operating model are available? Assess experience with SQL, Spark, table formats, catalogs, access controls, reliability, observability, cost controls, and incident response. Managed services can reduce infrastructure work but do not remove ownership of data quality, workload design, governance, and recovery.
 
-Fifth, how important are sub-second interactive query responses? For finance dashboards that executives expect to load instantly, Snowflake's result cache and mature query optimiser consistently outperform Databricks SQL for interactive workloads. For analytical queries where 5–30 seconds is acceptable, the difference narrows.
+Fifth, what latency and integration outcomes are required? Benchmark dashboard queries at realistic concurrency with both cold and warm caches, expected freshness, BI connectors, authentication, query pushdown, and end-to-end response time. Do not presume one vendor always wins at sub-second queries; capture the exact workload and configuration.
 
-Sixth, what are the contractual commitments to Snowflake? Early termination fees, committed spending commitments, and migration effort (rewriting Snowflake-specific SQL like QUALIFY, PIVOT, FLATTEN for other engines) have real costs that must be weighed against projected savings.
+Sixth, what contractual and compatibility constraints apply? Review committed spend, renewal dates, exit terms, data-transfer costs, migration effort, and SQL/function compatibility. Test the actual models and connectors—some syntax may be supported by multiple engines, while other behavior, data types, security policies, or performance characteristics may differ.
 
-My typical recommendation: if the team is building a new platform and has both ML and analytics requirements, start with the lakehouse. If the team has an established Snowflake investment with primarily SQL analytics workloads, the migration cost likely exceeds the benefit unless data volume is very large or ML requirements are growing significantly.`,
+I would recommend a time-boxed pilot with acceptance criteria, a rollback path, and a total-cost comparison. A new platform with shared ML and analytics requirements may be a good lakehouse candidate; an established warehouse that already meets requirements may be better left in place. The decision should follow measured benefits, service capabilities, and operational readiness rather than a blanket rule.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1140,23 +1290,23 @@ My typical recommendation: if the team is building a new platform and has both M
         {[
           {
             q: 'Appending to a Delta or Iceberg table from two concurrent writers without checking whether events could overlap',
-            a: 'Part 03\'s isolation explanation and this lesson\'s Error Library both flag the same gap: optimistic concurrency happily allows two concurrent APPENDs to the same partition to both succeed, which duplicates any event present in both batches. MERGE with a real key, not append, is the safe default whenever duplication is possible.',
+            a: 'A successful append is not a uniqueness guarantee. Compatible append transactions can both commit, while a writer that read a partition another transaction changed may instead conflict. Either outcome can leave duplicate business events if the source batches overlap. Define a stable event key and an idempotency/deduplication strategy; MERGE can help, but its concurrency, retry, and source-deduplication behavior must also be tested.',
           },
           {
             q: 'Running VACUUM with a retention window shorter than what your time travel queries actually need',
-            a: 'Part 04 and this lesson\'s Error Library are explicit that VACUUM permanently deletes data files and log entries outside the retention window — once that happens, the data cannot be recovered from Delta Lake itself. Set retention to match your longest realistic time-travel or audit need before ever running VACUUM in production.',
+            a: 'Delta VACUUM removes eligible unreferenced data files; transaction-log cleanup is a separate retention process. If a historical version still needs data files that VACUUM deletes, a time-travel read may no longer be possible. Match deleted-file retention, log retention, CDF consumption, active-reader needs, and recovery policy to the deployed Delta version and configuration before cleanup.',
           },
           {
             q: 'Assuming a REVOKE and a GRANT for the same group at different levels combine additively',
-            a: 'This lesson\'s Error Library shows a Unity Catalog user denied access despite being in a group with schema-level SELECT — because a table-level REVOKE for that group overrides the broader grant. Always check SHOW GRANTS on the specific table rather than assuming schema-level access propagates unconditionally.',
+            a: 'Unity Catalog privileges can inherit from parent securables to child objects. A table-level REVOKE is not a universal deny that cancels a privilege inherited from a schema or catalog. Inspect the effective grants, inheritance, principal memberships, ownership, and supported privilege model for the workspace; test using the affected identity rather than assuming the most-specific statement wins.',
           },
           {
             q: 'Migrating a large table\'s partition strategy in Delta Lake the same way you would in Iceberg',
-            a: 'Part 05 is explicit that this is exactly the capability gap between the two formats — Iceberg supports partition evolution with old and new specs coexisting with no rewrite, while Delta Lake still requires a full table rewrite for the same change, which is a real cost and outage-risk difference worth knowing before choosing a format.',
+            a: 'Iceberg partition evolution lets new files use a changed partition spec while old files retain their original spec. Other formats and services have different layout features—for example, supported Delta liquid-clustering changes are not the same mechanism as Iceberg partition-spec evolution. Check the exact table format, feature version, engine, and whether existing files need rewriting for the desired query layout.',
           },
           {
             q: 'Expecting a Databricks SQL query to match Snowflake\'s speed on the same data with no additional tuning',
-            a: 'This lesson\'s Error Library and Part 08\'s decision framework both note that Delta tables need their own optimisation — CLUSTER BY / OPTIMIZE ZORDER BY and periodic file compaction — to compete with Snowflake\'s built-in micro-partition pruning and result cache; a fresh, un-tuned Delta table will not perform the same out of the box.',
+            a: 'Query plans, layout, caching, compute sizing, concurrency, and service features affect both systems. Benchmark the same representative data and queries under controlled cold/warm cache conditions and realistic concurrency. Tune the selected service using its supported features—such as compaction, clustering, or data skipping where appropriate—and compare latency, freshness, and cost rather than presuming a universal performance ranking.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1175,29 +1325,29 @@ My typical recommendation: if the team is building a new platform and has both M
 
         {[
           {
-            error: `Delta Lake ConcurrentAppendException — concurrent writers both committed to the same partition and data is duplicated`,
-            cause: 'Two Spark jobs both read the current table version (v41), both wrote Parquet files, and both attempted to commit. Delta Lake\'s optimistic concurrency resolved the conflict by allowing both to commit (v42 and v43) because they were appending to the same partition using append mode — not merge mode. Delta\'s conflict detection allows concurrent appends to the same partition, so both commits succeed. If the same events were in both batches, they are now duplicated.',
-            fix: 'Use MERGE (upsert) semantics instead of append when there is any risk of duplicate events. MERGE with ON target.event_id = source.event_id prevents duplicates even with concurrent writers — the second writer\'s MERGE finds the rows already exist and performs UPDATE instead of INSERT. For streaming pipelines: use Spark Structured Streaming with checkpointing, which ensures exactly-once delivery to Delta Lake by handling concurrent write conflicts automatically with retries.',
+            error: `Duplicate business events after a successful Delta append, or ConcurrentAppendException after a concurrent write`,
+            cause: 'These are distinct outcomes. A compatible append may commit even when another append commits, because table transactions do not enforce uniqueness of event_id; overlapping input batches can therefore create duplicate rows. ConcurrentAppendException is a conflict error that can occur when a transaction adds files in a partition read by another transaction. The exact outcome depends on predicates, operations, isolation, and runtime/storage configuration.',
+            fix: 'First identify whether the issue is duplicate source data, a replayed micro-batch, or an optimistic-concurrency conflict. Make writes idempotent using stable event keys and durable source progress; deduplicate each MERGE source on its key and validate concurrent MERGE behavior for the deployed runtime. A native Delta streaming sink uses its checkpoint for progress, but arbitrary foreachBatch side effects are at-least-once unless made idempotent. Retry only conflicts the operation can safely retry, and monitor retries and duplicate rates.',
           },
           {
             error: `Iceberg commit fails: CommitFailedException — cannot commit because the base metadata has changed — after a long-running Spark job`,
             cause: 'An Iceberg MERGE or overwrite operation reads the table metadata at job start, runs for 45 minutes, and attempts to commit. During those 45 minutes, another writer committed a new snapshot, advancing the table metadata version. When the long job tries to commit, it finds the metadata version has changed — its commit references the old snapshot as base, which is now stale. Iceberg\'s optimistic concurrency rejects the commit.',
-            fix: 'Retry the Iceberg write — Iceberg\'s commit protocol includes automatic retry logic in most engines. If retries keep failing due to frequent concurrent writes, restructure the job to run shorter operations: split the large MERGE into smaller partition-level batches that each commit in seconds rather than minutes. Use Iceberg\'s isolation level setting: .option("isolation-level", "serializable") vs "snapshot" (default). Snapshot isolation allows concurrent reads but serialises writes to non-overlapping partitions; serializable provides stronger isolation but more conflicts.',
+            fix: 'Inspect the full exception and the engine/runtime retry policy before retrying; do not assume every Iceberg engine retries every failed commit automatically. A retry must revalidate the latest snapshot and the intended operation, and should be bounded with backoff. Reduce unnecessary overlap, keep operations appropriately sized, and select a documented isolation level only after checking its semantics for the operation and engine version. Validate output correctness after retries.',
           },
           {
             error: `Time travel query fails: AnalysisException — the version 15 does not exist in the transaction log — after VACUUM was run`,
-            cause: 'VACUUM was run with a retention duration shorter than the version being queried. VACUUM removes data files and log entries older than the configured retention period. If retention was set to 7 days and someone queries VERSION AS OF 15 which is 10 days old, the log entries and data files for version 15 were deleted by VACUUM.',
-            fix: 'For the immediate issue: the data cannot be recovered from Delta Lake if VACUUM deleted it. Check S3 versioning (if enabled) or S3 Glacier (if lifecycle policies preserved the objects) as last-resort recovery options. Going forward: set retention to match your time travel requirements. For 30-day audit capability: delta.logRetentionDuration = \'interval 30 days\'. Never run VACUUM with the retention check disabled (VACUUM table RETAIN 0 HOURS) in production. Add a governance check that alerts if VACUUM retention is configured below the organisational minimum.',
+            cause: 'The requested version may no longer be readable because required transaction-log history was cleaned up, required data files were removed by VACUUM, or both. Delta log retention and deleted-file retention are separate settings and cleanup processes. A longer log-retention setting alone cannot restore data files already removed by VACUUM.',
+            fix: 'Check the table history, deployed Delta version, log-retention and deleted-file-retention settings, VACUUM history, and storage-level recovery options. If a required data file was permanently deleted and no independent backup/version remains, Delta time travel cannot recreate it. Set and test both retention policies against recovery objectives and CDF consumers. Do not disable the VACUUM retention safety check or use an extremely short retention in production without a reviewed, documented reason.',
           },
           {
             error: `Unity Catalog error: PERMISSION_DENIED — user priya@freshcart.com does not have SELECT privilege on table freshcart_prod.silver.customers — despite being in the analysts group`,
-            cause: 'Unity Catalog grants are additive — but the effective permission is the intersection of grants at all levels. If priya is in the analysts group and analysts have GRANT SELECT ON SCHEMA silver, but there is a REVOKE SELECT ON TABLE silver.customers FROM GROUP analysts, the revoke at the table level overrides the schema-level grant. Unity Catalog\'s permission model applies the most specific applicable grant/revoke.',
-            fix: 'Check effective permissions: SHOW GRANTS ON TABLE freshcart_prod.silver.customers — this lists all grants and revokes applicable to the table. Look for any REVOKE or negative grant targeting analysts or priya specifically. If analysts should have access to silver.customers but with PII columns masked: do not REVOKE table access, instead apply a column masking policy on the sensitive columns. The analyst retains SELECT on the table but sees hashed/masked values for PII columns based on their group membership.',
+            cause: 'A missing SELECT can result from absent parent/child privileges, missing `USE CATALOG` or `USE SCHEMA`, principal/group membership, ownership, workspace bindings, or another applicable policy. Unity Catalog supports inherited privileges; a table-level REVOKE should not be treated as a deny that overrides a privilege inherited from a parent securable.',
+            fix: 'Inspect grants and inheritance on the catalog, schema, and table, confirm the user’s current group membership and required namespace privileges, and test as that identity. For PII, retain only the table access intended by policy and use supported Unity Catalog row filters or column masks (SQL UDFs attached with the documented ALTER TABLE / ALTER COLUMN syntax) when applicable. Verify the compute and object types support the policy feature.',
           },
           {
             error: `Databricks SQL query against Delta table is 10× slower than the same query in Snowflake — despite both reading the same analytical data`,
-            cause: 'Delta Lake tables on S3 do not have Snowflake\'s micro-partition metadata quality or result caching. The Databricks SQL query may be: (1) reading from an un-clustered Delta table with poor pruning, (2) experiencing a cold start (local disk cache empty after warehouse resume), or (3) reading from a table with many small files that requires listing overhead.',
-            fix: 'Apply the same optimisations Delta Lake supports. First, add CLUSTER BY (or run OPTIMIZE with ZORDER BY) on the most common filter columns: OPTIMIZE freshcart_prod.silver.orders ZORDER BY (store_id, order_date). Second, run OPTIMIZE to compact small files: OPTIMIZE freshcart_prod.silver.orders. Third, warm the Databricks SQL warehouse disk cache with a warm-up query after compute startup. Fourth, check that the Databricks SQL warehouse is appropriately sized. For interactive queries that must match Snowflake\'s sub-second result cache, consider keeping Snowflake for that specific workload while using Databricks for Spark-heavy processing.',
+            cause: 'A tenfold difference is a symptom to investigate, not proof of a product-wide limitation. Compare query plans, scanned bytes/files, pruning, statistics, file sizes, cache state, warehouse sizing, concurrency/queueing, data freshness, and whether both tests execute equivalent SQL against equivalent snapshots. Engine and service versions and table layout can also change the result.',
+            fix: 'Reproduce with representative queries and controlled cold/warm cache runs, then inspect each service’s query profile. On Databricks, evaluate supported statistics, file compaction, data skipping, clustering or Z-ordering for the actual table and workload; these are not interchangeable features and availability varies by table/service configuration. Size compute and concurrency deliberately, and compare end-to-end latency and cost. Retain a second warehouse only when measured workload or integration requirements justify it.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1276,17 +1426,63 @@ print(f"writer_B={b} snapshot={snapshot}")`}</WorkshopCode>
         </Para>
       </section>
 
+      <section style={{ marginBottom: 64 }} data-toc-kind="plain">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Primary Documentation for Version-Specific Behavior</SectionTitle>
+        <Para>
+          These references support the format and service behaviors discussed in
+          this lesson. Documentation evolves; check the version and deployment
+          that you actually run before applying a configuration or SQL example.
+        </Para>
+        <ul style={{ color: 'var(--muted)', lineHeight: 1.9, paddingLeft: 22 }}>
+          <li>
+            Delta Lake:
+            {' '}<a href="https://docs.delta.io/concurrency-control/">concurrency control</a>,
+            {' '}<a href="https://docs.delta.io/delta-storage/">storage configuration and S3 write modes</a>,
+            {' '}<a href="https://docs.delta.io/delta-streaming/">streaming reads and writes</a>,
+            {' '}<a href="https://docs.delta.io/delta-change-data-feed/">Change Data Feed</a>,
+            {' '}<a href="https://docs.delta.io/delta-utility/">VACUUM and table utilities</a>, and
+            {' '}<a href="https://docs.delta.io/delta-batch/">idempotent batch writes</a>.
+          </li>
+          <li>
+            Apache Iceberg:
+            {' '}<a href="https://iceberg.apache.org/docs/1.10.0/evolution/">schema and partition evolution</a>
+            {' '}and <a href="https://iceberg.apache.org/docs/1.10.2/reliability/">concurrent commit reliability</a>.
+          </li>
+          <li>
+            Apache Hudi:
+            {' '}<a href="https://hudi.apache.org/docs/table_types/">Copy-on-Write and Merge-on-Read table types</a>.
+          </li>
+          <li>
+            Databricks Unity Catalog:
+            {' '}<a href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts">privilege inheritance</a>,
+            {' '}<a href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/privileges-reference">privilege reference</a>,
+            {' '}<a href="https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/">row filters and column masks</a>,
+            {' '}and <a href="https://docs.databricks.com/aws/en/admin/system-tables/lineage/">lineage system tables</a>.
+          </li>
+          <li>
+            Databricks table layout:
+            {' '}<a href="https://docs.databricks.com/aws/en/tables/clustering">liquid clustering</a>
+            {' '}and its version-specific behavior.
+          </li>
+          <li>
+            AWS:
+            {' '}<a href="https://aws.amazon.com/s3/storage-classes/">Amazon S3 storage classes and durability</a>.
+          </li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'A lakehouse can reduce duplicate storage for workloads that share compatible tables and engines, but it does not automatically eliminate copies or create one source of truth. Define authoritative datasets and test actual consumers.',
-        'A lakehouse commonly combines object storage, a table format, catalog/governance services, and compute engines. Protocol versions, supported features, permissions, and operational behavior differ across implementations.',
-        'Delta Lake achieves ACID on S3 via a transaction log (_delta_log/). New Parquet data files are written but invisible to readers until an atomic log entry commits them. The log entry is a single S3 PUT — atomic, all-or-nothing. Concurrent writers use optimistic concurrency with conflict detection and retry.',
-        'Copy-on-Write (CoW) rewrites the entire affected file on every UPDATE/DELETE — fast reads, expensive writes. Merge-on-Read (MoR) writes small delete/change files and merges on read — cheap writes, more expensive reads. Choose CoW for analytics-heavy tables, MoR for high-velocity write workloads like CDC.',
-        'Time travel queries return table state at a previous version or timestamp. Delta Lake uses VERSION AS OF and TIMESTAMP AS OF. Iceberg uses FOR SYSTEM_VERSION AS OF and FOR SYSTEM_TIME AS OF. Retention is configurable — longer retention enables longer time travel windows but increases storage cost.',
-        'Iceberg partition evolution allows changing the partition strategy without rewriting any existing data. Old data retains its original partition spec in manifest metadata. New data uses the new spec. Queries efficiently prune both old and new data using the appropriate spec. Delta Lake lacks this feature — changing partition strategy requires full table rewrite.',
-        'Unity Catalog is a Databricks governance service; Apache Polaris implements the Iceberg REST Catalog specification. They are not interchangeable feature-for-feature. Compare supported identity, access control, lineage, audit, and engine integrations for the required versions.',
-        'Streaming and batch can share the same Delta/Iceberg tables. Spark Structured Streaming writes CDC events to Bronze Delta Lake in micro-batches. dbt batch jobs read the same Silver Delta tables for Gold aggregation. ML training Spark jobs read the same tables for feature extraction. One copy, all consumers.',
-        'Change Data Feed (CDF) on Delta Lake records which rows changed and how (insert/update/delete) alongside each write. Downstream Silver MERGE jobs can use CDF to read only the changed Bronze rows rather than scanning the entire Bronze table. Enable with ALTER TABLE SET TBLPROPERTIES (delta.enableChangeDataFeed = true).',
-        'Choose the lakehouse when ML and SQL analytics must share data without duplication, data volume is large enough that duplication is expensive, multiple engines are required, or building a new platform. Stick with a managed warehouse (Snowflake, BigQuery) when the workload is primarily SQL analytics, team has no Spark expertise, sub-second interactive performance is critical, or an existing warehouse investment is in place.',
+        'A lakehouse can reduce a specific data-copy pipeline when workloads share compatible, governed tables. It does not automatically eliminate materializations, caches, synchronization, or create identical snapshots for independent queries. Define authoritative datasets, freshness, and consumer contracts.',
+        'A lakehouse commonly combines object storage, a table format, catalog/governance services, and compute engines. Format versions, catalogs, supported features, permissions, storage coordination, and operational behavior differ across implementations; check exact reader and writer compatibility.',
+        'Delta Lake uses the _delta_log transaction protocol to define committed table snapshots. Correct commits depend on a supported storage-specific coordination implementation and configuration; an atomic object PUT alone is not the whole transaction protocol. Optimistic conflict detection does not enforce business-key uniqueness or deduplicate replayed events.',
+        'Copy-on-Write and Merge-on-Read describe table/write strategies whose availability and trade-offs depend on format, table type, engine, and features. Hudi exposes CoW and MoR table types; do not generalize identical behavior or a universal read/write winner to Delta, Iceberg, Hudi, and every engine.',
+        'Time travel reads historical table state only while required metadata and data files remain available. Delta log cleanup and VACUUM data-file cleanup are separate; retention settings, CDF consumers, active readers, and recovery policy must be planned together. Time travel alone is not an audit or backup guarantee.',
+        'Iceberg partition evolution allows new data files to use a new partition spec while existing files retain their original spec. Queries can plan across both layouts when the reader supports them; historical data is not physically rewritten, and pruning or performance may differ. Compare this with each format’s own clustering and layout capabilities.',
+        'Unity Catalog is a Databricks governance service; Apache Polaris implements the Iceberg REST Catalog specification. They are not interchangeable feature-for-feature. Compare identity, inherited privileges, row/column policies, lineage coverage, audit, and engine integrations for the required versions.',
+        'Streaming and batch can use the same table when format, engine, catalog, permissions, schema, and freshness requirements are compatible. Native sinks and arbitrary foreachBatch code have different delivery semantics; checkpoints, idempotency, retries, deletes, source ordering, and retention are part of the pipeline design.',
+        'Delta Change Data Feed exposes row-change metadata for supported changes after enablement. A CDF consumer must choose its starting version, handle the initial snapshot and deletes, deduplicate deterministically, and keep within retention. Storage and read costs vary by workload; measure rather than assuming a fixed overhead.',
+        'Choose between a lakehouse and managed warehouse by benchmarking representative workloads and comparing total operating cost, latency, concurrency, governance, interoperability, staffing, service maturity, migration, and contracts. No fixed data-volume or SQL/ML ratio, vendor ranking, or “open” label determines the right architecture.',
       ]} />
 
 
@@ -1296,7 +1492,7 @@ print(f"writer_B={b} snapshot={snapshot}")`}</WorkshopCode>
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 37 covers dimensional modelling — grain declaration, the four fact table types, star schema design, surrogate keys, and the modern wide-table pattern used in lakehouse architectures.
+          Lesson 36 continues with NoSQL Stores for Data Engineers — document, key-value, and wide-column models, their access patterns, trade-offs, and selection criteria.
         </p>
         <Link href="/learn/data-engineering/nosql-stores-data-engineers" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>Lesson 36 → NoSQL Stores for Data Engineers — Document, Key-Value, Wide-Column</Link>
       </div>
