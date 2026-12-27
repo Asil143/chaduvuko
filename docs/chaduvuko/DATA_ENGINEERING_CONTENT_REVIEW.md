@@ -72,6 +72,7 @@ The descriptions below identify concrete teaching additions and the issues exami
 | --- | --- | --- |
 | 36 | [nosql-stores-data-engineers](../../content/data-engineering/nosql-stores-data-engineers.tsx) | Completed: preserved and expanded the existing lesson; added product-scoped transaction/consistency, TTL, partition-key, and analytics CDC details for MongoDB, DynamoDB, Cassandra, and Bigtable; added a Cassandra key example and partition-sizing exercise; included official references and aligned navigation, quick-answer, and review-date metadata. |
 | 37 | [data-modelling](../../content/data-engineering/data-modelling.tsx) | Completed: preserved and expanded the existing lesson; corrected fact-table taxonomy, SCD2/time-boundary and dbt snapshot/incremental guidance, hashed-key and privacy claims, fact-to-fact fan-out, and performance/metric assumptions; added official references and aligned quick-answer, reading-time, and review-date metadata. |
+| 38 | [slowly-changing-dimensions](../../content/data-engineering/slowly-changing-dimensions.tsx) | Completed: preserved and expanded the lesson; covered SCD Types 0–7, corrected Type 5 and dbt snapshot semantics, aligned Type 2 half-open intervals and event-time examples, qualified retention and correction guidance, added late-change and bitemporal practice, authoritative references, and aligned quick-answer, curriculum, navigation, and review-date metadata. |
 
 ## Reproducible verification
 

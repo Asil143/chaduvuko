@@ -785,26 +785,11 @@
  "/learn/data-engineering/slowly-changing-dimensions": {
   "kind": "table",
   "columns": [
-   "customer_id",
-   "city",
-   "valid_from",
-   "valid_to",
-   "is_current"
+   "city"
   ],
   "rows": [
    [
-    "7",
-    "Austin",
-    "2023-01-01",
-    "2024-03-01",
-    "0"
-   ],
-   [
-    "7",
-    "Denver",
-    "2024-03-01",
-    "NULL",
-    "1"
+    "Denver"
    ]
   ]
  },

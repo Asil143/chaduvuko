@@ -95,7 +95,7 @@ const moduleMeta: Record<string, { title: string; description: string }> = {
   'warehouse-concepts':           { title: 'Data Warehouse Concepts — Columnar Storage',          description: 'How a warehouse stores and queries data at scale — the internals.'                             },
   'lakehouse-architecture':       { title: 'Lakehouse Architecture — Why It Exists',              description: 'The best of warehouse and lake in one architecture.'                                           },
   'data-modelling':               { title: 'Data Modelling — Dimensional, Star, Snowflake Schema', description: 'How to organise data so analysts can query it fast and intuitively.'                         },
-  'slowly-changing-dimensions':   { title: 'Slowly Changing Dimensions — SCD Types 1, 2 and 3',  description: 'One of the most tested DE interview topics — what happens when a dimension changes.'          },
+  'slowly-changing-dimensions':   { title: 'Slowly Changing Dimensions — SCD Types 0–7',        description: 'Model captured history, half-open Type 2 intervals, dbt snapshots, late corrections, and current-profile reporting.' },
   'data-vault':                   { title: 'Data Vault 2.0 — Hubs, Links and Satellites',         description: 'The advanced modelling pattern used by large enterprises.'                                     },
   'data-quality':                 { title: 'Data Quality — Dimensions, Testing and Validation',   description: 'The six quality dimensions, how to test for each, what breaks when you skip this.'            },
   'monitoring-observability':     { title: 'Data Observability — Metrics, Logging, Anomaly Detection', description: 'How to know something is wrong before your users do.'                                   },

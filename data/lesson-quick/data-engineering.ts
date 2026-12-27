@@ -925,29 +925,46 @@ LIMIT 5;`,
   },
 
   [`${E}/slowly-changing-dimensions`]: {
-    answer: 'Slowly changing dimensions decide what happens to history when a dimension attribute changes. Type 1 overwrites it, Type 2 adds a new row version with valid_from and valid_to dates so old facts keep their old context, and Type 3 keeps the previous value in an extra column.',
+    answer: 'Slowly changing dimensions define how modeled attribute changes affect history. Types 0–7 cover original-value retention, overwrite, version rows, bounded previous-value columns, mini-dimensions and hybrid/current-state access. Type 2 preserves captured versions when its source and retention process record them; snapshots do not guarantee every source transition.',
     points: [
-      'Type 2 is the most common when history matters.',
-      'Expire the current row and insert the new version together.',
-      'Join facts to the version valid at the event date.',
+      'Choose a policy per attribute: current state, event-time history, original value, or a combination.',
+      'For Type 2, close the old interval and add the new version atomically at one defined boundary.',
+      'Join by the stored version key or a tested half-open event-time range; do not use the current row for historical attribution.',
     ],
     example: {
       label: 'A Type 2 history: a customer moves cities',
       lang: 'sql',
-      code: `CREATE TABLE dim_customer (customer_id INT, city TEXT, valid_from TEXT, valid_to TEXT, is_current INT);
-INSERT INTO dim_customer VALUES (7, 'Austin', '2023-01-01', NULL, 1);
+      code: `CREATE TABLE dim_customer (
+  customer_sk INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  city TEXT NOT NULL,
+  valid_from TEXT NOT NULL, -- ISO-8601 dates sort chronologically as text
+  valid_to TEXT,
+  is_current BOOLEAN NOT NULL,
+  CHECK (valid_to IS NULL OR valid_to > valid_from)
+);
+INSERT INTO dim_customer VALUES (1, 7, 'Austin', '2023-01-01', NULL, 1);
 
+BEGIN;
 UPDATE dim_customer SET valid_to = '2024-03-01', is_current = 0
 WHERE customer_id = 7 AND is_current = 1;
-INSERT INTO dim_customer VALUES (7, 'Denver', '2024-03-01', NULL, 1);
+INSERT INTO dim_customer
+  (customer_sk, customer_id, city, valid_from, valid_to, is_current)
+VALUES (2, 7, 'Denver', '2024-03-01', NULL, 1);
+COMMIT;
 
-SELECT * FROM dim_customer ORDER BY valid_from;`,
+-- The end boundary is exclusive: 2024-03-01 matches Denver, not Austin.
+SELECT city
+FROM dim_customer
+WHERE customer_id = 7
+  AND '2024-03-01' >= valid_from
+  AND (valid_to IS NULL OR '2024-03-01' < valid_to);`,
     },
     check: {
-      question: 'Which SCD type keeps the full history of an attribute?',
+      question: 'Which SCD type represents captured attribute changes with a new row per version?',
       options: ['Type 0', 'Type 1', 'Type 2', 'Type 3'],
       answer: 2,
-      explanation: 'Type 2 adds a row per version. Type 1 overwrites, and Type 3 keeps only one previous value.',
+      explanation: 'Type 2 adds a row for each captured version. Type 1 overwrites, while Type 3 stores bounded previous-value history in another column.',
     },
   },
 

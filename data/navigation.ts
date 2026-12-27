@@ -33,7 +33,7 @@ export const PAGE_ORDER: PageMeta[] = [
   { href: '/learn/data-engineering/python-for-de',              title: 'Python for DE',                     section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '15 min' },
   { href: '/learn/data-engineering/data-modelling',             title: 'Data Modelling',                    section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '65 min' },
   { href: '/learn/data-engineering/data-vault',                 title: 'Data Vault',                        section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
-  { href: '/learn/data-engineering/slowly-changing-dimensions', title: 'Slowly Changing Dimensions',        section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '14 min' },
+  { href: '/learn/data-engineering/slowly-changing-dimensions', title: 'Slowly Changing Dimensions',        section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '60 min' },
   { href: '/learn/data-engineering/medallion-architecture',     title: 'Medallion Architecture',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '65 min' },
   { href: '/learn/data-engineering/data-lake-architecture',     title: 'Data Lake Architecture',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '55 min' },
   { href: '/learn/data-engineering/lakehouse-architecture',     title: 'Lakehouse Architecture',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '60 min' },
