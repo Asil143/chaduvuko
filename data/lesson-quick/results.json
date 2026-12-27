@@ -538,11 +538,15 @@
   ],
   "rows": [
    [
-    "null customer",
+    "missing order_id",
     "0"
    ],
    [
     "duplicate order_id",
+    "0"
+   ],
+   [
+    "null customer",
     "0"
    ],
    [

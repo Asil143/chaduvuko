@@ -6,9 +6,9 @@ import { KeyTakeaways } from '@/components/content/KeyTakeaways'
 import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/DEWorkshop'
 
 export const metadata: Metadata = {
-  title: 'Data Quality — Dimensions, Testing, Monitoring, and Contracts | Chaduvuko',
+  title: 'Data Quality — Tests, Contracts, Monitoring, and Publication Gates | Chaduvuko',
   description:
-    'Data quality from first principles — the six dimensions, dbt tests at every layer, Great Expectations and Soda, anomaly detection, data contracts, and building quality into the pipeline rather than checking it at the end.',
+    'Define grain-aware quality checks, use dbt and framework validations, investigate seasonal anomalies, enforce producer-consumer contracts, and make explicit publication decisions.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -78,8 +78,8 @@ const CompareTable = ({ headers, rows, keys }: CompareTableProps) => (
 export default function DataQualityModule() {
   return (
     <LearnLayout
-      title="Data Quality — Dimensions, Testing, Monitoring, and Contracts"
-      description="The six dimensions of quality, dbt tests at every layer, anomaly detection, data contracts, and building quality into pipelines rather than checking at the end."
+      title="Data Quality — Tests, Contracts, Monitoring, and Publication Gates"
+      description="Define grain-aware quality checks, investigate baseline deviations, enforce producer-consumer contracts, and gate publication with explicit quality evidence."
       section="Data Engineering — Lesson 40"
       readTime="75 min"
     >
@@ -90,19 +90,22 @@ export default function DataQualityModule() {
         <SectionTitle>Data Quality Is an Engineering Problem, Not a Monitoring Problem</SectionTitle>
 
         <Para>
-          The most common data quality approach is reactive: run queries on the
-          warehouse after data has been loaded, discover problems, investigate,
-          fix, and repeat. This approach produces a data platform where analysts
-          distrust the data, engineers spend most of their time on incidents, and
-          every new source integration introduces a new class of quality problems.
+          One failure pattern is to detect defects only after they reach
+          consumer-facing tables: investigate, repair, rebuild, and repeat.
+          How often this happens and how costly it becomes depends on the
+          product, controls, recovery design, and the affected decisions. A
+          quality program combines prevention, detection, communication, and
+          recovery; monitoring alone cannot establish that data is correct.
         </Para>
 
         <Para>
-          The correct approach is preventive: build quality checks into every
-          pipeline stage, test at every layer boundary, alert on anomalies before
-          analysts hit them, and define quality contracts with source system owners
-          so violations are caught at ingestion rather than at Gold. This lesson
-          builds that whole stack around FreshCart&rsquo;s orders pipeline.
+          A practical approach places checks where they can make a useful
+          decision: preserve received evidence, validate schema and row
+          invariants, test transformations, reconcile published measures, and
+          alert an owner when an agreed service objective is at risk. Some
+          defects can be isolated at ingestion; others require downstream
+          context or an independent source. This lesson applies those choices
+          to a fictional FreshCart orders pipeline.
         </Para>
 
         <HighlightBox>
@@ -111,11 +114,11 @@ export default function DataQualityModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             {[
-              { dim: 'Completeness', color: '#00e676', def: 'Are all expected records present? Are required fields populated?', check: 'Row count vs expected range. NOT NULL on required columns. Freshness of last update.' },
-              { dim: 'Accuracy', color: '#7b61ff', def: 'Do values correctly represent the real-world state they describe?', check: 'Value range checks. Cross-system reconciliation. Business rule validation.' },
-              { dim: 'Consistency', color: '#f97316', def: 'Do the same facts have the same representation across systems and time?', check: 'Referential integrity. Cross-table aggregation reconciliation. Schema consistency.' },
+              { dim: 'Completeness', color: '#00e676', def: 'Are expected records and required fields present for a defined population and interval?', check: 'Compare against source manifests, expected windows, required fields, and deletion/late-data rules.' },
+              { dim: 'Accuracy', color: '#7b61ff', def: 'Do values agree with trusted evidence about the real-world state they represent?', check: 'Use authoritative comparisons, reconciliations, domain knowledge, and reviewed business rules; a range check alone is not proof.' },
+              { dim: 'Consistency', color: '#f97316', def: 'Do related representations agree under their documented keys, grain, and time semantics?', check: 'Referential checks, compatible schemas, and reconciliations at matching grain and time.' },
               { dim: 'Timeliness', color: '#4285f4', def: 'Is data available when it is expected? Are updates arriving on schedule?', check: 'Source freshness check. Pipeline SLA monitoring. Load timestamp monitoring.' },
-              { dim: 'Uniqueness', color: '#ffd700', def: 'Does each real-world entity appear exactly once? No duplicates in primary keys.', check: 'Primary key uniqueness. Deduplication ratio monitoring. Surrogate key integrity.' },
+              { dim: 'Uniqueness', color: '#ffd700', def: 'Is the declared key unique at the declared table grain?', check: 'Test the correct business key and grain; event tables may legitimately contain repeated entity IDs.' },
               { dim: 'Validity', color: '#ff4757', def: 'Do values conform to the expected format, range, and domain rules?', check: 'Accepted values. Pattern matching. Referential integrity. Business rule constraints.' },
             ].map((item) => (
               <div key={item.dim} style={{ background: 'var(--bg2)', border: `1px solid ${item.color}25`, borderTop: `3px solid ${item.color}`, borderRadius: 8, padding: '12px 14px' }}>
@@ -127,35 +130,38 @@ export default function DataQualityModule() {
           </div>
         </HighlightBox>
 
-        <SubSubTitle>Where a problem is caught determines how much it costs</SubSubTitle>
+        <SubSubTitle>Where a problem is caught changes its blast radius and recovery work</SubSubTitle>
 
-        <CodeBox label="The cost of late quality detection — why layer matters">{`SOURCE SYSTEM (before ingestion):
-  Cost: reject the record, log to DLQ, notify source team
-  Recovery time: minutes
+        <CodeBox label="Illustrative failure path — impact depends on the pipeline and recovery contract">{`SOURCE BOUNDARY (when the producer can validate):
+  Possible action: reject or flag the record, retain evidence, notify an owner
+  Recovery: depends on producer correction and replay support
 
-BRONZE LAYER (after landing):
-  Cost: record in DLQ, Bronze intact, Silver/Gold unaffected
-  Recovery time: hours (after source team fixes and resends)
+RAW LANDING (after receipt):
+  Possible action: retain the received payload and quarantine invalid rows
+  Recovery: depends on retention, partitioning, replay, and privacy policy
 
-SILVER LAYER (after transformation):
-  Cost: dbt run fails, Silver not updated, Gold build blocked
-  Recovery time: hours to a day
+CURATED TRANSFORM (after validation):
+  Possible action: fail a critical test or publish an approved partial result
+  Recovery: identify affected inputs and rebuild from a trusted boundary
 
-GOLD LAYER (after aggregation):
-  Cost: Gold table has wrong data, dashboards show wrong metrics
-  Recovery time: 1-3 days (investigation + fix + rebuild)
+SERVING MODEL:
+  Possible action: hold or mark a result stale while an owner investigates
+  Recovery: quantify impacted consumers, correct the source/model, backfill
 
-ANALYST DASHBOARD (after analyst queries):
-  Cost: analyst escalates, business decisions already made on wrong data
-  Recovery time: unknown, trust damage lasting weeks
+CONSUMER DISCOVERY:
+  Possible action: incident response and decision review
+  Recovery: can require correction, restatement, communication, and audit
 
-THE RULE: every layer a quality issue traverses multiplies its cost by 10×.`}</CodeBox>
+There is no universal per-layer cost multiplier or recovery time. Earlier,
+well-placed detection can reduce propagation and rework, but impact depends on
+the defect, data volume, replayability, contracts, downstream use, and response.`}</CodeBox>
 
         <TryThis>
           Pick a table you work with and name, honestly, which layer would catch
           a bad value in it today — source contract, Bronze schema check, a dbt
-          test, or an analyst noticing the dashboard looks wrong. That answer is
-          your current cost multiplier.
+          test, or an analyst noticing the dashboard looks wrong. Note which
+          records and consumers are affected, and what evidence is available to
+          recover safely; those are more actionable than a generic cost multiplier.
         </TryThis>
       </section>
 
@@ -164,68 +170,104 @@ THE RULE: every layer a quality issue traverses multiplies its cost by 10×.`}</
       {/* ── Part 02 — dbt Tests ───────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 02 — dbt Tests" />
-        <SectionTitle>dbt Tests — The Standard Quality Layer for the Transformation Pipeline</SectionTitle>
+        <SectionTitle>dbt Data Tests — Assertions for Models, Sources, and Consumers</SectionTitle>
 
         <Para>
-          dbt tests are the most widely used data quality mechanism for ELT
-          platforms in 2026. They run after every dbt build, catching quality
-          issues before Gold tables are consumed.
+          dbt data tests are SQL assertions over selected project resources.
+          Generic tests such as <code>not_null</code>, <code>unique</code>,
+          <code>accepted_values</code>, and <code>relationships</code> cover
+          useful invariants, but only the properties they encode. Tests run
+          when selected by the command or build; they do not automatically run
+          after every model change unless the orchestration invokes them.
         </Para>
 
-        <SubSubTitle>The four generic tests, on FreshCart&rsquo;s orders model</SubSubTitle>
+        <SubSubTitle>Four built-in generic tests, on FreshCart&rsquo;s orders model</SubSubTitle>
 
-        <CodeBox label="models/silver/_schema.yml — not_null, unique, accepted_values, relationships">{`models:
+        <CodeBox label="dbt Core 1.10.6+ example — built-in and dbt-utils tests">{`models:
   - name: silver_orders
     columns:
       - name: order_id
         data_tests:
           - not_null           # catches missing PKs
-          - unique              # catches duplicates at the grain
+          - unique             # valid only if order_id is unique at this model's grain
 
       - name: customer_id
         data_tests:
           - not_null
           - relationships:      # referential integrity to parent table
-              to: ref('silver_customers')
-              field: customer_id
-              severity: warn    # warn not error: some orders arrive before customers
+              arguments:
+                to: ref('silver_customers')
+                field: customer_id
+              config:
+                severity: warn  # reporting severity; publication is orchestration policy
 
       - name: status
         data_tests:
           - not_null
-          - accepted_values:    # domain validation
-              values: ['placed', 'confirmed', 'preparing', 'ready',
-                       'picked_up', 'delivering', 'delivered', 'cancelled']
+          - accepted_values:   # a closed set is a deliberate contract choice
+              arguments:
+                values: ['placed', 'confirmed', 'preparing', 'ready',
+                         'picked_up', 'delivering', 'delivered', 'cancelled']
 
       - name: order_amount
         data_tests:
           - not_null
-          - dbt_utils.accepted_range: {min_value: 0, max_value: 500000}`}</CodeBox>
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 500000`}</CodeBox>
+        <Para>
+          The range check requires dbt-utils in the project. Its threshold is
+          an illustrative business rule, not a universal valid order amount.
+        </Para>
 
-        <SubSubTitle>Table-level tests, and checking Bronze freshness</SubSubTitle>
+        <SubSubTitle>Table reconciliation and timestamp-based source freshness</SubSubTitle>
 
-        <CodeBox label="Row-count reconciliation and source freshness thresholds">{`models:
+        <CodeBox label="dbt-utils reconciliation and dbt source freshness">{`models:
   - name: silver_customers
     data_tests:
-      - dbt_utils.equal_rowcount: {compare_model: ref('stg_customers')}
-      - dbt_utils.recency: {datepart: hour, field: updated_at, interval: 25}
+      - dbt_utils.equal_rowcount:
+          arguments:
+            compare_model: ref('stg_customers')
+      - dbt_utils.recency:
+          arguments:
+            datepart: hour
+            field: updated_at
+            interval: 25
 
 sources:
   - name: bronze
     database: freshcart_prod
+    config:
+      loaded_at_field: _bronze_ingested_at # TIMESTAMPTZ, not a date rounded to midnight
+      freshness:
+        warn_after:  {count: 25, period: hour}
+        error_after: {count: 49, period: hour}
     tables:
       - name: orders
-        freshness:
-          warn_after:  {count: 25, period: hour}
-          error_after: {count: 49, period: hour}
-        loaded_at_field: _bronze_date`}</CodeBox>
+        # Source-level freshness config is inherited by this table.
+`}</CodeBox>
+        <Para>
+          The reconciliation tests also require dbt-utils. These are
+          illustrative thresholds; <code>equal_rowcount</code> is appropriate
+          only when both models describe the same population and grain. dbt
+          moved <code>freshness</code> under <code>config</code> in v1.9 and
+          <code>loaded_at_field</code> in v1.10. Core v2 uses{' '}
+          <code>dbt freshness --select &quot;source:bronze.orders&quot;</code>{' '}
+          (v1.x uses{' '}
+          <code>dbt source freshness</code>).
+        </Para>
 
         <Output>{`$ dbt test --select silver_orders
-1 of 4 PASS not_null_silver_orders_order_id
-2 of 4 PASS unique_silver_orders_order_id
-3 of 4 WARN relationships_silver_orders_customer_id__customer_id__ref_silver_customers_
-4 of 4 PASS accepted_values_silver_orders_status
-Done. PASS=3 WARN=1 ERROR=0`}</Output>
+1 of 8 PASS not_null_silver_orders_order_id
+2 of 8 PASS unique_silver_orders_order_id
+3 of 8 PASS not_null_silver_orders_customer_id
+4 of 8 WARN relationships_silver_orders_customer_id__customer_id__ref_silver_customers_
+5 of 8 PASS not_null_silver_orders_status
+6 of 8 PASS accepted_values_silver_orders_status
+7 of 8 PASS not_null_silver_orders_order_amount
+8 of 8 PASS accepted_range_silver_orders_order_amount
+Done. PASS=7 WARN=1 ERROR=0 SKIP=0`}</Output>
 
         <SubSubTitle>Custom tests for business rules dbt&rsquo;s generic tests can&rsquo;t express</SubSubTitle>
 
@@ -239,30 +281,49 @@ WHERE order_amount < 0;`}</CodeBox>
   - name: delivered_at
     data_tests:
       - dbt_utils.expression_is_true:
-          expression: "delivered_at >= created_at OR delivered_at IS NULL"
+          arguments:
+            expression: "delivered_at >= created_at OR delivered_at IS NULL"
 
   - name: order_amount
     data_tests:
       - dbt_utils.expression_is_true:
-          expression: "order_amount >= discount_amount"`}</CodeBox>
+          arguments:
+            expression: "order_amount IS NOT NULL AND discount_amount IS NOT NULL AND order_amount >= discount_amount"`}</CodeBox>
+        <Para>
+          Keep explicit <code>not_null</code> tests for required fields: SQL
+          predicates that evaluate to <code>NULL</code> are not equivalent to
+          a failed boolean condition.
+        </Para>
 
-        <CodeBox label="A custom generic test — reusable across any two tables">{`{% test assert_column_sum_equals(model, column_name, compare_model, compare_column) %}
-WITH model_sum   AS (SELECT SUM({{ column_name }}) AS total FROM {{ model }}),
+        <CodeBox label="A custom generic test — reusable across two compatible tables">{`{% test assert_column_sum_equals(model, column_name, compare_model, compare_column, tolerance=0) %}
+WITH model_sum AS (SELECT SUM({{ column_name }}) AS total FROM {{ model }}),
      compare_sum AS (SELECT SUM({{ compare_column }}) AS total FROM {{ compare_model }})
-SELECT m.total AS model_total, c.total AS compare_total, ABS(m.total - c.total) AS difference
-FROM model_sum m, compare_sum c
-WHERE ABS(m.total - c.total) > 0.01
+SELECT m.total AS model_total, c.total AS compare_total
+FROM model_sum m CROSS JOIN compare_sum c
+WHERE (m.total IS NULL) <> (c.total IS NULL)
+   OR (m.total IS NOT NULL AND c.total IS NOT NULL
+       AND ABS(m.total - c.total) > {{ tolerance }})
 {% endtest %}
 
 # Usage:
 # - name: order_amount
-#   tests:
-#     - assert_column_sum_equals: {compare_model: ref('silver_payments'), compare_column: payment_amount}`}</CodeBox>
+#   data_tests:
+#     - assert_column_sum_equals:
+#         arguments:
+#           compare_model: ref('silver_payments')
+#           compare_column: payment_amount
+#           tolerance: 0`}</CodeBox>
+        <Para>
+          Choose tolerance from the measure&rsquo;s unit and rounding contract.
+          Matching totals do not prove row-level matching; also reconcile key
+          coverage and grain. If both sums are <code>NULL</code>, this test
+          passes, so test input completeness separately.
+        </Para>
 
         <Output>{`$ dbt test -s silver_orders --store-failures
 FAIL assert_no_negative_amounts (3 rows)
-# creates dbt_test__audit.assert_no_negative_amounts — query it directly:
-SELECT * FROM dbt_test__audit.assert_no_negative_amounts;`}</Output>
+# With store_failures configured, the adapter/project-specific failure relation
+# contains failing rows; inspect its actual schema and relation name.`}</Output>
 
         <SubSubTitle>Testing strategy by layer</SubSubTitle>
 
@@ -271,14 +332,14 @@ SELECT * FROM dbt_test__audit.assert_no_negative_amounts;`}</Output>
             { label: 'Layer' },
             { label: 'What to test', color: '#00e676' },
             { label: 'Severity', color: '#f97316' },
-            { label: 'Blocks downstream?', color: '#7b61ff' },
+            { label: 'Typical publication response', color: '#7b61ff' },
           ]}
           keys={['layer', 'what', 'severity', 'blocks']}
           rows={[
-            { layer: 'Source (Bronze)', what: 'Schema existence, file freshness, basic row count range', severity: 'warn for freshness, error for missing schema', blocks: 'Warn only — Bronze always loads raw' },
-            { layer: 'Staging (stg_)', what: 'not_null on PK, accepted_values on categoricals', severity: 'error on PK, warn on domain checks', blocks: 'Yes — stale staging blocks Silver' },
-            { layer: 'Silver', what: 'Uniqueness on PK, not_null, relationships, value ranges, freshness', severity: 'error on PK+nulls, warn on relationships', blocks: 'Yes — bad Silver blocks Gold' },
-            { layer: 'Gold', what: 'Row count anomaly, sum reconciliation to Silver, metric ranges', severity: 'error on reconciliation, warn on anomalies', blocks: 'Yes — bad Gold blocks dashboard load' },
+            { layer: 'Source boundary', what: 'Schema, expected partitions/windows, source manifest and freshness', severity: 'Critical contract violations may quarantine; preserve received evidence where policy permits', blocks: 'Publication action is explicit; do not silently discard source data' },
+            { layer: 'Staging', what: 'Required fields, parseability, declared keys and source-domain checks', severity: 'Severity follows downstream risk and known source behavior', blocks: 'Orchestration decides whether a failure blocks curated publication' },
+            { layer: 'Silver', what: 'Grain-aware uniqueness, relationships, ranges, and reconciliations', severity: 'Fail, warn, or quarantine according to the test contract', blocks: 'A critical failed invariant may hold dependent models' },
+            { layer: 'Gold', what: 'Metric reconciliation, cohort coverage, expected-period completeness', severity: 'Block or label stale/partial output according to consumer agreement', blocks: 'Publication gates are configured; test severity alone is not the whole policy' },
           ]}
         />
       </section>
@@ -291,34 +352,77 @@ SELECT * FROM dbt_test__audit.assert_no_negative_amounts;`}</Output>
         <SectionTitle>Anomaly Detection — Catching What Rule-Based Tests Miss</SectionTitle>
 
         <Para>
-          Rule-based tests catch known violations. Anomaly detection catches
-          unknown violations — a Silver table suddenly receiving 90% fewer rows
-          than yesterday, a metric that was never negative suddenly going
-          negative. No rule was written for these because nobody anticipated them.
+          Rule-based tests check explicit invariants. Anomaly detection looks
+          for deviations in measured patterns that fixed rules may not cover —
+          for example, a material volume drop or a changed metric distribution.
+          A deviation is evidence to investigate, not proof that the data is
+          wrong; seasonality, launches, and real business events can also change
+          the observed pattern.
         </Para>
 
-        <SubSubTitle>Row count anomaly — comparing today to a rolling average</SubSubTitle>
+        <SubSubTitle>Volume anomaly — compare the same weekday and include expected zero-row dates</SubSubTitle>
 
-        <CodeBox label="models/monitoring/mon_row_count_check.sql">{`WITH daily_counts AS (
-    SELECT DATE(ingested_at) load_date, COUNT(*) row_count
-    FROM silver.orders WHERE ingested_at >= CURRENT_DATE - 30
+        <CodeBox label="PostgreSQL example — calendar spine plus four matching weekdays">{`WITH calendar AS (
+    SELECT generate_series(
+        CURRENT_DATE - INTERVAL '35 days',
+        CURRENT_DATE,
+        INTERVAL '1 day'
+    )::date AS load_date
+),
+observed AS (
+    SELECT ingested_at::date AS load_date, COUNT(*) AS row_count
+    FROM silver.orders
+    WHERE ingested_at >= CURRENT_DATE - INTERVAL '35 days'
+      AND ingested_at < CURRENT_DATE + INTERVAL '1 day'
     GROUP BY 1
 ),
+daily AS (
+    SELECT c.load_date, COALESCE(o.row_count, 0) AS row_count
+    FROM calendar c
+    LEFT JOIN observed o USING (load_date)
+),
+today AS (
+    SELECT load_date, row_count, EXTRACT(DOW FROM load_date) AS weekday
+    FROM daily
+    WHERE load_date = CURRENT_DATE
+),
+history AS (
+    SELECT d.row_count
+    FROM daily d
+    CROSS JOIN today t
+    WHERE d.load_date < t.load_date
+      AND EXTRACT(DOW FROM d.load_date) = t.weekday
+    ORDER BY d.load_date DESC
+    LIMIT 4
+),
 stats AS (
-    SELECT load_date, row_count,
-        AVG(row_count) OVER (ORDER BY load_date ROWS BETWEEN 7 PRECEDING AND 1 PRECEDING) rolling_7d_avg
-    FROM daily_counts
+    SELECT t.load_date, t.row_count, AVG(h.row_count) AS expected_avg,
+           COUNT(h.row_count) AS history_days
+    FROM today t
+    LEFT JOIN history h ON TRUE
+    GROUP BY t.load_date, t.row_count
 )
-SELECT load_date, row_count, ROUND(rolling_7d_avg, 0) expected_avg,
-    CASE WHEN ABS(row_count - rolling_7d_avg) / NULLIF(rolling_7d_avg, 0) > 0.5 THEN 'CRITICAL'
-         WHEN ABS(row_count - rolling_7d_avg) / NULLIF(rolling_7d_avg, 0) > 0.3 THEN 'WARNING'
-         ELSE 'OK' END AS status
-FROM stats WHERE load_date = CURRENT_DATE;`}</CodeBox>
+SELECT load_date, row_count, ROUND(expected_avg, 0) expected_avg,
+       CASE
+         WHEN history_days < 4 THEN 'INSUFFICIENT_HISTORY'
+         WHEN expected_avg = 0 AND row_count > 0 THEN 'REVIEW_BASELINE'
+         WHEN expected_avg = 0 THEN 'OK'
+         WHEN row_count = 0 OR ABS(row_count - expected_avg) / expected_avg > 0.5 THEN 'CRITICAL'
+         WHEN ABS(row_count - expected_avg) / expected_avg > 0.3 THEN 'WARNING'
+         ELSE 'OK'
+       END AS status
+FROM stats;`}</CodeBox>
+        <Para>
+          Convert timestamps to the business&rsquo;s agreed timezone before
+          deriving a date. The calendar spine makes an expected zero-row day
+          visible; use scheduled windows instead of calendar days when that is
+          the actual data contract. The 30%/50% bands are example thresholds,
+          not universal defaults.
+        </Para>
 
         <Output>{`load_date    row_count  expected_avg  status
 2026-03-17   4,820      48,200        CRITICAL
-# Monday's orders table has 10% of its expected volume — alert fires
-# before any analyst opens a dashboard`}</Output>
+# Illustrative: Tuesday volume is 10% of the previous four Tuesdays' average.`}</Output>
 
         <SubSubTitle>Z-score anomaly on a numeric metric</SubSubTitle>
 
@@ -330,35 +434,55 @@ def detect_metric_anomaly(metric_name: str, today_value: float,
         return {'status': 'insufficient_history', 'z_score': None}
     mean, stdev = statistics.mean(historical_values), statistics.stdev(historical_values)
     if stdev == 0:
-        return {'status': 'no_variance', 'z_score': 0}
+        return {'metric': metric_name, 'today_value': today_value, 'mean': round(mean, 2),
+                'z_score': None, 'status': 'OK' if today_value == mean else 'ANOMALY',
+                'reason': 'zero_variance'}
     z_score = abs(today_value - mean) / stdev
     return {'metric': metric_name, 'today_value': today_value, 'mean': round(mean, 2),
             'z_score': round(z_score, 2), 'status': 'ANOMALY' if z_score > z_threshold else 'OK'}
 
-result = detect_metric_anomaly('daily_revenue', query_gold_revenue(date='2026-03-17'),
-                                query_gold_revenue(last_n_days=30))
-if result['status'] == 'ANOMALY':
-    send_alert(f"Revenue anomaly: z_score={result['z_score']}, today={result['today_value']}")`}</CodeBox>
+result = detect_metric_anomaly('daily_revenue', 812000.0,
+                                [300000, 340000, 380000, 420000, 460000, 500000, 540000])`}</CodeBox>
 
-        <Output>{`>>> detect_metric_anomaly('daily_revenue', 812000.0, [420000]*30)
-{'metric': 'daily_revenue', 'today_value': 812000.0, 'mean': 420000.0, 'z_score': 4.1, 'status': 'ANOMALY'}`}</Output>
+        <Para>
+          The standard deviation here is computed from historical observations;
+          seven points is only a minimum guard against an empty sample, not a
+          statistical guarantee. Compare like-for-like periods and review
+          distribution shape, outliers, and business context before paging or
+          blocking a publication.
+        </Para>
 
-        <SubSubTitle>dbt source freshness, and automated tracking with Elementary</SubSubTitle>
+        <Output>{`>>> detect_metric_anomaly('daily_revenue', 812000.0,
+...     [300000, 340000, 380000, 420000, 460000, 500000, 540000])
+{'metric': 'daily_revenue', 'today_value': 812000.0, 'mean': 420000, 'z_score': 4.54, 'status': 'ANOMALY'}`}</Output>
+        <Output>{`>>> detect_metric_anomaly('daily_revenue', 1200.0, [1000.0] * 7)
+{'metric': 'daily_revenue', 'today_value': 1200.0, 'mean': 1000.0, 'z_score': None, 'status': 'ANOMALY', 'reason': 'zero_variance'}`}</Output>
+        <Para>
+          In a scheduled monitor, route this result to an alerting adapter only
+          after applying the metric owner&rsquo;s severity and response policy.
+          The illustrative function reports a score; it does not decide
+          whether to page, hold data, or notify consumers.
+        </Para>
 
-        <CodeBox label="Freshness thresholds, and a package that learns normal ranges automatically">{`sources:
+        <SubSubTitle>dbt source freshness and configured Elementary monitors</SubSubTitle>
+
+        <CodeBox label="dbt Core 1.10 source freshness configuration">{`sources:
   - name: bronze
+    config:
+      loaded_at_field: _bronze_ingested_at
+      freshness:
+        warn_after:  {count: 2, period: hour}
+        error_after: {count: 6, period: hour}
     tables:
       - name: orders
-        loaded_at_field: ingested_at
-        freshness:
-          warn_after:  {count: 2, period: hour}
-          error_after: {count: 6, period: hour}
 
-# dbt source freshness — run as an Airflow task, fail the DAG if stale
+# dbt Core v1.x:
+# dbt source freshness --select source:bronze.orders
+# dbt Core v2:
+# dbt freshness --select "source:bronze.orders"
 
-# Elementary (pip install elementary-data) auto-tracks, per model:
-# row count, null % per column, distinct value count — all per time period,
-# and alerts on deviation with no rules written by hand.`}</CodeBox>
+# Configure and schedule the Elementary volume/dimension monitors this project
+# needs; coverage, history, exclusions, and alert behavior are project-specific.`}</CodeBox>
 
         <TryThis>
           FreshCart&rsquo;s Saturday order volume is always lower than a weekday&rsquo;s. Would
@@ -373,52 +497,66 @@ if result['status'] == 'ANOMALY':
       {/* ── Part 04 — Great Expectations and Soda ────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 04 — Great Expectations and Soda" />
-        <SectionTitle>Great Expectations and Soda — Pipeline-Native Quality Frameworks</SectionTitle>
+        <SectionTitle>Great Expectations and Soda — Quality Checks at Pipeline Boundaries</SectionTitle>
 
         <Para>
-          dbt tests run after transformation. Great Expectations and Soda can run
-          anywhere in the pipeline — on a raw vendor file before it&rsquo;s even
-          ingested, which is exactly where FreshCart validates incoming delivery
-          files before they touch Bronze.
+          dbt tests commonly validate selected transformation resources.
+          Great Expectations and Soda provide other ways to check data at
+          pipeline boundaries when the selected engine, connector, and
+          deployment support them. The examples below validate a pandas
+          DataFrame before publication and a warehouse model before Gold; they
+          do not imply that a framework automatically routes failed rows.
         </Para>
 
-        <SubSubTitle>Great Expectations — validating a file before it&rsquo;s ingested</SubSubTitle>
+        <SubSubTitle>Great Expectations — validating a pandas DataFrame before publication</SubSubTitle>
 
-        <CodeBox label="validate_vendor_file() — quarantine on failure, never load bad data">{`import great_expectations as gx
-from great_expectations.core.batch import RuntimeBatchRequest
-from pathlib import Path
+        <CodeBox label="GX Core 1.25.0 — validate an in-memory pandas DataFrame before publication">{`import great_expectations as gx
 import pandas as pd
 
+# Configure this Data Source, Asset, and whole-DataFrame Batch Definition once
+# in the project's Data Context, then reuse the definition for each file.
 context = gx.get_context()
+pandas_source = context.data_sources.add_pandas(name='vendor_pandas')
+data_asset = pandas_source.add_dataframe_asset(name='vendor_deliveries')
+batch_definition = data_asset.add_batch_definition_whole_dataframe('incoming_file')
 
-def validate_vendor_file(file_path: str, pipeline_run_id: str) -> bool:
-    """Validate a vendor CSV against an expectation suite. Quarantines on failure."""
+def validate_vendor_file(file_path: str):
+    """Validate one CSV; the caller owns quarantine and publication policy."""
     df = pd.read_csv(file_path)
-    batch_request = RuntimeBatchRequest(
-        datasource_name='pandas_datasource', data_connector_name='runtime_data_connector',
-        data_asset_name='vendor_deliveries', runtime_parameters={'batch_data': df},
-        batch_identifiers={'run_id': pipeline_run_id},
-    )
-    result = context.run_checkpoint(
-        checkpoint_name='vendor_deliveries_checkpoint',
-        validations=[{'batch_request': batch_request, 'expectation_suite_name': 'vendor_deliveries.critical'}],
-    )
-    if not result.success:
-        quarantine_path = Path('/data/quarantine') / Path(file_path).name
-        Path(file_path).rename(quarantine_path)
-        send_alert(f'Vendor file failed validation: {file_path}. Quarantined at: {quarantine_path}.')
-        return False
-    return True`}</CodeBox>
+    batch = batch_definition.get_batch(batch_parameters={'dataframe': df})
+    results = validate_deliveries(batch)
+    failures = [result for result in results if not result.success]
+    if failures:
+        send_alert(f'Vendor file failed {len(failures)} expectations: {file_path}')
+        raise ValueError('Quality gate failed; hold publication and route the input by policy.')
+    return results`}</CodeBox>
 
-        <CodeBox label="The expectation suite itself — one line per rule">{`# suite.add_expectation(gx.expectations.ExpectColumnValuesToNotBeNull(column="delivery_id"))
-# suite.add_expectation(gx.expectations.ExpectColumnValuesToBeUnique(column="delivery_id"))
-# suite.add_expectation(gx.expectations.ExpectColumnValuesToBeBetween(
-#     column="delivery_fee", min_value=0, max_value=5000, mostly=0.99))
-# suite.add_expectation(gx.expectations.ExpectTableRowCountToBeBetween(min_value=1000, max_value=500000))`}</CodeBox>
+        <CodeBox label="GX expectations for nonempty input, required identity, uniqueness, and fee bounds">{`def validate_deliveries(batch):
+    expectations = [
+        gx.expectations.ExpectTableRowCountToBeBetween(min_value=1, max_value=500000),
+        gx.expectations.ExpectColumnValuesToNotBeNull(column='delivery_id'),
+        gx.expectations.ExpectColumnValuesToBeUnique(column='delivery_id'),
+        gx.expectations.ExpectColumnValuesToBeBetween(
+            column='delivery_fee', min_value=0, max_value=5000, mostly=0.99
+        ),
+    ]
+    return [batch.validate(expectation) for expectation in expectations]`}</CodeBox>
+        <Para>
+          The example uses GX Core&rsquo;s pandas Data Source, Data Asset,
+          whole-DataFrame Batch Definition, and <code>batch.validate</code>
+          workflow. This Batch workflow returns results but does not persist
+          them; an automated integration should persist validation evidence
+          or use the project&rsquo;s configured Validation Definition workflow.
+          A failed result must feed an explicit hold/quarantine decision.
+          Preserve source evidence with appropriate access, retention, and
+          replay controls instead of moving or deleting it as an incidental
+          side effect of validation.
+        </Para>
 
-        <Output>{`INFO Validating vendor file: shipfast_weekly_2026-03-17.csv
+        <Output>{`Illustrative failing-batch output:
+INFO Validating vendor file: shipfast_weekly_2026-03-17.csv
 FAIL ExpectColumnValuesToBeBetween(delivery_fee): 3.2% of values exceed max_value=5000
-WARNING Vendor file failed validation — quarantined at /data/quarantine/shipfast_weekly_2026-03-17.csv`}</Output>
+Quality gate failed; publication held. Caller applies its quarantine and retention policy.`}</Output>
 
         <SubSubTitle>Soda — SQL-native checks, straight against the warehouse</SubSubTitle>
 
@@ -437,17 +575,28 @@ WARNING Vendor file failed validation — quarantined at /data/quarantine/shipfa
   - freshness(updated_at) < 2h:
       name: Data is less than 2 hours old`}</CodeBox>
 
-        <CodeBox label="Wiring Soda into the DAG as a quality gate between Silver and Gold">{`def run_soda_checks(**context):
+        <CodeBox label="Soda Core v3 Python API — fail the Silver-to-Gold gate on check failures">{`def run_soda_checks(**context):
     from soda.scan import Scan
     scan = Scan()
     scan.set_data_source_name('freshcart_snowflake')
-    scan.add_sodacl_yaml_files(path='checks/silver_orders.yml')
+    scan.add_sodacl_yaml_file('checks/silver_orders.yml')
     scan.execute()
+    write_soda_results_to_monitoring(scan, context['run_id'])
     if scan.has_error_logs():
-        raise ValueError(f'Soda checks failed: {scan.get_error_count()} errors.')
+        raise RuntimeError(f'Soda scan had runtime errors: {scan.get_error_logs_text()}')
+    if scan.has_check_fails():
+        raise ValueError(f'Soda quality gate failed: {scan.get_checks_fail_text()}')
+    # This gate treats check failures as blocking; warnings are recorded and
+    # handled under the project's separate warning/escalation policy.
 
 quality_check_task = PythonOperator(task_id='soda_silver_orders', python_callable=run_soda_checks)
 dbt_silver_task >> quality_check_task >> dbt_gold_task   # Gold only runs if checks pass`}</CodeBox>
+        <Para>
+          This snippet targets Soda Core v3. Select the matching connector
+          package and connection configuration for the deployed version. A
+          failed Soda check is distinct from a scan/runtime error; the gate
+          handles both rather than relying on error logs alone.
+        </Para>
       </section>
 
       <Divider />
@@ -461,8 +610,10 @@ dbt_silver_task >> quality_check_task >> dbt_gold_task   # Gold only runs if che
           A data contract is a formal, versioned agreement between a data
           producer (the team that owns a source system) and a data consumer
           (data engineering) defining what data will be provided, in what
-          format, with what quality guarantees. It moves quality responsibility
-          to the source — enforced at ingestion, not discovered in Gold hours later.
+          format, with what quality guarantees. It gives producer and consumer
+          teams a shared change and enforcement boundary; a file of expectations
+          alone does not enforce them or transfer all quality responsibility
+          to the source.
         </Para>
 
         <SubSubTitle>The contract itself</SubSubTitle>
@@ -473,8 +624,8 @@ owner: orders-team@freshcart.com
 consumer: data-engineering@freshcart.com
 
 sla:
-  schedule: "every 15 minutes"
-  latency_sla: "data available within 5 minutes of order event"
+  schedule: "every 1 hour"
+  latency_sla: "data available within 65 minutes of order event"
 
 schema:
   fields:
@@ -492,15 +643,16 @@ schema:
       allowed_values: [placed, confirmed, preparing, ready, picked_up, delivering, delivered, cancelled]
 
 quality:
-  completeness: ["order_id is never null", "row_count is within ±20% of 7-day rolling average"]
-  timeliness: ["data delivered within 5 minutes of event"]
+  completeness: ["order_id is never null", "row_count is within ±20% of the previous 4 comparable weekdays"]
+  timeliness: ["data delivered within 65 minutes of event"]
   schema_changes:
-    breaking_change_notice: "30 days minimum before any breaking change"
-    additive_change_notice: "7 days minimum before adding new fields"`}</CodeBox>
+    enum_policy: "strict unless consumers approve an extensible contract"
+    breaking_change_notice: "30 days minimum for breaking changes, including strict enum additions"
+    additive_change_notice: "7 days minimum for optional fields or consumer-approved extensible enum additions"`}</CodeBox>
 
         <SubSubTitle>Enforcing it against real data</SubSubTitle>
 
-        <CodeBox label="validate_against_contract() — turns the YAML into actual checks">{`from dataclasses import dataclass
+        <CodeBox label="validate_against_contract() — required fields, nulls, keys, ranges, and enums">{`from dataclasses import dataclass
 from typing import Any
 import yaml
 
@@ -512,26 +664,63 @@ class ContractViolation:
     severity: str
 
 def validate_against_contract(df, contract_path: str) -> list[ContractViolation]:
-    """Returns list of violations. Empty list = contract satisfied."""
+    """Check the field constraints implemented below and report violations."""
     with open(contract_path) as f:
         contract = yaml.safe_load(f)
     violations = []
 
     for field_spec in contract['schema']['fields']:
         name = field_spec['name']
-        if field_spec.get('required') and name not in df.columns:
-            violations.append(ContractViolation(name, 'required_field_missing', None, 'error'))
+        if name not in df.columns:
+            if field_spec.get('required'):
+                violations.append(ContractViolation(name, 'required_field_missing', None, 'error'))
             continue
+
+        values = df[name].dropna()
         if field_spec.get('required'):
-            nulls = df[name].isna().sum()
+            nulls = int(df[name].isna().sum())
             if nulls > 0:
                 violations.append(ContractViolation(name, 'not_null', nulls, 'error'))
+
+        if field_spec.get('unique'):
+            duplicates = values[values.duplicated(keep=False)]
+            if not duplicates.empty:
+                violations.append(ContractViolation(
+                    name, 'unique', duplicates.unique().tolist()[:5], 'error'
+                ))
+
+        constraints = field_spec.get('constraints', {})
+        below_min = values.iloc[0:0]
+        above_max = values.iloc[0:0]
+        if not values.empty:
+            if 'min' in constraints:
+                try:
+                    below_min = values[values < constraints['min']]
+                except TypeError:
+                    violations.append(ContractViolation(name, 'numeric_constraint_type_mismatch', None, 'error'))
+            if 'max' in constraints:
+                try:
+                    above_max = values[values > constraints['max']]
+                except TypeError:
+                    violations.append(ContractViolation(name, 'numeric_constraint_type_mismatch', None, 'error'))
+        if not below_min.empty:
+            violations.append(ContractViolation(name, 'min', below_min.tolist()[:5], 'error'))
+        if not above_max.empty:
+            violations.append(ContractViolation(name, 'max', above_max.tolist()[:5], 'error'))
+
         if 'allowed_values' in field_spec:
-            invalid = df[name].dropna()[~df[name].dropna().isin(field_spec['allowed_values'])]
-            if len(invalid) > 0:
+            invalid = values[~values.isin(field_spec['allowed_values'])]
+            if not invalid.empty:
                 violations.append(ContractViolation(name, 'allowed_values', invalid.unique().tolist()[:5], 'error'))
 
     return violations`}</CodeBox>
+        <Para>
+          This validator implements required-column, null, uniqueness, numeric
+          bound, and allowed-value checks from the sample schema. It does not
+          validate declared type precision, delivery SLAs, or rolling-volume
+          promises. An empty result means only these implemented checks passed;
+          each remaining promise needs its own executable check and evidence.
+        </Para>
 
         <Output>{`>>> validate_against_contract(bronze_orders_df, 'contracts/orders_api_v2.yml')
 [ContractViolation(field='status', constraint='allowed_values',
@@ -546,7 +735,14 @@ def validate_against_contract(df, contract_path: str) -> list[ContractViolation]
           source team&rsquo;s change ever reaches production.
         </Para>
 
-        <CodeBox label="is_breaking_change() — comparing two contract versions">{`def is_breaking_change(old_schema: dict, new_schema: dict) -> list[str]:
+        <CodeBox label="is_breaking_change() — policy-aware contract compatibility review">{`def is_breaking_change(
+    old_schema: dict,
+    new_schema: dict,
+    consumer_enum_policy: str = 'strict',
+) -> list[str]:
+    if consumer_enum_policy not in {'strict', 'extensible'}:
+        raise ValueError("consumer_enum_policy must be 'strict' or 'extensible'")
+
     breaking = []
     old_fields = {f['name']: f for f in old_schema['schema']['fields']}
     new_fields = {f['name']: f for f in new_schema['schema']['fields']}
@@ -559,23 +755,50 @@ def validate_against_contract(df, contract_path: str) -> list[ContractViolation]
         if name not in old_fields and spec.get('required'):
             breaking.append(f"New required field '{name}' added — existing data invalid")
 
-    for name in old_fields:
-        if name in new_fields and old_fields[name]['type'] != new_fields[name]['type']:
-            breaking.append(f"Field '{name}' type changed: {old_fields[name]['type']} → {new_fields[name]['type']}")
+    for name in sorted(old_fields.keys() & new_fields.keys()):
+        old_spec = old_fields[name]
+        new_spec = new_fields[name]
+        if old_spec['type'] != new_spec['type']:
+            breaking.append(f"Field '{name}' type changed: {old_spec['type']} → {new_spec['type']}")
+        if not old_spec.get('required') and new_spec.get('required'):
+            breaking.append(f"Field '{name}' changed from optional to required")
+        if not old_spec.get('unique') and new_spec.get('unique'):
+            breaking.append(f"Field '{name}' now requires uniqueness")
 
-    for name in old_fields:
-        old_allowed = set(old_fields.get(name, {}).get('allowed_values', []))
-        new_allowed = set(new_fields.get(name, {}).get('allowed_values', []))
-        if old_allowed and new_allowed and not new_allowed.issuperset(old_allowed):
-            breaking.append(f"Field '{name}': allowed values {old_allowed - new_allowed} removed")
+        old_constraints = old_spec.get('constraints', {})
+        new_constraints = new_spec.get('constraints', {})
+        if 'min' in new_constraints and (
+            'min' not in old_constraints or new_constraints['min'] > old_constraints['min']
+        ):
+            breaking.append(f"Field '{name}' minimum increased; existing values may be invalid")
+        if 'max' in new_constraints and (
+            'max' not in old_constraints or new_constraints['max'] < old_constraints['max']
+        ):
+            breaking.append(f"Field '{name}' maximum decreased; existing values may be invalid")
+
+        old_allowed = set(old_spec.get('allowed_values', []))
+        new_allowed = set(new_spec.get('allowed_values', []))
+        removed = sorted(old_allowed - new_allowed)
+        added = sorted(new_allowed - old_allowed)
+        if removed:
+            breaking.append(f"Field '{name}': allowed values {removed} removed")
+        if added and consumer_enum_policy == 'strict':
+            breaking.append(
+                f"Field '{name}': new values {added} may break strict consumers"
+            )
 
     return breaking`}</CodeBox>
+        <Para>
+          The example defaults to a strict-enum consumer because the order
+          model uses a closed <code>accepted_values</code> test. An enum
+          addition may be compatible for extensible consumers, but is not
+          universally safe: inspect downstream switches, tests, and published
+          contracts before classifying it as additive.
+        </Para>
 
         <Output>{`$ python validate_contract_backwards_compatible.py --old v2.2.0.yml --new v2.3.0.yml
-Field 'status': breaking change NOT detected (new value 'scheduled' only ADDS an option)
-✓ Additive change — requires 7-day notice, not 30. PR may proceed.
-# had this check existed, it's exactly what should have caught the enum
-# addition described in this lesson's Real World section`}</Output>
+Field 'status': new values ['scheduled'] may break strict consumers
+PR blocked by strict-enum policy; request consumer review before release.`}</Output>
       </section>
 
       <Divider />
@@ -589,7 +812,10 @@ Field 'status': breaking change NOT detected (new value 'scheduled' only ADDS an
           Tests and contracts catch specific known problems. Quality monitoring
           gives the ongoing operational picture — which tables are healthy,
           which pipelines meet their SLAs, and whether quality is trending
-          better or worse over time.
+          better or worse over time. Record severity and the publication
+          decision separately: a warning is not automatically a failure, and a
+          failed assertion does not by itself define whether a consumer-facing
+          dataset was held, quarantined, or published as partial.
         </Para>
 
         <SubSubTitle>One table records every check result, from every tool</SubSubTitle>
@@ -601,6 +827,7 @@ Field 'status': breaking change NOT detected (new value 'scheduled' only ADDS an
     check_name    VARCHAR(200) NOT NULL,
     check_type    VARCHAR(50)  NOT NULL,   -- 'dbt_test', 'soda', 'custom', 'anomaly'
     status        VARCHAR(10)  NOT NULL,   -- 'pass', 'fail', 'warn'
+    severity      VARCHAR(10)  NOT NULL,   -- 'error', 'warn', 'info'; required to interpret a failure
     failure_count BIGINT,
     failure_rate  DECIMAL(6,4),
     message       TEXT,
@@ -634,7 +861,8 @@ FROM monitoring.data_quality_results
 WHERE DATE(checked_at) = CURRENT_DATE AND status = 'fail' AND severity = 'error'
 ORDER BY failure_rate DESC;`}</CodeBox>
 
-        <Output>{`table_name       check_date   pass_rate_pct
+        <Output>{`Illustrative scorecard output:
+table_name       check_date   pass_rate_pct
 silver_orders    2026-03-17   97.1
 silver_customers 2026-03-17   100.0
 silver_payments  2026-03-17   84.3   ← worth a look`}</Output>
@@ -656,7 +884,7 @@ silver_payments  2026-03-17   84.3   ← worth a look`}</Output>
 
         <SubSubTitle>Bronze and Silver gates</SubSubTitle>
 
-        <CodeBox label="dags/freshcart_morning_pipeline.py — extract, then two Silver-side gates">{`with DAG('freshcart_morning_pipeline', ...) as dag:
+        <CodeBox label="dags/freshcart_morning_pipeline.py — version-pinned freshness and stage-by-stage build gates">{`with DAG('freshcart_morning_pipeline', ...) as dag:
 
     extract_orders = PythonOperator(task_id='extract_orders', python_callable=run_extraction)
 
@@ -665,27 +893,41 @@ silver_payments  2026-03-17   84.3   ← worth a look`}</Output>
         bash_command='dbt source freshness --select source:bronze.orders',
     )
 
-    dbt_silver = BashOperator(task_id='dbt_silver',
-        bash_command='dbt run --select staging.* silver.* --vars \\'{"run_date": "{{ ds }}"}\\'')
+    dbt_staging = BashOperator(
+        task_id='dbt_staging_build_and_tests',
+        bash_command='dbt build --select staging.* --store-failures',
+    )
 
-    silver_tests = BashOperator(task_id='silver_quality_tests',
-        bash_command='dbt test --select silver.* --store-failures')`}</CodeBox>
+    dbt_silver = BashOperator(
+        task_id='dbt_silver_build_and_tests',
+        bash_command='dbt build --select silver.* --store-failures',
+    )`}</CodeBox>
+        <Para>
+          These dbt commands target Core v1.x. With dbt v2, use{' '}
+          <code>dbt freshness --select &quot;source:bronze.orders&quot;</code>.
+          Here each <code>dbt build</code> finishes its selected models and
+          tests before Airflow advances; the DAG&rsquo;s default successful-task
+          dependency is the publication gate. Confirm selector and test
+          behavior against the project&rsquo;s installed dbt version.
+        </Para>
 
         <SubSubTitle>A Soda gate, then Gold</SubSubTitle>
 
-        <CodeBox label="Anomaly check on Silver, then the Gold build and its own tests">{`def soda_silver_check(**context):
+        <CodeBox label="Run policy-required Soda checks, then build Gold only after the gate passes">{`def soda_silver_check(**context):
     from soda.scan import Scan
     scan = Scan()
     scan.set_data_source_name('freshcart_snowflake')
-    scan.add_sodacl_yaml_files(path='checks/silver_orders.yml')
+    scan.add_sodacl_yaml_file('checks/silver_orders.yml')
     scan.execute()
     write_soda_results_to_monitoring(scan, context['run_id'])
     if scan.has_error_logs():
-        raise ValueError('Soda anomaly check failed for Silver orders')
+        raise RuntimeError(f'Soda scan runtime error: {scan.get_error_logs_text()}')
+    if scan.has_check_fails():
+        raise ValueError(f'Soda quality gate failed: {scan.get_checks_fail_text()}')
 
-silver_anomaly = PythonOperator(task_id='silver_anomaly_check', python_callable=soda_silver_check)
-dbt_gold  = BashOperator(task_id='dbt_gold', bash_command='dbt run --select gold.*')
-gold_tests = BashOperator(task_id='gold_quality_tests', bash_command='dbt test --select gold.*')`}</CodeBox>
+silver_quality_gate = PythonOperator(task_id='silver_quality_gate', python_callable=soda_silver_check)
+dbt_gold  = BashOperator(task_id='dbt_gold_build_and_tests',
+                         bash_command='dbt build --select gold.* --store-failures')`}</CodeBox>
 
         <SubSubTitle>Reporting, and the full dependency graph</SubSubTitle>
 
@@ -697,12 +939,12 @@ gold_tests = BashOperator(task_id='gold_quality_tests', bash_command='dbt test -
 quality_report = PythonOperator(task_id='quality_report', python_callable=post_pipeline_quality_report,
                                  trigger_rule='all_done')   # runs whether upstream passed or failed
 
-(extract_orders >> bronze_quality >> dbt_silver >> silver_tests
- >> silver_anomaly >> dbt_gold >> gold_tests >> quality_report)`}</CodeBox>
+(extract_orders >> bronze_quality >> dbt_staging >> dbt_silver
+ >> silver_quality_gate >> dbt_gold >> quality_report)`}</CodeBox>
 
         <Output>{`Graph view — freshcart_morning_pipeline
-extract_orders → bronze_quality → dbt_silver → silver_tests → silver_anomaly
-              → dbt_gold → gold_tests → quality_report
+extract_orders → bronze_quality → dbt_staging → dbt_silver → silver_quality_gate
+              → dbt_gold → quality_report
 Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
       </section>
 
@@ -716,11 +958,11 @@ Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
         {[
           {
             wrong: '"dbt tests and anomaly detection cover the same ground, so one is enough"',
-            right: 'They catch fundamentally different failure classes — Part 02\'s tests are deterministic checks against rules someone already anticipated (not_null, accepted_values), while Part 03\'s anomaly detection catches deviations nobody wrote a rule for. This lesson\'s Real World scenario is exactly a case a rule DID catch (accepted_values) three days late — the Z-score anomaly on row count would have caught it the same evening.',
+            right: 'They address different evidence: Part 02 checks explicit invariants such as not_null and accepted_values; Part 03 compares observed metrics with a baseline. An anomaly is a deviation worth investigating, not proof of bad data, and a rule can still be wrong or incomplete. Combine both with a documented response policy.',
           },
           {
             wrong: '"A data contract is just documentation of the schema — it doesn\'t actually prevent anything"',
-            right: 'A contract only has teeth when it\'s enforced in CI on the PRODUCER\'s side, not just read by the consumer — Part 05\'s is_breaking_change() function is meant to run in the source team\'s own pipeline, blocking a breaking deploy before it ships. A contract nobody\'s CI checks is exactly documentation, which is precisely the gap the Real World incident exposes.',
+            right: 'A contract only influences a change when its checks and ownership are part of the producer-consumer workflow. Part 05 shows a compatibility check that a producer can require in CI; the strict-enum policy blocks the scenario\'s new status until consumers review it. A document without enforcement or an agreed response does not itself prevent a deployment.',
           },
           {
             wrong: '"Testing your expectation suite isn\'t necessary — the checks are obviously correct"',
@@ -728,11 +970,11 @@ Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
           },
           {
             wrong: '"More quality checks is always better, regardless of where you put them"',
-            right: 'Part 01\'s 10× cost-per-layer rule means the SAME check is worth roughly ten times more at Bronze than at Gold — prioritize catching problems as early as possible rather than adding redundant checks deep in the pipeline where the damage from a bad value has already propagated.',
+            right: 'Choose checks where their result can change a decision. Early validation can limit propagation, but duplicate checks add cost and noise when they do not protect a distinct boundary. Preserve source evidence, define which failures quarantine or block publication, and keep downstream reconciliation where it adds independent evidence.',
           },
           {
             wrong: '"A rolling 7-day average is a safe, generic default for row-count anomaly detection"',
-            right: 'It silently assumes no weekly seasonality — this lesson\'s Error Library documents exactly the failure mode where a business with lower weekend volume gets false CRITICAL alerts every single Monday, because the rolling average is diluted by two quiet days. Compare like days (Monday vs the last 4 Mondays) when the metric has a weekly pattern.',
+            right: 'It can mix different weekdays, hide a missing scheduled interval, or compare unlike periods. This lesson\'s query builds an expected calendar and compares four matching weekdays; choose the baseline and window for the source cadence, timezone, seasonality, and expected late-data behavior.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -756,58 +998,75 @@ Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 24 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'rgba(0,230,118,0.1)', border: '1px solid rgba(0,230,118,0.2)', borderRadius: 6, padding: '4px 10px', fontFamily: 'var(--font-mono)', display: 'inline-block', marginBottom: 20, letterSpacing: '.1em', textTransform: 'uppercase' }}>
-            Scenario — FreshCart · Orders team adds new order status without notice
+            Fictional modeled scenario — FreshCart · Orders team adds a status without notice
           </div>
 
           <Para>
-            The orders application team added a new status value — &ldquo;scheduled&rdquo;
-            — for a new pre-order feature, deployed Friday evening without
-            notifying data engineering. By Monday morning — the first day
-            alone — 12,847 orders with <code>status=&apos;scheduled&apos;</code> were
-            rejected from Silver by the <code>accepted_values</code> test and
-            sitting in the DLQ. Nobody caught it over the weekend, so the
-            pipeline kept running on its normal schedule and kept rejecting the
-            same status on every subsequent run. The finance dashboard showed
-            no pre-order revenue the entire time. An analyst finally noticed Tuesday
-            — by then, 47 failed runs had accumulated since Friday, and the DLQ
-            held nearly 600,000 rejected rows total.
+            This fictional scenario assumes the orders application deployed a
+            new <code>scheduled</code> status at 18:00 UTC on Friday, March 13,
+            2026, without notifying data engineering. The ingestion contract
+            runs hourly and preserves the raw payload
+            in Bronze. A validation route copies rows that violate the strict
+            status policy into quarantine, while the staging relation retains
+            the evidence needed for dbt&rsquo;s <code>accepted_values</code>
+            test. That test fails and the staging gate holds Silver/Gold
+            publication. The first scheduled run at 19:00 UTC quarantines
+            12,847 rows. The team does
+            not review the alert
+            until Sunday at 17:00 UTC; across the 47 hourly runs, 598,234
+            distinct rows have accumulated in quarantine. The finance
+            dashboard has no pre-order revenue for at least 47 hours before
+            alert review. The counts, disjoint batches, idempotent retry
+            behavior, and dollar impact below are modeled assumptions, not data
+            from a real company; repair time extends the reporting gap.
           </Para>
 
-          <CodeBox label="Diagnosis — from the monitoring table to the actual impact">{`-- STEP 1: check Silver dbt test failures since Friday
-SELECT run_id, check_name, failure_count, message FROM monitoring.data_quality_results
-WHERE table_name = 'silver_orders' AND status = 'fail' AND checked_at >= '2026-03-14';
--- 47 runs, all: accepted_values_silver_orders_status  "Values not in set: ['scheduled']"
--- ~600,000 rows total rejected across the 47 runs
+          <CodeBox label="Diagnosis — from the monitoring table to the modeled impact">{`-- STEP 1: count failed staging tests and the rows they report
+SELECT COUNT(DISTINCT run_id) AS failed_runs,
+       SUM(failure_count) AS failed_rows
+FROM monitoring.data_quality_results
+WHERE table_name = 'stg_orders'
+  AND check_name = 'accepted_values_stg_orders_status'
+  AND status = 'fail'
+  AND checked_at >= TIMESTAMPTZ '2026-03-13 18:00:00+00';
+-- modeled output: 47 runs; 598,234 failing rows across disjoint batches
 
 -- STEP 2: confirm the root cause
-SELECT DISTINCT status FROM bronze.orders WHERE _bronze_date >= '2026-03-14';
+SELECT DISTINCT status FROM bronze.orders
+WHERE _bronze_ingested_at >= TIMESTAMPTZ '2026-03-13 18:00:00+00';
 -- placed, confirmed, delivering, delivered, cancelled, scheduled ← new
 
 -- STEP 3: quantify impact
 SELECT SUM(order_amount) FROM bronze.orders WHERE status = 'scheduled';
--- $4.82 million unloaded to Silver/Gold`}</CodeBox>
+-- modeled estimate: $4.82 million not yet represented in Silver/Gold`}</CodeBox>
 
-          <CodeBox label="Fix and reprocess">{`# a) Update VALID_STATUSES in pipeline/validate.py to include 'scheduled'
-# b) Update dbt schema.yml accepted_values to include 'scheduled'
-# c) Bump the data contract version: contracts/orders_api_v2.yml
-$ python dlq_reprocess.py --pipeline orders_incremental --start-date 2026-03-14 --force-reload`}</CodeBox>
+          <CodeBox label="Fix and reprocess">{`# a) Review the new business state with source and consumer owners.
+# b) Update the contract and dbt accepted_values only after that review.
+# c) Keep the producer compatibility check and notice record in CI.
+# d) Replay quarantine idempotently from preserved Bronze evidence.
+$ python dlq_reprocess.py --pipeline orders_incremental --start-date 2026-03-13 --force-reload`}</CodeBox>
 
-          <Output>{`DLQ reprocessing complete: attempted=598234 reprocessed=598234 failed=0
+          <Output>{`Fictional modeled output:
+DLQ reprocessing complete: attempted=598234 reprocessed=598234 failed=0
 
 SELECT COUNT(*) FROM silver.orders WHERE status = 'scheduled';
 -- 598,234 ← all reprocessed correctly`}</Output>
 
           <Para>
-            Total impact: data missing from Silver/Gold for 2 days 14 hours, a
-            $4.82 million revenue gap in dashboards for 67 hours. The incident
-            was caught by dbt&rsquo;s <code>accepted_values</code> test exactly as
-            designed — the failure was in process, not tooling: no data
-            contract enforcement meant the orders team had no way to know their
-            enum change would break the downstream pipeline. Going forward, the
-            contract now requires 30-day notice for enum changes, a CI check
-            blocks unreviewed <code>allowed_values</code> additions, and
-            Elementary was added for automated anomaly detection — the Z-score
-            check would have caught this Friday evening, not Tuesday.
+            Modeled impact at alert review: data had been missing from
+            Silver/Gold for 47 hours, leaving an estimated $4.82 million
+            unrepresented in the dashboard. The reporting gap remains until
+            the approved repair and replay complete. The
+            test records the unsupported status, but does not route data to a
+            DLQ by itself; the separate validation route and publication gate
+            own those actions. A contract existed but was not enforced by the
+            producer&rsquo;s deployment CI. The remediation adds an
+            owner-reviewed 30-day notice for strict enum changes and makes
+            strict-enum compatibility a required check. The seven-day additive
+            notice applies only to consumer-approved extensible changes. A
+            configured volume monitor can add a separate
+            signal, but the explicit contract check remains the deterministic
+            control for this known class of change.
           </Para>
         </div>
       </section>
@@ -830,53 +1089,53 @@ Accuracy addresses whether values correctly represent the real-world state they 
 
 Consistency addresses whether the same facts have the same representation across systems and time. Referential integrity is a consistency test — does every customer_id in fct_orders have a corresponding row in dim_customer? Schema consistency — do column types match across environments — is another.
 
-Timeliness addresses whether data is available when expected. Source freshness checks (dbt source freshness) measure this. A pipeline that was supposed to load data by 6 AM but has not updated since 2 AM has a timeliness problem.
+Timeliness addresses whether data is available when expected. dbt freshness checks (the v1.x source command is \`dbt source freshness\`; v2 uses \`dbt freshness\`) can measure configured source thresholds. A pipeline that was supposed to load data by 6 AM but has not updated since 2 AM has a timeliness problem.
 
-Uniqueness addresses whether each real-world entity appears exactly once. The dbt unique test on primary keys catches this. Duplicate order_ids in Silver are a uniqueness problem.
+Uniqueness asks whether a declared key is unique at the table grain. The dbt unique test checks that invariant; event tables may legitimately repeat an entity ID when each row represents a different event.
 
 Validity addresses whether values conform to expected format, range, and domain rules. The accepted_values test catches invalid enum values. Range checks catch negative amounts. Pattern matching catches malformed identifiers. Referential integrity catches orphaned foreign keys.
 
-In a well-designed pipeline: dbt tests cover completeness, uniqueness, and validity automatically. Anomaly detection covers completeness trends and accuracy signals. Cross-system reconciliation tests cover accuracy and consistency. Source freshness monitoring covers timeliness.`,
+In a well-designed pipeline: selected dbt tests can check completeness, uniqueness, and validity invariants. Anomaly monitoring can surface completeness trends and distribution shifts for investigation. Cross-system reconciliation tests provide evidence about accuracy and consistency. Configured source freshness monitoring covers timeliness.`,
           },
           {
             q: 'Q2. How do you structure dbt tests across the Bronze, Silver, and Gold layers? What tests belong where?',
             a: `The testing strategy differs by layer based on what each layer guarantees and what a failure at that layer means for downstream consumers.
 
-At the source/Bronze boundary, tests focus on schema existence and source freshness. dbt source freshness checks whether the source table's loaded_at_field is within the expected window — a warn threshold at 25 hours, an error threshold at 49 hours for a daily pipeline. Schema tests at this level verify that expected columns exist before the staging models try to reference them.
+At the source/Bronze boundary, tests focus on expected schema, source freshness and capture evidence. The lesson's illustrative daily-source thresholds are a warning at 25 hours and an error at 49 hours; choose thresholds from the source cadence and business objective. Schema checks verify that required columns exist before staging tries to reference them. Keep source capture and consumer publication as separate decisions.
 
-At the staging layer (stg_ models), tests enforce basic validity. not_null on the primary key catches records that cannot be meaningfully processed. accepted_values on critical categoricals catches invalid status values early, before they propagate. These tests are typically configured with severity: error so a bad staging model fails loudly and blocks Silver.
+At the staging layer (stg_ models), tests enforce basic validity. not_null on a required key catches records that cannot be meaningfully processed. accepted_values on a deliberately closed categorical domain catches unexpected statuses before they propagate. Configure severity and the actual publication gate separately; an error result is useful only when orchestration responds to it.
 
-At the Silver layer, the full suite runs. not_null and unique on every primary key (error severity). Referential integrity — relationships tests — verify that foreign keys in fact tables exist in their referenced dimension tables (typically warn severity, since upstream tables may lag by one pipeline interval). Value range tests on amounts and quantities. Freshness tests to ensure Silver was updated within the expected interval. These tests block Gold if they fail.
+At the Silver layer, the full suite runs. Test not_null and unique only on keys that define the documented grain. Referential integrity — relationships tests — verify that foreign keys in fact tables exist in their referenced dimension tables; whether an orphan is an error or warning depends on late-arrival handling and the consumer contract. Add value ranges, source-to-model reconciliation and freshness checks where they cover distinct risks. A configured orchestration gate can hold Gold when a critical invariant fails.
 
-At the Gold layer, tests focus on aggregate reconciliation. The sum of order_amount in Gold daily revenue should equal the sum from Silver for the same period and filter. Row count anomaly checks compare today's Gold row count to the 7-day rolling average. These tests catch transformation bugs that slipped through Silver tests. Gold tests are the last line of defence before analyst consumption.
+At the Gold layer, tests focus on aggregate reconciliation. The sum of order_amount in Gold daily revenue should equal the sum from Silver for the same period, population, currency and filter. Volume monitors compare like-for-like expected windows and record their history. These controls can catch transformation and publication defects that lower-layer tests do not establish. Define a final publication decision for the intended consumers.
 
-The principle is: fail early, fail loudly, block downstream. A test at Silver is ten times cheaper than detecting the same problem at Gold, and a hundred times cheaper than an analyst discovering it after using the wrong data in a report.`,
+The principle is: validate early enough to limit propagation, make failures visible to an owner, and define an explicit publication response. There is no universal cost multiplier for detecting a defect at one layer rather than another; impact depends on the data, recovery path, and decisions made from it.`,
           },
           {
             q: 'Q3. What is a data contract and how does it help with data quality?',
-            a: `A data contract is a formal, versioned agreement between a data producer — the team that owns a source system or API — and a data consumer — the data engineering team that ingests it. It specifies what data will be provided, in what schema, with what quality guarantees, and on what schedule. It is enforced at ingestion time: data that violates the contract is rejected before it enters the pipeline.
+            a: `A data contract is a formal, versioned agreement between a data producer — the team that owns a source system or API — and a data consumer — the data engineering team that ingests it. It specifies what data will be provided, in what schema, with what quality guarantees, and on what schedule. At ingestion, a violation may be rejected, quarantined, or flagged according to the agreed policy; preserve received evidence where retention and privacy rules permit.
 
-The key insight is that data contracts move quality responsibility to the source. Without contracts, the data engineering team discovers that the orders API added a new status value when 12,000 records are rejected from Silver on a Monday morning. With contracts, the orders team's CI pipeline runs a compatibility check when they modify their data schema — the check fails if the change would violate the contract (a new required field, a removed field, a type change, a new enum value without prior approval). The source team cannot ship the breaking change without first updating the contract and giving the required notice period.
+The key insight is that data contracts make producer-consumer expectations explicit and give both teams a place to coordinate changes. Without enforcement, the data engineering team may discover a new status only after records fail a downstream test. With a required producer-side CI check, a compatibility review can flag a removed field, a new required field, a type change, or a new enum value that violates a strict consumer policy. Whether the source team can deploy is an organizational control, not an automatic property of storing YAML in Git.
 
 A data contract typically defines the schema with field names, types, and constraints; quality commitments such as null rates, row count ranges, and freshness guarantees; SLA commitments for delivery schedule and latency; and change management rules specifying how much notice is required for breaking versus additive changes.
 
-Contracts are most valuable at the source boundary — before data enters Bronze. A contract violation at ingestion costs one DLQ record. The same violation discovered after it has propagated through Silver and Gold to analyst dashboards costs days of investigation and erodes trust in the platform.
+Contracts are valuable at the producer-consumer boundary, where an agreed check can prevent or contain propagation. There is no universal per-record cost for handling a violation at ingestion versus after it reaches a dashboard; investigate the affected population, recovery path, and decisions made from the data.
 
 In practice, contracts are YAML files in a Git repository. A CI pipeline runs a breaking-change detector when contracts are modified. Source teams must get a contract change approved by data engineering before deploying a schema change to production.`,
           },
           {
             q: 'Q4. Describe the difference between rule-based quality checks and anomaly detection. When would you use each?',
-            a: `Rule-based quality checks test specific known constraints — not_null, accepted_values, minimum and maximum values, referential integrity. They are deterministic: a row either passes or fails a rule. They are excellent at catching known violation classes and have zero false positive rate for correctly specified rules.
+            a: `Rule-based quality checks test explicit constraints — not_null, accepted_values, minimum and maximum values, referential integrity. Given the same data and execution semantics, a test reports whether those conditions hold. A poor grain, stale reference table, or incorrect business assumption can still make a test misleading.
 
-Anomaly detection catches statistical deviations from historical norms — patterns that no rule was written for. A table receiving 90% fewer rows than its historical average. An order amount column whose median doubled. A null rate that went from 0.1% to 15% overnight. These are not rule violations — no rule says "the null rate cannot increase by 150x in one day" — but they are clearly wrong.
+Anomaly detection identifies deviations from a chosen historical or modeled baseline — for example, a material volume drop, a changed amount distribution, or a rising null rate. A deviation may indicate a defect, but it can also reflect seasonality, a promotion, a source correction, or a genuine change in demand. The baseline, history window, and decision threshold need context.
 
-The two approaches are complementary. Rules catch known problem classes with precision. Anomaly detection catches unknown problem classes that emerge from source changes, infrastructure issues, or business events.
+The two approaches are complementary. Explicit tests cover known invariants; anomaly monitors can surface patterns not represented by those assertions. Neither one proves overall data correctness.
 
 Use rule-based tests for: schema validation (primary keys, not_null, accepted_values, referential integrity), business constraints that are always true regardless of volume, and quality gates that must block downstream processing on failure. These run in dbt as part of the build pipeline.
 
-Use anomaly detection for: monitoring metric distributions that should be relatively stable over time, detecting sudden changes in source data patterns without writing explicit rules for each, and providing early warning before a rule violation propagates. These run after data is loaded, as monitoring queries or via tools like Elementary or Monte Carlo.
+Use anomaly detection for: monitoring metrics with a meaningful baseline, surfacing changes for investigation, and providing an additional signal before a consumer reports a problem. Schedule and review these monitors alongside explicit tests; package defaults do not guarantee coverage of every table or failure mode.
 
-The practical setup for most platforms: dbt tests for all known rules, plus row count anomaly detection (rolling average ± 30%) and null rate tracking for all Silver and Gold tables. This combination catches both the specific violations you anticipated and the surprising ones you did not.`,
+The practical setup depends on the product: select dbt tests for documented invariants, then add volume, freshness, distribution, or null-rate monitors where the metric has an appropriate baseline and a named response owner. This combination can expose both anticipated violations and unanticipated shifts without treating every alert as proof of corruption.`,
           },
           {
             q: 'Q5. A data quality incident occurs: a Gold metric has been wrong for 3 days. Walk me through how you would investigate and fix it.',
@@ -886,7 +1145,7 @@ The first step is to quantify the impact. How wrong is the metric, for how many 
 
 The second step is layer isolation. Query the Gold table and the Silver table with the same filter for the affected period. If Gold matches Silver: the Gold transformation logic is correct and the problem is in Silver or earlier. If Gold differs from Silver: there is a Gold transformation bug. This immediately halves the search space.
 
-The third step is tracing through the layers. If Silver has the problem: compare Silver row counts to Bronze row counts for the affected period. A difference indicates rows being rejected in validation. Check the DLQ for the affected dates — the rejection reason will be explicit. If the Bronze and Silver counts match: the Silver transformation has a bug.
+The third step is tracing through the layers. If Silver has the problem: reconcile Bronze and Silver by the same source window and business key. A count difference can mean expected filtering, late data, duplicates, or rejected records; compare source manifests, transformation predicates, quarantine reason codes, and run metadata before deciding which. Matching row counts do not prove matching contents.
 
 The fourth step is root cause identification. Common causes: a new enum value from the source that was rejected by accepted_values (check DLQ), a source schema change that caused a type error (check Bronze vs staging model), a dbt model bug introduced in a recent deployment (check dbt model commit history for changes in the past 3 days), or an upstream data issue in the source system.
 
@@ -914,7 +1173,7 @@ The fifth step is fixing and reprocessing. Fix the root cause in code, then repr
           },
           {
             q: 'Setting every dbt test to severity: error without considering whether that\'s actually correct',
-            a: 'A relationships test between orders and customers set to error will fail the entire build the moment one order legitimately arrives before its customer record — Part 02\'s example deliberately uses severity: warn for exactly this case. Reserve error for primary keys and constraints that should truly never be violated.',
+            a: 'A relationships test between orders and customers may encounter legitimate late-arriving parents, but a warning is not automatically right either: define the grace period, accepted orphan behavior, and owner response. Part 02 shows a warn severity for illustration. Configure the dbt test severity and the orchestration publication gate as separate, explicit policies.',
           },
           {
             q: 'Building a data contract and never actually enforcing it in the producer\'s CI',
@@ -926,7 +1185,7 @@ The fifth step is fixing and reprocessing. Fix the root cause in code, then repr
           },
           {
             q: 'Adding quality checks only at Gold because "that\'s what the dashboards read from"',
-            a: 'Part 01\'s 10× cost rule means the same check catches the same problem far cheaper at Bronze or Silver than at Gold — by the time bad data reaches Gold, it has already been transformed, aggregated, and in this lesson\'s Real World case, sat unnoticed for days. Push checks as far upstream as the data allows.',
+            a: 'Earlier validation can reduce how far a defect propagates, but a check is useful only where its result is actionable and its semantics are valid. Keep source evidence, validate transformation boundaries, reconcile published measures, and define the gate that protects each consumer rather than assuming every check belongs at the earliest possible layer.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -950,24 +1209,24 @@ The fifth step is fixing and reprocessing. Fix the root cause in code, then repr
             fix: 'Immediate: deduplicate Silver using ROW_NUMBER keeping the latest version per order_id. Long term: add an idempotency check in the Bronze pipeline that detects when the same primary key appears with different created_at timestamps (indicating key reuse). Add a uniqueness test to Bronze staging as well as Silver — catching key reuse at the earliest possible layer. File a bug report with the source team: primary key reuse is a source system bug that violates the data contract.',
           },
           {
-            error: `dbt source freshness check fails with "source 'bronze.orders' is 31 hours old" — but the Bronze pipeline ran successfully 2 hours ago`,
-            cause: 'The source freshness check uses loaded_at_field = \'_bronze_date\' which is a DATE type. The dbt freshness check compares this to the current TIMESTAMPTZ and finds that the DATE value \'2026-03-17\' is more than 24 hours old (it rounds to midnight). The actual pipeline runs at 06:00 daily — by 13:00 the date is already 13 hours old as a date, but the pipeline ran at 06:00 this morning.',
-            fix: 'Change loaded_at_field to \'_ingested_at\' which is a TIMESTAMPTZ column tracking the exact ingestion time, not just the date. Update the freshness thresholds accordingly: warn_after: {count: 2, period: hour}, error_after: {count: 6, period: hour}. Using a DATE column for freshness checking is always incorrect for sub-daily pipelines — always use a TIMESTAMPTZ column.',
+            error: `dbt source freshness check reports 13 hours old — but the Bronze load completed 2 hours ago`,
+            cause: 'The source freshness check uses loaded_at_field = \'_bronze_date\', a DATE that records a day but not the actual load time. At 13:00, the date may be interpreted as midnight and appear 13 hours old even though the latest load completed at 11:00. That field cannot distinguish two loads on the same day.',
+            fix: 'Use a timestamp field such as \'_bronze_ingested_at\' when the source cadence or objective requires intraday freshness, and choose warn/error thresholds from the schedule and service objective. A date field can be appropriate for a genuinely daily contract, but it does not provide intraday load precision.',
           },
           {
             error: `Great Expectations validation always passes even when the actual data is clearly wrong — validation returns success: true for files with 0 rows`,
             cause: 'The expectation suite includes ExpectTableRowCountToBeBetween(min_value=0, max_value=500000). With min_value=0, an empty file passes the row count check. No NOT NULL expectations were added — an empty DataFrame has no null values because it has no rows. The suite was configured for the happy path and never tested against edge cases.',
-            fix: 'Set min_value to a realistic minimum: ExpectTableRowCountToBeBetween(min_value=1000, max_value=500000). Add ExpectTableRowCountToBeGreaterThan(value=0) as a separate explicit check. Test the expectation suite against edge cases before deploying: run it against an empty file, a file with one row, a file with all nulls. The test suite itself must be tested — otherwise it provides false confidence.',
+            fix: 'Set min_value to a realistic, source-specific positive threshold with ExpectTableRowCountToBeBetween(min_value=1, max_value=500000), and test the expectation against an empty DataFrame. Add explicit required-column and null expectations as appropriate. Test the suite against edge cases before deploying: an empty file, a file with one row, and a file with all nulls. The test suite itself must be tested — otherwise it provides false confidence.',
           },
           {
-            error: `dbt test accepted_values fails on Silver after source added 'refunded' status — but the test was passing for 6 months and nothing changed in dbt`,
-            cause: 'The source system added a new order status value without going through the data contract change process. There is no data contract CI check that would have blocked the source team from deploying this change. The dbt accepted_values test correctly caught the violation — but it was caught in Silver after 3 days of data was in the DLQ, not at ingestion.',
-            fix: 'Immediate: add \'refunded\' to the accepted_values list, reprocess DLQ records. Long term: implement the data contract enforcement described in this lesson. The contract for the orders API must specify allowed_values for status. The orders team\'s CI pipeline must include a contract validation check that fails if new enum values are added without a matching contract update. This moves the detection from "3 days in Silver DLQ" to "before source deployment".',
+            error: `dbt accepted_values fails on staging after the source adds 'refunded' status — but the test was passing before the change`,
+            cause: 'The source system added a new order status without the consumer review required by its contract. Under a strict accepted_values policy, the staging test correctly reports the new value; the test does not itself quarantine records or define how long publication should be held.',
+            fix: 'Review the meaning of \'refunded\' with source and consumer owners, then update the contract and accepted_values only if the new value is approved. Preserve the Bronze evidence, route affected rows through the agreed quarantine process, and replay them idempotently after the compatible change is deployed. Require the producer CI check so future changes are reviewed before release.',
           },
           {
-            error: `Row count anomaly detection fires false positives every Monday — Saturday data is always flagged as anomalous`,
-            cause: 'The anomaly detection uses a rolling 7-day average that includes both weekdays and weekends. FreshCart has significantly lower order volume on Saturdays and Sundays. When Monday\'s data (high weekday volume) is compared to a rolling average that includes Saturday and Sunday data, it always appears anomalously high. The detection algorithm doesn\'t account for day-of-week seasonality.',
-            fix: 'Compare to the same day of week rather than a simple rolling average. Instead of comparing Monday to the 7-day rolling mean, compare Monday to the average of the previous 4 Mondays. This corrects for weekday seasonality. More sophisticated: use a day-of-week multiplier to normalise volumes before comparing (Monday volume = total / expected_monday_fraction). Tools like Elementary handle day-of-week seasonality automatically with their ML-based anomaly detection.',
+            error: `Row count anomaly detection fires false positives on a recurring weekday`,
+            cause: 'A baseline that mixes weekdays with lower-volume weekend dates can make a normal weekday look unusual. Whether it crosses an alert threshold depends on the history window, seasonal pattern, sample size and chosen threshold.',
+            fix: 'Compare to the same day of week rather than a mixed rolling window. For example, compare Monday with the previous four Mondays, include zero-volume expected intervals, and verify that the history has enough comparable observations. Treat thresholds as project-specific and confirm how the selected monitor handles seasonality; do not assume a tool automatically models every calendar pattern.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1009,17 +1268,52 @@ print(f"publish={unique and not invalid}")`}</WorkshopCode>
         <p>Continue with <a href="/learn/data-engineering/data-contracts-schema-evolution">observing the contract in production</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginBottom: 48 }} data-toc-kind="plain">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Official Documentation and Version Notes</SectionTitle>
+        <Para>
+          Product APIs and configuration change. The examples above identify
+          the dbt Core, GX Core, and Soda Core versions they target; confirm the
+          installed adapter, package, and deployment versions before copying
+          commands into a production pipeline.
+        </Para>
+        <ul style={{ color: 'var(--muted)', fontSize: 13, lineHeight: 1.9, paddingLeft: 22 }}>
+          <li>
+            dbt: <a href="https://docs.getdbt.com/reference/resource-properties/data-tests">data tests</a>,{' '}
+            <a href="https://docs.getdbt.com/reference/resource-configs/freshness">freshness configuration</a>, and{' '}
+            <a href="https://docs.getdbt.com/reference/commands/source">source freshness commands across versions</a>.
+          </li>
+          <li>
+            dbt-utils: <a href="https://github.com/dbt-labs/dbt-utils#generic-tests">generic test package documentation</a>.
+          </li>
+          <li>
+            Great Expectations GX Core 1.25.0: <a href="https://docs.greatexpectations.io/docs/core/connect_to_data/dataframes/">connect to DataFrames</a> and{' '}
+            <a href="https://docs.greatexpectations.io/docs/core/define_expectations/test_an_expectation/">test an expectation</a>.
+          </li>
+          <li>
+            Soda Core v3: <a href="https://github.com/canonical/soda-core-v3/blob/v3/docs/programmatic.md">programmatic scans and scan results</a>.
+          </li>
+          <li>
+            Elementary: <a href="https://docs.elementary-data.com/tutorial/adding-elementary-tests">adding anomaly and data tests</a>.
+          </li>
+          <li>
+            Runtime details: Python <a href="https://docs.python.org/3/library/statistics.html#statistics.stdev">sample standard deviation</a> and PostgreSQL{' '}
+            <a href="https://www.postgresql.org/docs/current/functions-srf.html">set-returning functions</a>.
+          </li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'Data quality is an engineering problem, not a monitoring problem. Every layer a quality issue traverses multiplies its cost by 10×. A validation check at Bronze ingestion prevents hours of investigation that the same problem causes at Gold. Build quality into every pipeline stage — not just at the end.',
-        'The six dimensions: Completeness (all records present, required fields populated), Accuracy (values match real-world state), Consistency (same representation across systems), Timeliness (data available when expected), Uniqueness (no duplicate primary keys), Validity (values conform to format, range, and domain rules).',
-        'dbt has four generic tests: not_null, unique, accepted_values, and relationships. These cover uniqueness, validity, and consistency. Add dbt_utils for range checks (accepted_range) and freshness (recency). Custom generic tests handle business rules. Singular tests catch model-specific conditions. Store failures with --store-failures for investigation.',
-        'Testing strategy by layer: Bronze/source → freshness and schema existence (warn). Staging → PK not_null and accepted_values (error). Silver → full suite including uniqueness, relationships, ranges, freshness (error on PK, warn on relationships). Gold → aggregate reconciliation, row count anomaly (error on reconciliation).',
-        'Anomaly detection catches what rule-based tests miss: unusual patterns that no rule was written for. Row count anomaly (compare to rolling 7-day average), Z-score on metric distributions (flag values > 3 standard deviations from mean), and tools like Elementary for automated per-column anomaly tracking. Combine with rule-based tests — they are complementary.',
-        'Great Expectations validates data at any pipeline stage — before ingestion, after landing, before transformation. Define expectation suites in Python. Run at file landing to quarantine bad files before they enter Bronze. The critical rule: test your expectation suites against edge cases (empty files, all-null files) before trusting them in production.',
-        'Soda provides YAML-based quality checks running SQL against warehouse tables. Simpler than Great Expectations for SQL-native checks. Integrates directly with Airflow as a quality gate task. Use as the quality gate between Silver and Gold — if Soda checks fail, the Gold dbt run does not start.',
-        'Data contracts are formal agreements between source teams and data engineering, specifying schema, quality guarantees, SLA, and change management rules. Enforce at ingestion: reject data that violates the contract. Enforce at deployment: source team CI checks that block breaking changes without prior approval. Contracts move quality responsibility to the source.',
-        'A breaking change in a data contract: removing a field, adding a required field, changing a field type, narrowing allowed_values. An additive change: adding a new optional field, adding a new allowed value with notice. Detect breaking changes programmatically in CI before source deployment reaches production.',
-        'The quality monitoring schema (monitoring.data_quality_results) records every check result: table, check name, status, failure count, failure rate, timestamp. Use it for: daily quality scorecards, trend analysis (quality improving or degrading?), SLA reporting, and post-incident investigation to determine when quality first degraded.',
+        'Data quality is an engineering concern, not a monitoring-only problem. Place checks where they can inform a decision, retain source evidence under the applicable policy, and define recovery and publication actions. Early validation can limit propagation, but there is no universal cost multiplier between pipeline layers.',
+        'The six dimensions: Completeness (expected population and required fields for a defined interval), Accuracy (agreement with trusted evidence), Consistency (related representations agree at matching keys, grain and time), Timeliness (available against the agreed objective), Uniqueness (key is unique at declared table grain), and Validity (values conform to documented formats, ranges and domains).',
+        'dbt provides four generic tests: not_null, unique, accepted_values, and relationships. They test only the invariants they encode. Add dbt-utils for package tests such as accepted_range and recency, versioning the package syntax. Generic tests run when selected by the command/build; a failing test blocks publication only when the orchestrator and severity policy make it a gate. Store failures for investigation using the configured adapter/project relation.',
+        'Testing by layer: source/Bronze checks capture evidence, schema and freshness; staging checks parseability and required fields; Silver checks grain-aware keys, relationships and reconciliation; Gold checks consumer-facing metric definitions, completeness and independent totals. Set severity from risk, then explicitly configure whether each result warns, quarantines, holds publication, or permits an approved partial output.',
+        'Anomaly monitors compare measured patterns with a chosen baseline; they surface deviations, not proven defects. Build expected intervals so missing data is visible, compare like-for-like periods when seasonality matters, require enough history, and review alerts against business context. Use explicit tests for known invariants and anomaly monitors as complementary evidence.',
+        'Great Expectations GX Core 1.25.0 can validate a pandas DataFrame through a pandas Data Source, Data Asset, whole-DataFrame Batch Definition and batch.validate expectation workflow. Make the failed-validation path explicit; preserve evidence and route/quarantine by policy. Test the suite itself with empty, all-null and representative invalid inputs.',
+        'Soda Core v3 provides YAML SodaCL checks and a Python Scan API. Check both runtime errors and failed checks: has_error_logs() alone does not detect check failures. Wire the selected failure policy into orchestration before downstream publication; record warnings and apply a separate escalation policy.',
+        'Data contracts document producer-consumer schema, quality, latency and change expectations. They do not enforce themselves: use required CI and runtime checks, retain received evidence where permitted, and agree whether violations are rejected, quarantined, or flagged. Assign owners and a replay/reconciliation process.',
+        'Compatibility depends on consumers. Removing fields, adding required fields, changing types, tightening constraints or removing enum values may break consumers. Adding an enum value may also break a strict accepted_values consumer even when the schema shape is unchanged; make strict versus extensible enum policy explicit and review actual downstream behavior.',
+        'The monitoring schema records check identity, run, table, status, severity, failures, timestamps and message. Use it for scorecards, trend analysis, service-objective review and incident reconstruction, while recording the publication/quarantine decision separately from the assertion result.',
       ]} />
 
 

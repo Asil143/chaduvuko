@@ -1002,23 +1002,28 @@ print("null_differs_from_empty:", hash_key("crm", None) != hash_key("crm", ""))`
   },
 
   [`${E}/data-quality`]: {
-    answer: 'Data quality is measured on six dimensions (completeness, accuracy, consistency, timeliness, uniqueness and validity) and enforced with tests at every layer, such as dbt\'s not_null, unique, accepted_values and relationships. Catching a problem at ingestion is far cheaper than in a dashboard.',
+    answer: 'Data quality covers completeness, accuracy, consistency, timeliness, uniqueness at the declared grain, and validity. Tests and monitors provide evidence about specific properties; choose where to run them and whether to warn, quarantine, or hold publication from the data contract and recovery policy.',
     points: [
-      'Test at bronze, silver and gold, not just at the end.',
-      'Data contracts agree schemas and rules with producers.',
-      'Anomaly detection catches what fixed tests miss, such as sudden volume drops.',
+      'Test explicit invariants at source, transformation and serving boundaries.',
+      'Contracts need executable checks, owners, and an agreed violation response.',
+      'Anomaly monitors compare suitable baselines; a deviation is a signal to investigate.',
     ],
     example: {
-      label: 'Quality checks as queries that should return zero',
+      label: 'A few concrete quality checks over the FreshCart orders fixture',
       lang: 'sql',
-      code: `SELECT 'null customer' AS check_name, COUNT(*) AS failures FROM orders WHERE customer_id IS NULL
+      code: `SELECT 'missing order_id' AS check_name, COUNT(*) AS failures FROM orders WHERE order_id IS NULL
 UNION ALL
-SELECT 'duplicate order_id', COUNT(*) - COUNT(DISTINCT order_id) FROM orders
+SELECT 'duplicate order_id', COUNT(*) FROM (
+  SELECT order_id FROM orders WHERE order_id IS NOT NULL GROUP BY order_id HAVING COUNT(*) > 1
+) duplicate_keys
+UNION ALL
+SELECT 'null customer', COUNT(*) FROM orders WHERE customer_id IS NULL
 UNION ALL
 SELECT 'negative total', COUNT(*) FROM orders WHERE total_amount < 0
 UNION ALL
 SELECT 'unknown status', COUNT(*) FROM orders
-WHERE order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`,
+WHERE order_status IS NULL
+   OR order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`,
     },
     check: {
       question: 'Which dbt test checks that every orders.customer_id exists in customers?',
