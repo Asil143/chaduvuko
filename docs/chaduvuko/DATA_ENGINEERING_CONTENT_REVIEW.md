@@ -71,6 +71,7 @@ The descriptions below identify concrete teaching additions and the issues exami
 | Course module | Source | Focus of review |
 | --- | --- | --- |
 | 36 | [nosql-stores-data-engineers](../../content/data-engineering/nosql-stores-data-engineers.tsx) | Completed: preserved and expanded the existing lesson; added product-scoped transaction/consistency, TTL, partition-key, and analytics CDC details for MongoDB, DynamoDB, Cassandra, and Bigtable; added a Cassandra key example and partition-sizing exercise; included official references and aligned navigation, quick-answer, and review-date metadata. |
+| 37 | [data-modelling](../../content/data-engineering/data-modelling.tsx) | Completed: preserved and expanded the existing lesson; corrected fact-table taxonomy, SCD2/time-boundary and dbt snapshot/incremental guidance, hashed-key and privacy claims, fact-to-fact fan-out, and performance/metric assumptions; added official references and aligned quick-answer, reading-time, and review-date metadata. |
 
 ## Reproducible verification
 

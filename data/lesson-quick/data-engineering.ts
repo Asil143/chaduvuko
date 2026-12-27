@@ -898,11 +898,11 @@ yesterday = (spark.read.format("delta")
   },
 
   [`${E}/data-modelling`]: {
-    answer: 'Dimensional modelling splits analytics data into fact tables (numeric measurements of business events at a declared grain) and dimension tables (the who, what, where and when that describe them). A star schema joins one fact table directly to its dimensions.',
+    answer: 'Dimensional modelling organizes declared-grain facts and descriptive dimensions. A star schema is one common analytical shape, not a universal performance guarantee; choose and test the model against its measures, history, and query workload.',
     points: [
-      'Declare the grain first: exactly what one fact row represents.',
-      'Facts hold measures; dimensions hold descriptive attributes.',
-      'Surrogate keys decouple the warehouse from source system IDs.',
+      'Declare the grain first: exactly what one fact row represents. Facts hold measures or record events without measures; dimensions provide descriptive context. Keep every measure and relationship true to the grain.',
+      'A surrogate key can identify a dimension version, but is optional and may be an integer or hash; a hash is not encryption or collision-proof. For SCD Type 2 event-time joins, use a stored version key or validated half-open time range, not a current-row filter. Conformed dimensions align shared meanings; aggregate facts to a compatible grain before joining when raw rows can multiply.',
+      'dbt snapshots record observed states, not every source change. Incremental merge keys do not recover late rows filtered by a high-water mark. Ratios need their numerator, denominator, population, and grain; do not sum or average them without a defined aggregation rule.',
     ],
     example: {
       label: 'A star query: a fact table joined to two dimensions',
