@@ -484,29 +484,21 @@
  "/learn/data-engineering/data-governance": {
   "kind": "table",
   "columns": [
-   "customer_id",
-   "first_name",
-   "email",
-   "city"
+   "first_name_masked",
+   "email_masked"
   ],
   "rows": [
    [
-    "1",
     "E***",
-    "***@gmail.com",
-    "Seattle"
+    "***"
    ],
    [
-    "2",
     "L***",
-    "***@outlook.com",
-    "Chicago"
+    "***"
    ],
    [
-    "3",
     "O***",
-    "***@yahoo.com",
-    "Los Angeles"
+    "***"
    ]
   ]
  },

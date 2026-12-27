@@ -1114,18 +1114,18 @@ for pipeline, interval_end in missing:
     answer: 'Data governance makes data findable, traceable, protected and compliant: a catalogue so people can discover datasets, lineage to trace each column back to its source, access control (with PII masking) so the right people see the right data, and policies for regulations such as GDPR.',
     points: [
       'Column-level lineage shows the impact of a schema change before you make it.',
-      'Mask or tokenise PII outside production.',
+      'Use synthetic or appropriately de-identified non-production data. Masking and tokenization must fit the consumer and threat model; stable hashes remain linkable pseudonymous data, and a scan with no matches does not prove a column is non-personal.',
       'Tools such as DataHub ingest metadata from dbt, warehouses and Airflow.',
     ],
     example: {
-      label: 'Masking PII for analysts who do not need it',
+      label: 'Illustrative display masking — not an access-control policy',
       lang: 'sql',
-      code: `SELECT customer_id,
-       SUBSTR(first_name, 1, 1) || '***' AS first_name,
-       '***' || SUBSTR(email, INSTR(email, '@')) AS email,
-       city
+      code: `SELECT SUBSTR(first_name, 1, 1) || '***' AS first_name_masked,
+       '***' AS email_masked
 FROM customers
-LIMIT 3;`,
+LIMIT 3;
+-- A query expression is not an access-control boundary.
+-- City or a stable customer key may still be identifying.`,
     },
     check: {
       question: 'What does column-level lineage tell you?',

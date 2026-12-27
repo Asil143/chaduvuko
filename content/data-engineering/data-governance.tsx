@@ -6,9 +6,9 @@ import { KeyTakeaways } from '@/components/content/KeyTakeaways'
 import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/DEWorkshop'
 
 export const metadata: Metadata = {
-  title: 'Data Governance — Lineage, Cataloging, Access Control, and Data Mesh | Chaduvuko',
+  title: 'Data Governance — Catalogues, Lineage, Access Control, Privacy, and Data Mesh | Chaduvuko',
   description:
-    'Data governance from first principles — what it actually means in practice, data lineage implementation, cataloging with DataHub, column-level access control, GDPR and PII handling, and the data mesh organizational pattern.',
+    'Practical data governance: catalog metadata and lineage coverage, role-aware access, data-product contracts, and privacy-approved rights, retention, downstream activation, and restore workflows.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -78,10 +78,10 @@ const CompareTable = ({ headers, rows, keys }: CompareTableProps) => (
 export default function DataGovernanceModule() {
   return (
     <LearnLayout
-      title="Data Governance — Lineage, Cataloging, Access Control, and Data Mesh"
-      description="What governance actually means in practice — lineage, cataloging, access control, GDPR, PII handling, and the data mesh organizational pattern."
+      title="Data Governance — Catalogues, Lineage, Access Control, Privacy, and Data Mesh"
+      description="Catalog metadata, lineage coverage, role-aware access, data-product contracts, and verified privacy and lifecycle workflows."
       section="Data Engineering — Lesson 43"
-      readTime="65 min"
+      readTime="70 min"
     >
 
       {/* ── Part 01 — What Governance Actually Is ─────────────────────── */}
@@ -103,6 +103,12 @@ export default function DataGovernanceModule() {
         </Para>
 
         <Para>
+          All FreshCart names, data, access incidents, metrics and timing in
+          this lesson are fictional teaching examples, not claims about a real
+          company.
+        </Para>
+
+        <Para>
           Governance failures are expensive. An analyst uses the wrong table
           because the catalog has no descriptions. A GDPR audit finds that
           customer emails are visible to all analysts. A metric is wrong but
@@ -119,9 +125,9 @@ export default function DataGovernanceModule() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 14 }}>
             {[
               { pillar: 'Discoverability', color: '#00e676', icon: '🔍', def: 'Analysts can find the right table. They know what each column means, who owns it, when it was last updated, and whether it is trustworthy.', tools: 'DataHub, Amundsen, dbt docs, Alation' },
-              { pillar: 'Lineage', color: '#7b61ff', icon: '🔗', def: 'Every dataset\'s origin is traceable. When a metric is wrong, you can follow the chain from Gold back to the source system that introduced the error.', tools: 'OpenLineage, dbt lineage graph, Marquez, DataHub' },
+              { pillar: 'Lineage', color: '#7b61ff', icon: '🔗', def: 'Captured dependencies help explain where a dataset came from and which known consumers may be affected. Coverage depends on instrumentation and registered systems.', tools: 'OpenLineage, dbt lineage graph, Marquez, DataHub' },
               { pillar: 'Access Control', color: '#f97316', icon: '🔐', def: 'The right people see the right data. PII is masked or blocked for unauthorised users. Audit logs record who accessed what and when.', tools: 'Unity Catalog, Snowflake RBAC, AWS Lake Formation, column masking' },
-              { pillar: 'Compliance', color: '#4285f4', icon: '📋', def: 'GDPR, CCPA, and internal retention policies are enforced. Right-to-erasure requests are fulfilled. Sensitive data is classified and protected accordingly.', tools: 'Data classification tags, masking policies, audit logs, retention pipelines' },
+              { pillar: 'Lifecycle and rights', color: '#4285f4', icon: '📋', def: 'Approved privacy and retention decisions are translated into access, lifecycle, audit and destination-specific controls, then verified against deployed systems.', tools: 'Data classification, masking policies, audit evidence, retention and rights workflows' },
             ].map((item) => (
               <div key={item.pillar} style={{ background: 'var(--bg2)', border: `1px solid ${item.color}25`, borderLeft: `3px solid ${item.color}`, borderRadius: 8, padding: '14px 16px' }}>
                 <div style={{ fontSize: 13, fontWeight: 800, color: item.color, fontFamily: 'var(--font-display)', marginBottom: 4 }}>{item.icon} {item.pillar}</div>
@@ -177,7 +183,9 @@ Column-level lineage tells you:
   - Which transformations were applied along the way
   - Impact analysis: if orders.order_amount definition changes,
     which Gold columns are affected?
-  - Audit: prove to a regulator which source fields produced a reported metric`}</CodeBox>
+  - Audit support: show reported dependencies alongside versioned code and
+    source evidence. A lineage graph alone does not prove correctness or that
+    every path was captured`}</CodeBox>
 
         <SubSubTitle>Implementing lineage with OpenLineage</SubSubTitle>
 
@@ -239,16 +247,19 @@ Column-level lineage tells you:
 
         <CodeBox label="Where lineage events get stored and browsed">{`LINEAGE BACKENDS:
   Marquez:      open source, stores OpenLineage events, REST API, simple UI
-  DataHub:      comprehensive catalog + lineage, ingestion connectors for dbt/Spark/Airflow
+  DataHub:      metadata platform + lineage; coverage depends on configured sources
   Atlan:        managed, deep dbt/Airflow integration
   OpenMetadata: open source alternative to DataHub
 
-dbt LINEAGE (automatic, no extra setup):
+dbt LINEAGE:
   dbt generates a DAG of all models and their dependencies.
-  dbt docs generate produces a browsable lineage graph:
+  dbt docs generate && dbt docs serve produces a browsable model graph:
     dbt docs generate && dbt docs serve
-  Shows: every model, its SQL, its upstream models, its downstream models.
-  Column-level lineage: dbt-column-lineage package adds column mapping.`}</CodeBox>
+  The graph covers dbt-declared model dependencies, not every consumer.
+  Column-level lineage depends on the adapter, artifacts, and ingestion
+  configuration; verify emitted mappings instead of assuming full coverage.
+  Manual SQL, downloads, and external jobs need separate registration or
+  instrumentation.`}</CodeBox>
 
         <SubSubTitle>Lineage for impact analysis — the practical workflow</SubSubTitle>
 
@@ -266,7 +277,7 @@ You also broke a dashboard that a non-dbt BI tool was using.
 Investigation time: 3 hours.`}</CodeBox>
 
         <CodeBox label="With lineage — check downstream consumers first">{`Step 1: Query the dbt graph for all downstream consumers of silver.orders:
-$ dbt ls --select +silver.orders+
+$ dbt ls --select silver.orders+
   silver.orders
   gold.daily_revenue         ← depends on silver.orders
   gold.customer_ltv          ← depends on silver.orders
@@ -277,15 +288,18 @@ Step 2: Check which downstream models use net_revenue specifically —
   all four use SUM(net_revenue) or the raw column directly. All affected.
 
 Step 3: Check for non-dbt consumers (BI tools, APIs, external queries) via
-  DataHub catalog → silver.orders.net_revenue → "Downstream consumers" tab
-  Shows: Metabase dashboard "Daily Revenue" — uses this column directly
+  the catalog's supported lineage view and a registered-consumer inventory
+  Example: Metabase dashboard "Daily Revenue" — owner confirms this column
+  is used directly; a catalog UI may differ by version/configuration
 
 Step 4: Plan the migration — add tip_amount first (non-breaking), update
   net_revenue backward-compatibly, notify the Metabase dashboard owner,
   update all 4 Gold models together, deploy Silver → Gold in one dbt run.`}</CodeBox>
 
-        <Output>{`Total time with lineage:    30 minutes of planning, zero surprises.
-Total time without lineage: 3 hours of debugging broken things after the fact.`}</Output>
+        <Output>{`Illustrative scenario assumption, not a measured benchmark:
+With captured lineage:    plan the known migration and notify known consumers.
+Without captured lineage: investigate missing dependencies after deployment.
+Actual time and coverage depend on instrumentation, consumers and change scope.`}</Output>
       </section>
 
       <Divider />
@@ -308,12 +322,17 @@ Total time without lineage: 3 hours of debugging broken things after the fact.`}
         <SubSubTitle>DataHub — the open source enterprise catalog</SubSubTitle>
 
         <Para>
-          DataHub is the most widely deployed open source data catalog in 2026.
-          It has native ingestion connectors for dbt, Spark, Airflow, Snowflake,
-          BigQuery, Redshift, Kafka, Looker, Tableau, and 40+ other tools.
+          DataHub is an open-source metadata platform that can ingest metadata
+          from dbt, warehouses, orchestration systems, and other sources. Exact
+          connector capabilities depend on the source, recipe, and DataHub
+          version. For a dbt integration, keep the artifacts and warehouse
+          ingestion aligned: the manifest describes the project graph; the
+          catalog artifact can add warehouse-resolved schema information; and
+          run results can provide test evidence when configured.
         </Para>
 
-        <CodeBox label="DataHub ingestion recipes — dbt and Snowflake sources">{`# datahub_recipes/dbt_freshcart.yml
+        <CodeBox label="DataHub ingestion recipes — dbt and Snowflake sources">{`        # Illustrative recipe fields; validate them against the installed DataHub connector version.
+        # datahub_recipes/dbt_freshcart.yml
 source:
   type: dbt
   config:
@@ -332,7 +351,7 @@ sink:
 source:
   type: snowflake
   config:
-    account_id:   freshcart.snowflake.com
+    account_id:   org_name.account_name  # fictional identifier; use your account's connector format
     username:     datahub_service_account
     database:     freshcart_prod
     warehouse:    analyst_wh
@@ -343,13 +362,13 @@ source:
 # RUN: datahub ingest -c datahub_recipes/dbt_freshcart.yml
 # RUN: datahub ingest -c datahub_recipes/snowflake_freshcart.yml`}</CodeBox>
 
-        <Output>{`WHAT DATAHUB PROVIDES AFTER INGESTION:
+        <Output>{`        WHAT A CONFIGURED DATAHUB INGESTION MAY PROVIDE:
 Search:       "net revenue" → finds gold.daily_revenue.net_revenue
 Description:  "Net revenue after discounts. Source: silver.orders."
 Owner:        data-team@freshcart.com
-Lineage:      upstream: silver.orders, downstream: Metabase dashboard
-Usage:        queried by priya@freshcart.com, 48 times in last 7 days
-Quality:      last dbt test run: all 12 tests passed, 2026-03-17
+        Lineage:      dbt graph and any other successfully ingested lineage sources
+        Usage:        only when a compatible usage source and permissions are configured
+        Quality:      only when test results or a compatible quality source are ingested
 Tags:         [PII-free, Gold, Finance, SLA-monitored]`}</Output>
 
         <CodeBox label="Making dbt descriptions flow into DataHub">{`# models/gold/_schema.yml
@@ -373,8 +392,9 @@ models:
           is_pii: false
           business_owner: finance@freshcart.com
 
-# When dbt docs generate runs → DataHub ingestion picks up descriptions
-# Descriptions become visible in DataHub search and table pages`}</CodeBox>
+# Keep manifest/catalog artifacts from the same deployed dbt target.
+# catalog_path is optional in supported DataHub dbt recipes, but can add
+# warehouse-resolved schema details; verify behavior for your connector version.`}</CodeBox>
 
         <CodeBox label="Everyday governance workflow for a data engineer">{`EVERYDAY GOVERNANCE WORKFLOW FOR A DATA ENGINEER:
   Before adding a new Gold table:
@@ -385,9 +405,10 @@ models:
     5. Add to DataHub business glossary if it defines a new term
 
   After deployment:
-    DataHub ingestion runs → table discoverable in catalog within 1 hour
-    Analyst can find it, read the description, understand the grain
-    Without Slack DMs to the data team`}</CodeBox>
+    Configured ingestion succeeds → asset appears on the next sync interval,
+    subject to source permissions, recipe and processing health
+    Analyst checks owner, description, grain, freshness and consumer contract
+    Monitor failures; a schedule does not guarantee one-hour availability`}</CodeBox>
 
         <SubSubTitle>Business glossary — defining terms once</SubSubTitle>
 
@@ -409,22 +430,26 @@ Definition: Sum of order_amount for all orders regardless of status.
 Owners: product@freshcart.com
 Linked assets: gold.investor_metrics.gmv
 
-Once defined: every table column tagged with "Net Revenue" gets the
-canonical definition. Analysts see it when they hover the column — the
-SAME definition appears in every BI tool, in DataHub, and in dbt docs.`}</CodeBox>
+Once defined: link the canonical term to supported catalog assets.
+Publish the reviewed definition in dbt docs and connected BI tools;
+unintegrated consumers still need an owner, migration and verification.`}</CodeBox>
 
-        <CodeBox label="Creating a glossary term via the DataHub Python API">{`import datahub.emitter.mce_builder as builder
+        <CodeBox label="Creating a glossary term — versioned DataHub SDK example">{`from datahub.emitter.mce_builder import make_term_urn
 from datahub.emitter.mcp import MetadataChangeProposalWrapper
+from datahub.emitter.rest_emitter import DatahubRestEmitter
 from datahub.metadata.schema_classes import GlossaryTermInfoClass
 
-term_urn = builder.make_glossary_term_urn("NetRevenue")
+term_urn = make_term_urn("NetRevenue")
 term_info = GlossaryTermInfoClass(
     definition="Sum of (order_amount - discount_amount) for status='delivered'.",
+    name="Net Revenue",
     termSource="INTERNAL",
-    sourceRef="Finance/MetricsDefinitions.pdf",
-    sourceUrl="https://docs.freshcart.internal/metrics/net-revenue",
 )
-emitter.emit_mcp(MetadataChangeProposalWrapper(entityUrn=term_urn, aspect=term_info))`}</CodeBox>
+event = MetadataChangeProposalWrapper(entityUrn=term_urn, aspect=term_info)
+
+# Configure authentication and the endpoint for the deployed DataHub version.
+emitter = DatahubRestEmitter(gms_server="http://localhost:8080")
+emitter.emit(event)`}</CodeBox>
       </section>
 
       <Divider />
@@ -485,21 +510,28 @@ GRANT SELECT ON FUTURE TABLES IN SCHEMA freshcart_prod.gold   TO ROLE analyst_ro
         <CodeBox label="Masking policy definition and column attachment">{`CREATE OR REPLACE MASKING POLICY mask_email_pii
 AS (val STRING) RETURNS STRING ->
     CASE
-        WHEN CURRENT_ROLE() IN ('DATA_PLATFORM_ADMIN', 'PIPELINE_ROLE')
-        THEN val                              -- engineers see raw email
-        WHEN CURRENT_ROLE() = 'DATA_SCIENTIST_ROLE'
-        THEN SHA2(val, 256)                   -- scientists see hash
-        ELSE '***MASKED***'                   -- everyone else sees mask
+                WHEN IS_ROLE_IN_SESSION('PII_UNMASKED_READER')
+                THEN val
+                ELSE '***MASKED***'
     END;
 
 ALTER TABLE freshcart_prod.silver.customers
 ALTER COLUMN customer_email
 SET MASKING POLICY mask_email_pii;`}</CodeBox>
 
-        <Output>{`Analyst queries silver.customers:        customer_email = '***MASKED***'
-Data engineer queries silver.customers:  customer_email = 'priya@example.com'
-Data scientist queries silver.customers: customer_email = 'sha256hash...'
-All three query the SAME table — masking is transparent, no separate views.`}</Output>
+        <Output>{`        Analyst queries silver.customers:         customer_email = '***MASKED***'
+        PII_UNMASKED_READER queries the table:    customer_email = 'priya@example.com'
+        Other roles:                              customer_email = '***MASKED***'
+        The policy uses role-in-session membership; verify grants and policy behavior
+        for real identities. Unmasking access remains separately privileged.`}</Output>
+
+                <Para>
+                  A deterministic hash of an email is not anonymous: it can be matched
+                  against likely values and link the same person across datasets. If a
+                  workflow needs a joinable pseudonym, select and protect an approved
+                  tokenization/key design; do not treat <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>SHA2(email, 256)</code>
+                  as anonymization.
+                </Para>
 
         <SubSubTitle>Row-level security — filtering rows by user attributes</SubSubTitle>
 
@@ -555,13 +587,16 @@ lf.grant_permissions(
     }
 )`}</CodeBox>
 
-        <CodeBox label="Audit log — every access recorded to CloudTrail">{`# Every SELECT on a Lake Formation-registered table generates a CloudTrail event.
-# Query: which users accessed silver.customers in the last 30 days?
-SELECT userIdentity.principalId, eventTime, requestParameters.tableName
+        <CodeBox label="Lake Formation authorization audit — CloudTrail">{`-- Athena SQL over a CloudTrail table; adapt field names to its schema.
+-- GetDataAccess records an authorization/data-access request to Lake Formation.
+-- It is not a record of every SQL statement or the columns returned.
+SELECT eventtime, useridentity.arn, eventsource, eventname, requestparameters
 FROM cloudtrail_logs
-WHERE eventName = 'GetTable'
-  AND requestParameters.tableName = 'customers'
-  AND eventTime > CURRENT_DATE - 30`}</CodeBox>
+WHERE eventsource = 'lakeformation.amazonaws.com'
+  AND eventname = 'GetDataAccess'
+  AND eventtime >= current_timestamp - INTERVAL '30' DAY
+-- Correlate with the query engine's query history for statement-level detail.
+-- Glue GetTable is a catalog metadata call, not proof of a table SELECT.`}</CodeBox>
       </section>
 
       <Divider />
@@ -572,32 +607,40 @@ WHERE eventName = 'GetTable'
         <SectionTitle>PII Classification, GDPR, and Right-to-Erasure</SectionTitle>
 
         <Para>
-          GDPR (EU) and CCPA (California&rsquo;s Consumer Privacy Act, expanded by
-          the CPRA in 2023) require that organisations know where personal data
-          is stored, protect it with appropriate controls, and honour erasure
-          requests through the approved rights process. GDPR Article 12 generally specifies
-          a one-month response with conditional extensions; California rules use different
-          periods and conditions. For a data platform, this means classifying which
-          columns contain PII, masking or removing PII at the Silver layer
-          boundary, and implementing a right-to-erasure pipeline that can
-          delete or anonymise a specific customer&rsquo;s data across all layers.
+          Where they apply, the GDPR and California privacy laws define rights,
+          duties, exceptions and response processes with different scopes and
+          conditions. GDPR Article 12 generally sets a one-month response period
+          for requests under Articles 15–22, with a possible extension of up to
+          two further months in specified circumstances and notice requirements.
+          This lesson is an engineering guide, not a legal determination: the
+          responsible privacy/legal process decides applicability and approved
+          handling. Engineers inventory personal data, enforce scoped access,
+          and route approved actions across in-scope destinations with evidence.
         </Para>
 
         <SubSubTitle>PII classification taxonomy</SubSubTitle>
 
-        <CodeBox label="Four sensitivity levels">{`Level 1 — Direct identifiers (highest sensitivity):
+        <Para>
+          This four-level scheme is an illustrative team inventory, not a
+          universal legal taxonomy. Whether information is personal or sensitive
+          depends on applicable law, context, linkability, and combinations
+          with other fields. A lower-sensitivity business field is not
+          automatically non-personal or unrestricted.
+        </Para>
+
+        <CodeBox label="Illustrative sensitivity levels — define and validate locally">{`Level 1 — Direct identifiers (highest sensitivity):
   customer_email, phone_number, national_id (SSN), passport_number,
   bank_account_number, credit_card_number
-Level 2 — Indirect identifiers (can identify combined with other data):
-  full_name, address, date_of_birth, ip_address, device_id, GPS coordinates
+Level 2 — Other identifiers (may identify alone or in context):
+  full_name, address, date_of_birth, IP address, device_id, GPS coordinates
 Level 3 — Quasi-identifiers (alone not identifying, combined risky):
   city, gender, age_group, job_title, company_name
-Level 4 — Non-PII (no restriction):
+Level 4 — Lower sensitivity in this example; still assess combinations:
   order_amount, product_category, store_id, order_status`}</CodeBox>
 
         <SubSubTitle>Automated PII detection</SubSubTitle>
 
-        <CodeBox label="Regex-based column scanning">{`import re
+        <CodeBox label="Regex-based triage — a match is a signal, not a verdict">{`import re
 from dataclasses import dataclass
 
 @dataclass
@@ -626,10 +669,19 @@ def detect_pii_in_column(sample_values: list[str], column_name: str) -> PIIDetec
                 hits[pii_type] += 1
     for pii_type, count in hits.items():
         confidence = count / total if total > 0 else 0
-        if confidence > 0.3:    # > 30% of sampled values match
+        if confidence > 0.3:    # Example triage threshold; validate for the data
             level = PATTERNS[pii_type][0]
             return PIIDetectionResult(column=column_name, pii_level=level, pii_type=pii_type, confidence=round(confidence, 2))
-    return PIIDetectionResult(column=column_name, pii_level=4, pii_type='none', confidence=1.0)`}</CodeBox>
+    # No sampled value matched these patterns; this does not prove the column
+    # is non-personal. A separate review or validated rule is still required.
+    return PIIDetectionResult(column=column_name, pii_level=0, pii_type='no_pattern_match_needs_review', confidence=0.0)`}</CodeBox>
+
+        <Para>
+          In this example, level <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>0</code> means
+          “unclassified; review required,” not a sensitivity tier. Sampling,
+          regex coverage and the illustrative threshold must be validated for
+          the source; no match is not a clearance decision.
+        </Para>
 
         <Output>{`>>> detect_pii_in_column(['priya@example.com', 'raj@example.com', 'not-an-email'], 'contact_field')
 PIIDetectionResult(column='contact_field', pii_level=1, pii_type='email', confidence=0.67)`}</Output>
@@ -643,110 +695,156 @@ PIIDetectionResult(column='contact_field', pii_level=1, pii_type='email', confid
       pii_type: email
       masking_required: true
       retain_in_layers: [bronze]   # raw email only in bronze
-      transform_for_silver: "SHA2(customer_email, 256)"
+      transform_for_silver: "approved_tokenization_or_pseudonymization"
 
   - name: phone_number
     meta:
       pii_level: 1
       pii_type: phone
       masking_required: true
-      transform_for_silver: "REGEXP_REPLACE(phone_number, '[0-9]', 'X')"
+      transform_for_silver: "approved_masking_or_tokenization"
 
 # dbt macro that reads pii meta and generates masking transformations:
 # {{ transform_pii_column('customer_email') }}
-# Generates: SHA2(customer_email, 256) AS customer_email_hashed`}</CodeBox>
+# Choose a policy for the consumer's purpose; a stable hash of an email is
+# linkable pseudonymous data, not anonymity or a replacement for access control.`}</CodeBox>
 
         <SubSubTitle>Right-to-erasure — the GDPR delete pipeline</SubSubTitle>
 
         <Para>
-          Bronze commonly preserves source observations, but immutability is an operating
-          convention rather than a prohibition on approved deletion. A transactional table can
-          support <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>DELETE</code>.
-          A permitted repair may delete records or replace selected fields. A sentinel alone
-          does not establish anonymization: identifiers, quasi-identifiers, object versions
-          and old table snapshots can remain. Validate every retained copy and derived dataset.
+          An erasure request is not an instruction for an engineer to run a
+          blanket <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>DELETE</code>.
+          The controller or authorized privacy team determines identity, scope,
+          applicable grounds or exceptions, and the approved action. Article 17
+          defines the GDPR right and its conditions; Article 12 sets the response
+          process and timing. Engineering implements that decision and records
+          evidence without deciding legal eligibility.
         </Para>
 
-        <CodeBox label="Illustrative field redaction — not a complete erasure implementation">{`from datetime import date, datetime
-import hashlib
+        <Para>
+          Bronze may be append-oriented, but that is an architectural choice,
+          not a universal legal exemption from deletion. A sentinel, masked
+          value, or deterministic hash can leave a person identifiable through
+          other columns, joins, old object versions, snapshots, backups, or
+          exported copies. Pseudonymized data remains linkable when the
+          additional information or key is available. Use deletion, rewriting,
+          or an approved anonymization method per destination; document any
+          retention or legal-hold decision through the privacy process.
+        </Para>
 
-DELETION_SENTINEL = 'GDPR_ERASED'
+        <SubSubTitle>1. Create one durable request and destination task per copy</SubSubTitle>
 
-def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
-    """Redact selected fields in one current table.
-    Not proof of anonymization: identifiers, derived fields and old copies remain.
-    A governed workflow must track and verify each affected destination."""
-    results = {}
+        <Para>
+          The next examples use PostgreSQL-style DDL and a ledger pattern.
+          Named placeholders such as <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>:request_id</code>
+          represent bound parameters supplied by a database driver; do not
+          interpolate request values into SQL strings. Production schemas,
+          status transitions, retention and access grants must be reviewed for
+          the selected database and privacy process.
+        </Para>
 
-    # BRONZE is the raw layer. This is the ONLY time we UPDATE Bronze —
-    # for legal compliance, overriding the append-only design principle.
-    bronze_rows = conn.execute("""
-        UPDATE bronze.customers
-        SET customer_email  = %s,
-            phone_number    = %s,
-            full_name       = %s,
-            ip_address      = %s,
-            gdpr_erased     = TRUE,
-            gdpr_erased_at  = %s
-        WHERE customer_id = %s
-        RETURNING customer_id
-    """, (DELETION_SENTINEL, DELETION_SENTINEL, DELETION_SENTINEL,
-          DELETION_SENTINEL, datetime.utcnow(), customer_id)).fetchall()
+        <CodeBox label="PostgreSQL-style orchestration ledger — adapt to your platform">{`CREATE TABLE governance.erasure_requests (
+    request_id UUID PRIMARY KEY,
+    subject_ref TEXT NOT NULL, -- restricted pseudonymous lookup; still sensitive
+    approved_action TEXT NOT NULL
+        CHECK (approved_action IN ('delete', 'rewrite', 'approved_retain')),
+    decision_ref TEXT NOT NULL,
+    received_at TIMESTAMPTZ NOT NULL,
+    status TEXT NOT NULL DEFAULT 'in_progress'
+);
 
-    results['bronze_rows_updated'] = len(bronze_rows)
-    return results`}</CodeBox>
+CREATE TABLE governance.erasure_tasks (
+    request_id UUID NOT NULL REFERENCES governance.erasure_requests(request_id),
+    destination TEXT NOT NULL,
+    status TEXT NOT NULL
+        CHECK (status IN ('pending', 'in_progress', 'verified', 'not_applicable', 'blocked')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    verified_at TIMESTAMPTZ,
+    evidence_ref TEXT, -- reference to controlled evidence; never put row contents here
+    PRIMARY KEY (request_id, destination)
+);
 
-        <CodeBox label="Step 2 — anonymising Silver and Gold">{`    # SILVER already has masked columns (email_hashed) but may still have
-    # quasi-identifiers like full_name or address.
-    conn.execute("""
-        UPDATE silver.customers
-        SET customer_name  = %s,
-            address        = %s,
-            gdpr_erased    = TRUE
-        WHERE customer_id = %s
-    """, (DELETION_SENTINEL, DELETION_SENTINEL, customer_id))
+-- Create tasks from the approved destination inventory in one ledger transaction.
+-- The unique key makes a retried dispatcher safe; it does not perform deletion.
+INSERT INTO governance.erasure_tasks (request_id, destination, status)
+VALUES (:request_id, :destination, 'pending')
+ON CONFLICT (request_id, destination) DO NOTHING;`}</CodeBox>
 
-    # Update SCD2 dim_customer — ALL versions:
-    conn.execute("""
-        UPDATE gold.dim_customer
-        SET customer_name = %s
-        WHERE customer_id = %s
-    """, (DELETION_SENTINEL, customer_id))
+        <Para>
+          Keep the subject-to-reference mapping behind restricted access and
+          define its own retention. Build the destination list from an inventory
+          and lineage, then record coverage gaps: source systems, Bronze/Silver/
+          Gold versions, SCD history, logs, caches, exports, reverse-ETL targets,
+          feature stores, vector indexes, model inputs, and backup/restore paths
+          may have different owners and capabilities. A lineage graph is a
+          discovery aid, not proof that this inventory is exhaustive.
+        </Para>
 
-    # GOLD aggregates (revenue by store, etc.) do NOT contain PII rows — no
-    # update needed for most Gold tables. EXCEPTION: fct_orders_wide has
-    # customer city + region at order level, which can be quasi-identifying.
-    conn.execute("""
-        UPDATE gold.fct_orders_wide
-        SET customer_tier   = NULL,
-            customer_city   = NULL,
-            customer_region = NULL
-        WHERE customer_id = %s
-    """, (customer_id,))`}</CodeBox>
+        <SubSubTitle>2. Apply and verify each destination independently</SubSubTitle>
 
-        <CodeBox label="Step 3 — recording the erasure and notifying downstream systems">{`    conn.execute("""
-        INSERT INTO governance.erasure_requests
-            (customer_id, request_date, completed_at, layers_updated, status)
-        VALUES (%s, %s, %s, %s, 'completed')
-    """, (customer_id, request_date, datetime.utcnow(), str(results)))
-    conn.commit()
+        <CodeBox label="One active PostgreSQL destination — not a platform-wide transaction">{`-- The resolver supplies the protected subject key; do not log it.
+-- DELETE is repeatable for this active table, but does not purge old snapshots,
+-- exports, caches, backups, or other destinations.
+BEGIN;
 
-    # DOWNSTREAM SYSTEMS:
-    # - ML models trained on this customer's data: log for retraining audit
-    # - Kafka topics: publish an erasure event for downstream consumers
-    # - Data Vault: update satellite records for this hub key
-    # All systems subscribed to the erasure event must handle PII deletion.
+DELETE FROM silver.customer_profile
+WHERE customer_id = :protected_subject_key;
 
-    return results`}</CodeBox>
+-- Record completion only for this destination, in the same database transaction.
+INSERT INTO governance.erasure_tasks
+    (request_id, destination, status, verified_at, evidence_ref)
+SELECT :request_id, 'warehouse.silver.customer_profile', 'verified',
+       CURRENT_TIMESTAMP, :evidence_ref
+WHERE NOT EXISTS (
+    SELECT 1 FROM silver.customer_profile
+    WHERE customer_id = :protected_subject_key
+)
+ON CONFLICT (request_id, destination) DO UPDATE
+SET status = 'verified',
+    verified_at = EXCLUDED.verified_at,
+    evidence_ref = EXCLUDED.evidence_ref;
 
-        <CodeBox label="GDPR compliance checklist for a data platform">{`✓ PII inventory: every column tagged with pii_level in schema.yml
-✓ Masking at Silver boundary: PII replaced before analyst access
-✓ Access control: Bronze (raw PII) not accessible to analysts
-✓ Audit log: all accesses to PII-containing tables logged
-✓ Rights workflow: tested against the applicable verified deadline and exceptions
-✓ Data retention: Bronze PII tables have lifecycle policies (max 2 years)
-✓ Data residency: customer data stays in approved region (state law requirement)
-✓ Consent log: when consent was given/revoked, stored in governance schema`}</CodeBox>
+COMMIT;`}</CodeBox>
+
+        <Para>
+          This PostgreSQL-style example verifies one current table only. Other
+          systems need destination-specific handlers and evidence. Make each
+          handler idempotent on the stable request ID, keep failures retryable,
+          and leave a destination pending or blocked until it is actually
+          verified. Publishing an event requests downstream work; it is not an
+          acknowledgement that the work finished.
+        </Para>
+
+        <SubSubTitle>3. Reconcile completion, retention, and restores</SubSubTitle>
+
+        <CodeBox label="Closeout checklist — no global retention period assumed">{`[ ] Identity and scope resolved by the authorized privacy workflow
+[ ] Every registered destination has a terminal result and evidence reference
+[ ] Active query paths no longer expose data covered by the approved action
+[ ] Old snapshots/object versions follow the approved purge or expiry process
+[ ] Exports, reverse-ETL destinations, indexes and caches acknowledge handling
+[ ] Backup retention and restore-time reapplication are documented and tested
+[ ] Stale events/retries cannot recreate the erased record in active outputs
+[ ] Audit evidence is access-restricted and retained only under its own policy
+
+Retention schedule: define by data class, purpose, contract and applicable
+requirements. There is no universal two-year limit for Bronze PII.`}</CodeBox>
+
+        <Para>
+          Test repeated requests, delayed consumers, late-arriving source events,
+          restored backups, and downstream replay. Verify with fresh reads of
+          each active destination; distinguish an approved retention exception
+          from a completed deletion. Store minimal status evidence, not raw
+          personal values or exception text in logs.
+        </Para>
+
+        <CodeBox label="Governance controls to check for each platform">{`✓ PII inventory: record purpose, owner, sensitivity and all known destinations
+✓ Access: test allowed and denied identities at the deployed policy boundary
+✓ Audit: verify what the selected engine actually records and its retention/lag
+✓ Rights workflow: privacy-approved scope, handling decision, deadline and exceptions
+✓ Retention: document schedules, legal holds, snapshots, backups and restore behavior
+✓ Data location: verify jurisdictional/contractual requirements for this deployment
+✓ Evidence: restrict the request ledger and give it a separately approved retention
+✓ Consent: record only where relevant to the approved purpose and legal process`}</CodeBox>
       </section>
 
       <Divider />
@@ -799,13 +897,13 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
           headers={[{ label: 'Dimension' }, { label: 'Centralised DE team', color: '#00e676' }, { label: 'Data Mesh', color: '#7b61ff' }]}
           keys={['dim', 'central', 'mesh']}
           rows={[
-            { dim: 'Org size sweet spot', central: '< 50 engineers, 1-3 domain teams', mesh: '200+ engineers, 10+ domain teams' },
-            { dim: 'Pipeline bottleneck', central: 'Central team becomes bottleneck at scale', mesh: 'Domain teams own their pipelines — no central bottleneck' },
+            { dim: 'Organizational fit', central: 'A shared team can meet demand; domains may not have data-engineering capacity', mesh: 'Several domains can own supported data products and the shared team cannot meet validated demand' },
+            { dim: 'Pipeline bottleneck', central: 'A central team can become a bottleneck as independent domain demand grows', mesh: 'Ownership moves closer to domains, but coordination and platform work remain' },
             { dim: 'Data quality ownership', central: 'Central DE team owns quality for all domains', mesh: 'Domain teams own their data product quality' },
             { dim: 'Schema changes', central: 'Central team coordinates across all consumers', mesh: 'Domain team owns their schema, publishes contract' },
             { dim: 'Consistency', central: 'High — one team, one standard', mesh: 'Harder — federated teams with varying maturity' },
             { dim: 'Implementation complexity', central: 'Lower — one team, one repo, one approach', mesh: 'High — governance infrastructure, domain onboarding, contract standards' },
-            { dim: 'When to choose', central: 'Most startups and mid-size companies', mesh: 'When central team is unable to serve all domain needs, and domains have DE capability' },
+            { dim: 'When to choose', central: 'Use while a shared model meets needs with acceptable lead time and quality', mesh: 'Consider when domain capability, product ownership, self-service and federated controls are real and funded' },
           ]}
         />
 
@@ -830,13 +928,13 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
           headers={[{ label: 'Tool' }, { label: 'Category', color: '#4285f4' }, { label: 'What it does', color: '#00e676' }, { label: 'Best for', color: '#7b61ff' }]}
           keys={['tool', 'cat', 'what', 'best']}
           rows={[
-            { tool: 'DataHub', cat: 'Catalog + Lineage', what: 'Open source. Ingestion connectors for 40+ tools. Search, lineage graph, business glossary, data quality integration.', best: 'Enterprise open source catalog, strong dbt+Airflow integration' },
-            { tool: 'OpenMetadata', cat: 'Catalog + Lineage', what: 'Open source alternative to DataHub. Newer, simpler setup, built-in data quality integration.', best: 'Teams that find DataHub too complex to operate' },
-            { tool: 'Amundsen (Lyft)', cat: 'Catalog', what: 'Open source. Search-focused. Graph database backend. Less active development than DataHub.', best: 'Historically popular — DataHub has largely superseded it' },
+            { tool: 'DataHub', cat: 'Catalog + Lineage', what: 'Open-source metadata platform. Connector capabilities and captured metadata depend on the configured source and version.', best: 'Evaluate when its deployment model and required connectors fit the platform' },
+            { tool: 'OpenMetadata', cat: 'Catalog + Lineage', what: 'Open-source metadata platform. Verify supported sources, permissions and behavior for the selected release.', best: 'Compare operating model and integrations against actual consumers' },
+            { tool: 'Amundsen', cat: 'Catalog', what: 'Open-source data-discovery project. Check current maintenance, integrations and deployment requirements before adoption.', best: 'Evaluate against the team’s search and metadata requirements' },
             { tool: 'Alation', cat: 'Catalog', what: 'Enterprise managed. AI-powered search, data stewardship workflows, governance policies.', best: 'Large enterprises with budget and compliance needs' },
             { tool: 'Atlan', cat: 'Catalog + Governance', what: 'Managed. Deep Slack integration, persona-based views, automated PII tagging, dbt native.', best: 'Modern data teams, strong dbt shops' },
-            { tool: 'OpenLineage', cat: 'Lineage standard', what: 'LF AI & Data Foundation open standard for lineage event emission. Not a tool — a protocol.', best: 'The standard to adopt — all tools should emit OpenLineage events' },
-            { tool: 'Marquez', cat: 'Lineage backend', what: 'Open source OpenLineage event store with REST API and UI. From WeWork.', best: 'Simple open source lineage backend for OpenLineage events' },
+            { tool: 'OpenLineage', cat: 'Lineage standard', what: 'Open standard for lineage events and facets; emitters and consumers implement the relevant parts.', best: 'Use where supported and test emitted events and coverage' },
+            { tool: 'Marquez', cat: 'Lineage backend', what: 'Open-source backend for collecting and exploring OpenLineage events.', best: 'Evaluate as one backend option for OpenLineage events' },
             { tool: 'Unity Catalog', cat: 'Access + Governance', what: 'Databricks native. 3-level namespace, column masking, row security, auto lineage, audit logs.', best: 'Databricks lakehouse platforms' },
             { tool: 'AWS Lake Formation', cat: 'Access Control', what: 'AWS native. Fine-grained access on Glue catalog tables. Works with Athena, Redshift Spectrum, EMR.', best: 'AWS-native data lake platforms' },
             { tool: 'Elementary', cat: 'Data Observability', what: 'dbt-native anomaly detection and data observability. Auto-tracks row counts, null rates, distributions.', best: 'dbt-based platforms wanting low-friction observability' },
@@ -855,7 +953,7 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
         {[
           {
             wrong: '"Governance is a compliance/legal concern — engineering just implements what legal asks for"',
-            right: 'Part 02\'s impact-analysis workflow shows governance solving a purely engineering problem: without lineage, a routine column change takes 3 hours of reactive debugging; with it, 30 minutes of planning. Lineage, cataloging, and access control save engineering time on their own, independent of any compliance requirement.',
+            right: 'Part 02 shows a practical engineering use: captured lineage and a consumer registry can help identify dependencies before a change. The example timing is illustrative, not a benchmark. Lineage, cataloging and access controls can also support day-to-day reliability independently of a compliance request.',
           },
           {
             wrong: '"Column-level access control means maintaining a separate view per role"',
@@ -867,11 +965,11 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
           },
           {
             wrong: '"A data catalog is just a UI on top of a database schema browser"',
-            right: 'Part 03\'s DataHub walkthrough shows a catalog carries information no schema browser has: business descriptions and glossary terms tied to columns, usage statistics showing who actually queries a table, data-quality status from the last dbt test run, and full lineage — none of which exists in the source database itself.',
+            right: 'A catalog can combine source schemas with descriptions, glossary terms, ownership, lineage, usage and quality metadata when the relevant sources are configured and kept current. It is more than a schema browser, but neither completeness nor freshness is automatic.',
           },
           {
             wrong: '"Data mesh is the natural next step for any team outgrowing a single data engineer"',
-            right: 'Part 06 is direct about the actual threshold: data mesh only pays off past roughly 200 engineers and 10+ domains, and it requires each domain team to already have real data engineering capability — adopting it earlier, as Part 09\'s interview answer for Q5 spells out, produces inconsistent quality across domains rather than the coordination relief it promises.',
+            right: 'There is no universal headcount or domain-count threshold. Evaluate demonstrated demand, domain engineering ownership, product accountability, platform self-service, interoperability and federated controls. Adopting the structure without those capabilities can add coordination and inconsistent quality instead of reducing a real bottleneck.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -893,7 +991,7 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 24 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'rgba(0,230,118,0.1)', border: '1px solid rgba(0,230,118,0.2)', borderRadius: 6, padding: '4px 10px', fontFamily: 'var(--font-mono)', display: 'inline-block', marginBottom: 20, letterSpacing: '.1em', textTransform: 'uppercase' }}>
-            Scenario — FreshCart · Legal team requests GDPR audit, DPO finds issues
+            Fictional training scenario — FreshCart · privacy team requests an access review
           </div>
 
           <Para>
@@ -910,8 +1008,8 @@ def process_erasure_request(customer_id: int, request_date: date, conn) -> dict:
 -- silver.customers has: customer_email, phone_number, full_name, address
 
 CREATE MASKING POLICY mask_email AS (v VARCHAR) RETURNS VARCHAR ->
-    CASE WHEN CURRENT_ROLE() IN ('PIPELINE_ROLE','DATA_PLATFORM_ADMIN')
-         THEN v ELSE SHA2(v, 256) END;
+    CASE WHEN IS_ROLE_IN_SESSION('PII_UNMASKED_READER')
+         THEN v ELSE '***MASKED***' END;
 
 CREATE MASKING POLICY mask_phone AS (v VARCHAR) RETURNS VARCHAR ->
     CASE WHEN CURRENT_ROLE() IN ('PIPELINE_ROLE','DATA_PLATFORM_ADMIN')
@@ -924,10 +1022,11 @@ CREATE MASKING POLICY mask_name AS (v VARCHAR) RETURNS VARCHAR ->
 ALTER TABLE silver.customers ALTER COLUMN customer_email SET MASKING POLICY mask_email;
 ALTER TABLE silver.customers ALTER COLUMN phone_number SET MASKING POLICY mask_phone;
 ALTER TABLE silver.customers ALTER COLUMN full_name SET MASKING POLICY mask_name;
--- No data model changes needed. No view required. Masking is transparent.`}</CodeBox>
+-- Example policy only: also restrict policy administration and test the role
+-- hierarchy, alternate objects and queries before relying on the boundary.`}</CodeBox>
 
-          <Output>{`Analyst queries silver.customers:
-customer_email = 'a3f4...sha256hash...'
+          <Output>{`          Analyst queries silver.customers:
+          customer_email = '***MASKED***'
 phone_number   = 'XXXXXXXXXX'
 full_name      = 'P***'`}</Output>
 
@@ -947,27 +1046,32 @@ ALTER USER former_employee@freshcart.com SET DISABLED = TRUE;
 
           <SubSubTitle>Finding 3 — no audit log of customer data access</SubSubTitle>
 
-          <CodeBox label="Fix — enable Snowflake access history for the DPO">{`-- Snowflake retains access_history for 365 days in ACCOUNT_USAGE. Always on.
+          <CodeBox label="Fix — correlate Snowflake access and query history">{`-- ACCESS_HISTORY records accessed objects/columns (up to 365 days).
+-- QUERY_HISTORY supplies query_text; these Account Usage views can lag.
 GRANT SELECT ON SNOWFLAKE.ACCOUNT_USAGE.ACCESS_HISTORY TO ROLE dpo_role;
+GRANT SELECT ON SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY TO ROLE dpo_role;
 
 -- DPO audit query: who accessed customer PII in the last 90 days?
-SELECT user_name, query_start_time, query_text, base_objects_accessed
-FROM snowflake.account_usage.access_history,
-     LATERAL FLATTEN(base_objects_accessed) f
-WHERE f.value:objectName::STRING ILIKE '%silver.customers%'
-  AND query_start_time >= CURRENT_DATE - 90
-ORDER BY query_start_time DESC;
+SELECT ah.user_name, ah.query_start_time, qh.query_text,
+       f.value:"objectName"::STRING AS object_name,
+       f.value:"columns" AS accessed_columns
+FROM snowflake.account_usage.access_history AS ah
+JOIN snowflake.account_usage.query_history AS qh
+  ON qh.query_id = ah.query_id,
+     LATERAL FLATTEN(INPUT => ah.base_objects_accessed) AS f
+WHERE f.value:"objectName"::STRING ILIKE '%SILVER.CUSTOMERS%'
+  AND ah.query_start_time >= DATEADD(day, -90, CURRENT_TIMESTAMP())
+ORDER BY ah.query_start_time DESC;
 
--- Ongoing: schedule a weekly DPO report to governance.pii_access_log
--- for a permanent audit trail beyond Snowflake's 365-day retention.`}</CodeBox>
+-- Restrict this report: query_text and user/column history may be sensitive.
+-- Define retention for copied audit reports separately from the source views.`}</CodeBox>
 
           <Output>{`OUTCOMES AFTER REMEDIATION:
-PII masked for all analysts:            same-day fix via column masking
-Departed employee disabled:             same day
-Audit log available to DPO:             1 day (access grant + query setup)
-Full PII inventory across all tables:   1 week (schema.yml audit)
-Automated offboarding process:          2 weeks (HR integration)
-GDPR compliance documentation updated:  2 weeks`}</Output>
+          Illustrative target: verify the policy with allowed and denied roles
+          Illustrative target: disable the former employee after identity confirmation
+          Illustrative target: confirm access-history grants, view latency and audit scope
+          Inventory, automation and documentation estimates depend on system coverage,
+          owners and the approved privacy process.`}</Output>
         </div>
       </section>
 
@@ -981,41 +1085,41 @@ GDPR compliance documentation updated:  2 weeks`}</Output>
         {[
           {
             q: 'Q1. What is data lineage and why does it matter for a data engineering team?',
-            a: `Data lineage is the record of how data moves through a platform — which source systems produced it, which transformations touched it, which downstream datasets depend on it. It answers two questions that arise constantly in production: "where did this data come from?" and "if I change this table, what breaks?"
+            a: `Data lineage is the recorded view of how data moves through a platform — which source systems produced it, which transformations touched it, and which known downstream datasets depend on it. It helps answer "where did this data come from?" and "which captured dependencies may be affected if I change this table?" Its completeness depends on instrumentation, artifacts and consumer registration.
 
-The practical value is in two workflows. First, incident investigation: when a Gold metric is wrong, column-level lineage lets you trace the broken metric back through Gold model → Silver model → staging model → source table → source system, in minutes rather than hours. Without lineage, this investigation requires reading code in multiple repositories and asking other engineers what each transformation does.
+The practical value is in two workflows. First, incident investigation: when a Gold metric is wrong, available column-level lineage can narrow the path through a Gold model, Silver model, staging model and source table. Confirm that each edge was emitted and inspect the code/data; missing manual SQL, external jobs or downloads can leave gaps. There is no general guarantee that lineage makes an investigation take minutes.
 
-Second, impact analysis: before changing the definition of a Silver column, lineage tells you exactly which downstream models and BI tools consume that column. You can see that changing net_revenue affects four Gold models and two Metabase dashboards. You notify the affected teams, update all downstream models together, and deploy without surprises. Without lineage, you deploy the change, something breaks, and you spend hours finding everything that was downstream.
+Second, impact analysis: before changing a Silver column, query the captured graph and compare it with a consumer registry, warehouse query history and known BI/API/export users. A hypothetical result might show four Gold models and a dashboard; verify those edges and owners before relying on them. Notify affected consumers, choose a compatibility/versioning plan, and monitor the rollout. Unregistered consumers remain a risk even when the graph looks complete.
 
-Column-level lineage is more precise than table-level lineage. Table-level lineage says "gold.daily_revenue depends on silver.orders." Column-level lineage says "daily_revenue.net_revenue is computed from silver.orders.order_amount minus silver.orders.discount_amount." This is what lets you do precise impact analysis for a specific column change.
+Column-level lineage can be more precise than table-level lineage. Table-level lineage says "gold.daily_revenue depends on silver.orders." Column-level lineage can report that "daily_revenue.net_revenue" uses "silver.orders.order_amount" and "discount_amount." Treat the mapping as the producer's reported dependency, not a proof of every semantic rule or consumer.
 
-Tools: dbt provides lineage automatically for all dbt models. OpenLineage is the open standard for emitting lineage events from Spark, Airflow, and other tools. DataHub and Marquez are backends that store and visualise lineage. The dbt lineage graph is often sufficient for teams that run everything through dbt.`,
+Tools: dbt records declared model dependencies in its project artifacts. OpenLineage defines an event/facet standard that supported producers can emit; it does not make every tool emit lineage automatically. Catalogs and backends can ingest supported sources. Validate event freshness, column mappings and external-consumer coverage for the versions you deploy.`,
           },
           {
             q: 'Q2. How would you implement a data catalog for a data platform? What would you include and why?',
-            a: `A data catalog is a searchable inventory of all data assets in the platform. Implementing one involves three things: capturing metadata, making it searchable, and keeping it current.
+            a: `A data catalog is a searchable inventory of known data assets in the platform. Implementing one involves three things: capturing metadata, making it searchable, and keeping it current.
 
-Capturing metadata starts with descriptions in dbt schema.yml files. Every model and every column in the Gold layer should have a description, an owner, and relevant tags. When dbt docs generate runs, these descriptions are machine-readable. DataHub or OpenMetadata ingests them via a connector that reads the dbt manifest.json file. This automatically populates the catalog with all dbt models, their columns, descriptions, and owners whenever dbt deploys.
+Capturing metadata starts with descriptions and ownership in the dbt project, for example schema.yml and model metadata. A dbt manifest describes project nodes and dependencies; a catalog artifact can add warehouse-resolved schema information, while run_results can provide test evidence when the connector supports and is configured for it. DataHub or OpenMetadata can ingest these artifacts, but exact fields and requirements vary by connector version. Also ingest the warehouse and other sources needed for operational lineage, usage or consumers; a dbt deploy alone does not guarantee a complete catalog.
 
-The catalog should include: table and column descriptions (what the data means, not just what it is), the grain of each table, the owner team, the update schedule and SLA, links to downstream consumers, data quality status from the last test run, and usage statistics showing which tables are queried most and by whom. Usage statistics are particularly valuable — they show which tables are actually used and which are stale or redundant.
+The catalog should aim to include: table and column descriptions (what the data means, not just what it is), the grain of each table, an accountable owner, update expectations, consumer references, data-quality evidence and usage statistics where those sources are available and approved. Treat these as separate metadata inputs with freshness, permissions and provenance—not as fields that every connector discovers automatically.
 
-A business glossary is the other critical component. It defines business terms — "Net Revenue," "GMV," "Active Customer" — with canonical definitions approved by the business. Each Gold column is linked to its glossary term. When an analyst searches for "revenue," they find the canonical term, its definition, and the table columns that implement it. This eliminates the divergent definitions problem.
+A business glossary can define business terms—"Net Revenue," "GMV," "Active Customer"—with an accountable business approver and linked assets. It helps teams find and compare the intended definitions; it does not automatically make every report, BI tool or export implement the same metric. Add consumer-specific validation and migration steps when definitions change.
 
-Keeping it current is the hardest part. Metadata captured once and never updated becomes misleading — a table marked "owner: data-team@freshcart.com" when the actual owner moved teams six months ago is worse than no metadata. Automate ingestion: run DataHub ingestion after every dbt deploy. Require description updates as part of the PR review for any new model. Include a "last verified" date that engineers update when they confirm metadata is still accurate.`,
+Keeping it current is the hardest part. Metadata captured once and never updated becomes misleading—a stale owner or freshness promise may be worse than an explicit unknown. Schedule ingestion at a cadence that fits the source and consumer need, alert on ingestion failures, review ownership changes, and require relevant metadata updates during model review. Record when important metadata was last verified.`,
           },
           {
             q: 'Q3. Explain column-level access control. How would you implement it in Snowflake and why is it better than creating separate views?',
-            a: `Column-level access control restricts which columns a user or role can read, without restricting which table they can query. In Snowflake, this is implemented using Dynamic Data Masking policies — functions that return either the real value or a masked value based on the querying user's role.
+            a: `Column-level access control applies an authorization or masking rule to selected columns. In Snowflake, Dynamic Data Masking policies evaluate the query execution context and policy conditions; the exact result depends on the policy expression and role hierarchy.
 
-A masking policy is defined as a SQL function that takes the column value and returns the appropriate version for the current role. A role-based email masking policy might return the raw email for the data_platform_admin role, a SHA-256 hash for the data_scientist role, and '***MASKED***' for the analyst role. The policy is attached to the specific column in the table definition. When any user queries the table, Snowflake evaluates the masking policy for their role and returns the appropriate value transparently.
+A policy may return an approved value to an authorized role and a masked value to other roles. A plain SHA-256 hash of an email is stable and vulnerable to matching/linkage; it is pseudonymous, not anonymous. Prefer an approved tokenization or keyed design when a joinable identifier is needed, and govern the mapping/key separately. Attach the policy to the intended column and test actual identities, inherited roles, and alternate query paths.
 
-This is superior to creating separate views with specific columns selected for several reasons. First, maintenance: a masking policy is attached to one column in one place. If you need to add a new role or change the masking logic, you update one policy. With views, you maintain a separate view per role (analyst_view, scientist_view, admin_view) and update all three whenever masking logic changes. For a table with ten PII columns and five roles, that is fifty separate column references in views to maintain.
+Policies can centralize a masking rule, while curated views can provide useful consumer-specific shapes or simpler grants. Neither is universally superior: compare ownership, policy administration, query semantics, testing and maintenance. A policy can reduce duplicated expressions, but still needs change control and verification.
 
-Second, transparency: analysts always query silver.customers with no additional syntax. The masking is invisible to them — they get what they are authorised to see without knowing a masking policy exists. With views, analysts must know to query customer_analyst_view instead of customers, which is confusing and easy to get wrong.
+With a policy, consumers may query the same protected object and receive values evaluated by the policy; with curated views, consumers use the published view. Document the supported interface and test that users cannot bypass it by querying a less-restricted object.
 
-Third, audit: Snowflake's access history log records every query against the table regardless of which role ran it. With views, you have to check access history for every view separately to reconstruct who accessed what column.
+Audit evidence should identify the accessed objects/columns and the querying identity where the platform provides it; check view/base-object behavior, permissions, retention and ingestion lag. Do not assume that an audit view includes query text or every downstream copy.
 
-The same concept in AWS Lake Formation is implemented through column wildcards with excluded column names in the grant statement, achieving the same effect for S3-backed Glue tables.`,
+AWS Lake Formation provides fine-grained permissions for supported Glue Data Catalog resources and integrated engines. Verify the configured table/filter mode and engine support; its authorization events are not a substitute for statement-level query history.`,
           },
           {
             q: 'Q4. A customer submits a GDPR right-to-erasure request. Walk through how you would fulfil it in a Medallion Architecture platform.',
@@ -1033,13 +1137,13 @@ Test repeat requests, stale-event replay and restored backups so records do not 
             q: 'Q5. What is data mesh and when would you recommend it? What are the risks of adopting it too early?',
             a: `Data mesh is an organisational pattern for large data platforms where data ownership is decentralised to domain teams (orders team, payments team, logistics team) rather than centralised in a single data engineering team. Each domain team owns, builds, and is accountable for their own "data products." A central platform team provides the shared infrastructure, standards, and tooling that domain teams use.
 
-The four principles are: domain ownership (orders team owns orders data), data as a product (each domain's data asset has an owner, SLA, schema contract, and documentation), self-serve infrastructure (domain teams can build pipelines without needing central DE for every request), and federated governance (quality standards and access control rules defined centrally, implemented locally).
+The four principles are: domain ownership (orders team owns orders data), data as a product (each domain's data asset has an owner, consumer-facing expectations, a schema contract, and documentation), self-serve infrastructure (domain teams can build pipelines without needing the central DE team for every request), and federated governance (shared quality, interoperability, privacy and access rules are defined and automated across domains).
 
-Data mesh is appropriate when a central data engineering team has become a bottleneck — domain teams wait weeks for the central team to build pipelines for their data, and the central team cannot scale to serve all domains. This typically happens at organisations with more than 200 engineers and ten or more distinct product domains. Uber Eats, Amazon, and Venmo at scale face these bottlenecks.
+Do not use a company-size threshold as the decision rule. Consider a mesh when there is a sustained, evidenced central-team bottleneck; domains have accountable owners and people able to build and operate data products; consumers need those products across boundaries; and a platform team can fund self-service, observability, interoperability and policy enforcement. The model distributes product ownership; it does not remove central platform or governance responsibilities.
 
-The risks of adopting it too early are significant. Data mesh requires that domain teams have data engineering capability — they must be able to build and maintain pipelines, write dbt models, and manage data quality for their domain. Most domain teams do not have this capability without significant hiring or training. The result is inconsistent data quality across domains: the payments team produces excellent data products, the logistics team produces undocumented and untested tables that nobody trusts. Governance standards exist on paper but are not enforced because the central team no longer reviews every pipeline.
+Adopting it before those capabilities exist can multiply pipelines, definitions, permissions and support costs. A domain may publish undocumented or untested data, consumers may recreate metrics, and federated standards may remain unenforced. Conversely, an overly centralized team can remain a bottleneck even when domains are capable. Compare the measured service demand, data-product outcomes and total operating cost against a strengthened shared-team model; no employee or domain count makes the decision automatically.
 
-For most organisations — anything below 100-200 engineers or fewer than 5-10 distinct domains — a centralised data engineering team with good documentation, a data catalog, and data contracts produces better outcomes than attempting data mesh. The complexity of building the self-serve infrastructure alone (dbt project templates, CI/CD for pipelines, catalog integration, governance tooling) requires months of engineering work before a single domain team can adopt it.`,
+For a small organization or a team whose domains cannot own production pipelines, a centralized team with clear contracts, catalog metadata, service priorities and delegated stewardship may be simpler. A mesh needs investment in templates, CI/CD, catalog and lineage integration, platform support, and governance checks before domains can safely self-serve.`,
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1058,16 +1162,16 @@ For most organisations — anything below 100-200 engineers or fewer than 5-10 d
 
         {[
           {
-            q: 'Granting OWNERSHIP or ACCOUNTADMIN to an analyst role "just to unblock them faster"',
-            a: 'Part 04\'s masking policies and this lesson\'s Error Library both note that masking silently stops applying to any role with OWNERSHIP or ACCOUNTADMIN — an elevated role doesn\'t just over-grant access, it bypasses PII protection entirely without any error or warning. Keep analyst roles strictly to SELECT on the schemas they need.',
+            q: 'Granting object- or policy-administration privileges to an analyst role "just to unblock them faster"',
+            a: 'A masking policy evaluates its conditions in the query execution context; object ownership or ACCOUNTADMIN does not automatically mean that every policy returns raw data. However, a role that can alter or unset policies, change grants, or assume an authorized role can undermine the intended boundary. Keep analyst roles least-privileged, restrict policy administration, and test the actual role hierarchy and deployed policy.',
           },
           {
             q: 'Treating a one-off SQL script in the warehouse as equivalent to a dbt model',
-            a: 'This lesson\'s Error Library shows exactly what breaks: a table built by a manual script never appears in the dbt manifest, so DataHub\'s lineage graph shows it with no upstream at all — even though it was clearly built from another table. Every Gold table needs to go through dbt specifically so lineage and cataloging stay accurate automatically.',
+            a: 'A manual SQL job will not appear in the dbt project graph unless it is represented there, but it may be captured by a configured warehouse lineage source or another lineage emitter. Register the job or use a maintained modeling workflow, then reconcile dbt lineage with warehouse, BI, export and application consumers. No single catalog or build tool guarantees complete lineage.',
           },
           {
             q: 'Assuming a GDPR erasure request means deleting rows from Bronze',
-            a: 'Part 05 is explicit that Bronze is append-only by design, and the correct erasure pattern overwrites PII fields with a sentinel value in an UPDATE — the one deliberate exception to Bronze\'s immutability rule — rather than deleting rows, which would corrupt partition-level guarantees and audit counts.',
+            a: 'Bronze may be append-oriented, but that convention does not decide the approved privacy action. Depending on the system and decision, a destination may require deletion, rewrite, restriction or another documented treatment. A sentinel can leave the person identifiable through other fields or retained copies; verify every destination and restore path instead of treating one UPDATE as completion.',
             },
           {
             q: 'Building column-level access control as a set of per-role SQL views',
@@ -1075,7 +1179,7 @@ For most organisations — anything below 100-200 engineers or fewer than 5-10 d
           },
           {
             q: 'Rolling out data mesh because the current data team feels overloaded',
-            a: 'Part 06\'s trade-off table and Part 09\'s Q5 both point to the same threshold — data mesh only becomes the right call past roughly 200 engineers and 10+ domains, and only once domain teams already have real data engineering capability. Below that, the standard fix is better documentation, a catalog, and data contracts with a centralised team, not a governance model built for a much larger org.',
+            a: 'There is no universal headcount threshold. First measure the bottleneck and confirm domain ownership, engineering capability, consumer demand, platform support and enforceable shared standards. If those prerequisites are missing, improve the centralized service model and contracts before distributing production ownership.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1095,28 +1199,28 @@ For most organisations — anything below 100-200 engineers or fewer than 5-10 d
         {[
           {
             error: `DataHub ingestion runs successfully but dbt model descriptions are not appearing in the catalog — models show up with no documentation`,
-            cause: 'The DataHub ingestion recipe points to the dbt manifest.json but not to the catalog.json. The manifest.json contains the model graph and SQL but does not include compiled column-level metadata. The catalog.json (generated by dbt docs generate, not dbt run) contains column descriptions, data types, and statistics. Without catalog.json, DataHub can discover that the models exist but cannot display their column descriptions.',
-            fix: 'Ensure the dbt pipeline runs dbt docs generate in addition to dbt run. This generates both target/manifest.json and target/catalog.json. Update the DataHub ingestion recipe to include catalog_path: /path/to/target/catalog.json. Re-run ingestion. Column descriptions from schema.yml will now appear in DataHub. Automate this: add dbt docs generate to the CI/CD pipeline so catalog.json is always fresh after deployment.',
+            cause: 'The symptom does not prove that catalog.json is the missing requirement. The manifest contains the dbt project graph and metadata; the catalog artifact can add warehouse-resolved schema details and is optional but recommended in the documented dbt ingestion recipe. Artifact mismatch, stale files, inaccessible storage, connector version or recipe configuration can also cause incomplete metadata.',
+            fix: 'Check the dbt and DataHub connector versions and inspect the exact artifacts consumed by the ingestion job. Confirm the manifest belongs to the deployed target and is readable. Generate and provide catalog.json when the connector uses it for richer column/schema details, and provide run_results when test evidence is required. Re-run ingestion and verify the expected entity and fields; do not assume that catalog.json is universally mandatory for every description.',
           },
           {
             error: `Column masking policy is not working — analysts can still see raw email addresses despite the masking policy being applied`,
-            cause: 'The analyst\'s Snowflake session is using a role that has OWNERSHIP privilege on the table, not the ANALYST_ROLE. Masking policies in Snowflake do not apply to roles with OWNERSHIP or ACCOUNTADMIN. The analyst was granted the wrong role — they inherited an older role assignment that has table ownership. The masking policy is correctly defined and attached but is bypassed by the privilege escalation.',
-            fix: 'Check the analyst\'s current role: SELECT CURRENT_ROLE(). If it shows anything other than ANALYST_ROLE, the role assignment is wrong. Revoke the escalated role: REVOKE ROLE table_owner FROM USER analyst_priya. Assign the correct role: GRANT ROLE analyst_role TO USER analyst_priya. Then verify the masking works: USE ROLE analyst_role; SELECT customer_email FROM silver.customers LIMIT 1. Going forward: never grant OWNERSHIP or ACCOUNTADMIN to analyst users. Use the principle of least privilege — analysts should have SELECT only on the specific schemas they need.',
+            cause: 'A role name alone does not explain the result. The policy may return the raw value for a role matched by its condition or inherited role hierarchy, may not be attached to the queried object, or may have been changed or unset by a principal with policy-management privileges. Snowflake evaluates the policy using execution-context and role-hierarchy rules; OWNERSHIP or ACCOUNTADMIN is not a universal automatic bypass.',
+            fix: 'Inspect the policy body, protected column, current and invoking roles, inherited-role conditions, and grants that allow a principal to change or unset the policy. Test the actual analyst identity and intended admin identities with representative queries. Use role-aware conditions deliberately, restrict policy administration separately from query access, and verify both raw and masked outcomes after deployment.',
           },
           {
-            error: `GDPR erasure pipeline ran successfully but the customer's email still appears in Silver query results two days later`,
-            cause: 'The erasure pipeline updated silver.customers correctly, but Snowflake\'s result cache is returning the pre-erasure result. The cache stores the query result for 24 hours. The analyst ran the exact same query both before and after the erasure, and the second run returned the cached result from before the erasure was applied.',
-            fix: 'Invalidate the result cache for the affected table after running an erasure: ALTER TABLE silver.customers SUSPEND RECLUSTER — this does not directly invalidate cache but combined with running a small UPDATE (set a harmless metadata column) will invalidate any cached results for that table. More reliably: after erasure, run a no-op update that touches the table version in Delta Lake — this forces cache invalidation. Long term: document that erasure confirmation queries should use SELECT /*+ NO_CACHE */ or run 30 minutes after erasure to allow cache expiry.',
+            error: `An erasure task reports success but the customer's email still appears in a current Silver query`,
+            cause: 'A changed table is not eligible for reuse of a persisted Snowflake query result under the documented reuse conditions. The visible value is more likely to indicate an uncommitted or wrong-target operation, a second active copy, a downstream refresh/replay, an identity-resolution error, or a query against a retained historical version. A genuinely unchanged source table can still qualify for result reuse, so check actual query and table history rather than guessing.',
+            fix: 'Stop the closeout and verify the request identity, target account/database/schema, transaction result, current role, and every active copy. For diagnosis only, run a fresh session with ALTER SESSION SET USE_CACHED_RESULT = FALSE, then inspect the query text and the exact object/version read. Do not issue a no-op update, suspend reclustering, use an undocumented NO_CACHE hint, or wait an arbitrary interval as an erasure control. Correct the failing destination or replay path, rerun its verification, and leave the overall request open until all required destinations are resolved.',
           },
           {
             error: `Data lineage graph shows incorrect upstream dependencies — gold.daily_revenue appears to have no upstream, despite being built from silver.orders`,
-            cause: 'The gold.daily_revenue model was not built through dbt — it was created as a one-time table using a raw SQL script run directly in Snowflake. DataHub\'s lineage comes from dbt manifest ingestion and Snowflake query log parsing. The one-off SQL script did not generate a dbt manifest entry, and the Snowflake query log is only processed for the past 24 hours by default. Since the table was created months ago, no query log entry was captured.',
-            fix: 'Migrate the one-off SQL model to a dbt model immediately — create a dbt file for gold.daily_revenue with the same SQL, deploy it, and run DataHub dbt ingestion. This populates the lineage from dbt manifest. For the future: all Gold tables must be built through dbt, not manual SQL scripts. Add a governance rule: any table in the gold schema that does not appear in the dbt manifest triggers a warning in the DataHub quality check.',
+            cause: 'The dbt manifest records declared dbt dependencies, not arbitrary SQL executed outside that project. A warehouse query-history lineage source may discover additional relationships only when its connector, permissions, history window and ingestion schedule capture them. A catalog graph can therefore be incomplete without either mechanism being wrong.',
+            fix: 'Confirm whether the transformation is represented in the dbt project and whether the configured warehouse lineage source has permissions and historical coverage for its query. Add a maintained model or emit/register lineage for the external job, then validate both the upstream and downstream edges. Record manual downloads, BI extracts and other known blind spots in the consumer registry instead of declaring the graph complete.',
           },
           {
             error: `An analyst accidentally dropped a Silver table — DROP TABLE silver.orders — and the pipeline cannot rebuild it because the role used by the pipeline also has DROP privilege`,
-            cause: 'The pipeline service account role (PIPELINE_ROLE) was granted too many privileges. It has OWNERSHIP on the schema, which includes DROP TABLE permission. The analyst was also running under a role with elevated privileges. Granting CREATE TABLE on a schema to a role also grants DROP TABLE in most warehouse implementations.',
-            fix: 'Immediate recovery: UNDROP TABLE silver.orders; — Snowflake\'s Time Travel retention window keeps a dropped table recoverable, and UNDROP restores it in place with a single statement (no version number needed, unlike Delta Lake\'s RESTORE TABLE ... TO VERSION AS OF syntax, which does not exist in Snowflake). Re-run dbt to verify the restore. Privilege remediation: PIPELINE_ROLE should have CREATE TABLE and INSERT privileges, but not OWNERSHIP or DROP TABLE. In Snowflake, create the schema under a privileged role, then grant only INSERT/SELECT/CREATE TABLE to PIPELINE_ROLE without transferring OWNERSHIP. For analysts: never grant any write or DDL privileges on production schemas. Separate pipelines and analysts into entirely different role hierarchies. Add a CI check that validates no analyst role has DROP TABLE capability on production.',
+            cause: 'Snowflake object ownership is separate from schema ownership: the role that creates an object owns it by default. A schema owner does not automatically own every table in the schema, and CREATE TABLE is not a separate DROP privilege on every existing table. A deployment role may nevertheless own and be able to drop the tables it created.',
+            fix: 'For immediate recovery, use UNDROP TABLE silver.orders within the applicable retention window and validate the restored object before resuming consumers. For prevention, separate deployment, runtime and analyst roles; review who owns newly created production tables; and use an explicit ownership-transfer or managed deployment process where the creator should not retain control. Keep DROP-capable ownership away from analyst/runtime identities and test grants on both existing and future objects.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1156,20 +1260,25 @@ Lineage: source fields -> transformations -> reports/exports/activation jobs`}</
           <p>Use table/column lineage plus consumer registration to find dashboards, extracts and downstream services. Finance approves semantics. Publish an explicit new metric version or a coordinated migration and compare both outputs. Lineage can be incomplete for manual downloads and dynamic SQL, so document coverage gaps.</p>
           <p>Assessment: test access using both an allowed and denied identity. For deletion, verify whether retained facts remain identifiable; replacing obvious names with a sentinel does not by itself establish anonymization or remove older snapshots.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://openlineage.io/docs/">OpenLineage</a> and <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR Articles 5, 12 and 17</a>.</p>
+        <h3>Practice: decide whether an erasure request can close</h3>
+        <p>A verified warehouse delete is complete, but a CRM export is awaiting acknowledgement, a vector index has no named owner, and a backup still contains an older snapshot. Record the status and evidence required for each destination; do not mark the whole request complete just because the warehouse task succeeded.</p>
+        <WorkshopAnswer>
+          <p>Keep the request open. The CRM task is pending until its owner confirms the approved action; register and assign the index as a coverage gap; and apply the approved backup/retention and restore-time procedure. The privacy owner decides whether any retained copy is permitted. Recheck active outputs after retries or restore, and store only restricted evidence references in the ledger.</p>
+        </WorkshopAnswer>
+        <p>Official references: <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR Articles 5, 12 and 17</a>; <a href="https://docs.snowflake.com/en/user-guide/querying-persisted-results">Snowflake persisted query results</a>, <a href="https://docs.snowflake.com/en/user-guide/security-column-ddm-intro">dynamic data masking</a>, <a href="https://docs.snowflake.com/en/user-guide/security-column-advanced">role-aware masking policy conditions</a>, <a href="https://docs.snowflake.com/en/sql-reference/account-usage/access_history">ACCESS_HISTORY</a>, and <a href="https://docs.snowflake.com/en/sql-reference/account-usage/query_history">QUERY_HISTORY</a>; <a href="https://archive.docs.datahub.com/docs/1.3.0/generated/ingestion/sources/dbt">DataHub 1.3 dbt ingestion</a> and its <a href="https://archive.docs.datahub.com/docs/0.12.1/api/tutorials/terms">versioned glossary-term SDK example</a>; <a href="https://docs.aws.amazon.com/lake-formation/latest/dg/logging-using-cloudtrail.html">AWS Lake Formation CloudTrail logging</a>; and <a href="https://openlineage.io/docs/spec/facets/dataset-facets/column_lineage_facet/">OpenLineage column lineage</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Data governance has four practical pillars: Discoverability (analysts find the right table without asking on Slack), Lineage (every dataset traceable back to its source), Access Control (right people see right data, PII protected), Compliance (GDPR erasure fulfilled, retention enforced, audit logs maintained).',
-        'Column-level lineage is more valuable than table-level lineage. It tells you exactly which source column produced each Gold column. Use it for impact analysis before any schema change: check every downstream consumer of the column you are changing before deploying.',
-        'DataHub is the leading open source data catalog. It ingests metadata from dbt (manifest.json + catalog.json), Snowflake query logs, Airflow, Spark, and 40+ other tools. Requires both manifest.json AND catalog.json for column descriptions. Run dbt docs generate in CI so catalog.json is always current.',
-        'Business glossary centralises business term definitions. "Net Revenue," "GMV," and "Active Customer" each have one canonical definition approved by the business, linked to the column(s) that implement it. Eliminates the meeting where Finance and Product report different revenue numbers.',
-        'Role-based access control: pipeline service account reads Bronze, writes Silver/Gold. Analyst role reads Silver/Gold only, never Bronze (which has raw PII). BI service account reads Gold only. Always use FUTURE GRANTS so new tables automatically inherit the correct permissions without manual grant statements.',
-        'Column masking policies in Snowflake apply masking logic transparently based on the querying role — analysts always query silver.customers but see masked emails. Superior to maintaining separate views per role: one policy, one maintenance point, invisible to query writers. Masking does NOT apply to OWNERSHIP or ACCOUNTADMIN roles.',
-        'PII classification levels: Level 1 (direct identifiers — email, phone, SSN), Level 2 (indirect — name, address, IP), Level 3 (quasi-identifiers — city, age), Level 4 (non-PII). Tag every column with its level in dbt schema.yml meta fields. Apply masking at Silver layer for Level 1 and Level 2.',
+        'Data governance connects discoverability, lineage, access control and approved lifecycle processes. Treat ownership, permissions, retention and rights handling as deployed controls that need evidence, not as policy text alone.',
+        'Column-level lineage can make impact analysis more precise when producers emit it, but coverage depends on adapters, artifacts and ingestion. Cross-check warehouse queries, BI tools, exports, manual SQL and registered consumers before declaring an impact review complete.',
+        'DataHub is one metadata-platform option. Its dbt connector uses artifacts whose roles differ: manifest for the project graph, optional catalog for richer schema details, and run results for test evidence when configured. Verify source/version behavior and ingest the warehouse or other consumer sources needed for your use case.',
+        'A business glossary records approved definitions and links them to known assets. Keep the definition versioned, identify its business approver, and validate implementation across consuming models and BI tools; a catalog entry alone does not synchronize every report.',
+        'Role-based access should give each service and person only the object privileges needed. Use future grants intentionally for the intended object types, check existing-object grants and schema-level behavior, and test the actual role hierarchy.',
+        'Snowflake dynamic masking evaluates policy conditions in the query execution context, including role hierarchy. Do not assume ownership or an administrator role automatically bypasses every policy; separately restrict who can alter, apply or unset policies, and test real identities.',
+        'Use a locally defined sensitivity inventory, not a universal four-level legal taxonomy. A field with no obvious identifier pattern or a low sensitivity label can still be personal when linked or combined with other data; sampled regex detection is triage, not proof of absence.',
         'Rights workflows require an inventory, an approved handling decision, verified destination completion and replay/restore controls. Sentinel replacement alone does not prove anonymization or erase retained snapshots.',
-        'Data mesh is an organisational pattern, not a technology choice. Appropriate when a central DE team is a bottleneck at scale (200+ engineers, 10+ domains). Domain teams own their data products. Central platform team provides infrastructure and standards. Adopting it too early produces inconsistent quality across domains because domain teams lack DE capability.',
-        'Lineage for impact analysis workflow: before changing a model, run dbt ls --select +model_name+ to find all downstream models. Cross-check in DataHub for non-dbt consumers (BI tools, APIs). Update all downstream models together in one deployment. Never change a Gold column definition without knowing all downstream consumers — one unplanned downstream breakage erodes team trust more than any performance issue.',
+        'Data mesh is an organizational choice with no universal headcount threshold. Evaluate measured bottlenecks, accountable domain owners, engineering capability, consumer demand, self-service platform readiness and enforceable federated controls.',
+        'For dbt descendants, use dbt ls --select model_name+; the +model_name+ form includes ancestors as well. Cross-check warehouse lineage and registered non-dbt consumers, note coverage gaps, and plan a versioned migration rather than assuming one tool sees every dependency.',
       ]} />
 
 

@@ -58,7 +58,7 @@ export const PAGE_ORDER: PageMeta[] = [
   { href: '/learn/data-engineering/infrastructure-as-code',     title: 'Infrastructure as Code',            section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
   { href: '/learn/data-engineering/cicd-pipelines',             title: 'CI/CD Pipelines',                   section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
   { href: '/learn/data-engineering/security-compliance',        title: 'Security & Compliance',             section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
-  { href: '/learn/data-engineering/data-governance',            title: 'Data Governance',                   section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
+  { href: '/learn/data-engineering/data-governance',            title: 'Data Governance',                   section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '70 min' },
   { href: '/learn/data-engineering/system-design-de',           title: 'System Design for DE',              section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '20 min' },
   { href: '/learn/data-engineering/de-usa-job-market',          title: 'DE USA Job Market',                 section: 'Data Engineering', difficulty: 'Beginner',     color: '#00c2ff', readTime: '10 min' },
   { href: '/learn/data-engineering/de-interview-questions',     title: 'DE Interview Questions',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '20 min' },
