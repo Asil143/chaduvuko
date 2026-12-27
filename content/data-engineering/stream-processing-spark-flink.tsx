@@ -14,7 +14,7 @@ const SectionTag = ({ text }: { text: string }) => <div style={{ fontSize: 10, f
 const SectionTitle = ({ children }: { children: React.ReactNode }) => <h2 style={{ fontSize: 'clamp(20px,2.5vw,28px)', fontWeight: 900, letterSpacing: '-1px', color: 'var(--text)', marginBottom: 18, fontFamily: 'var(--font-display)', lineHeight: 1.2 }}>{children}</h2>
 const Para = ({ children }: { children: React.ReactNode }) => <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.9, marginBottom: 20 }}>{children}</p>
 const CodeBox = ({ children, language = 'python' }: { children: string; language?: string }) => <div style={{ marginBottom: 22 }}><div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)', marginBottom: 6 }}>{language}</div><pre style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '18px 22px', overflowX: 'auto', fontSize: 13, lineHeight: 1.8, color: 'var(--text)', fontFamily: 'var(--font-mono)', margin: '0 0 22px', whiteSpace: 'pre-wrap' }}><code>{children}</code></pre></div>
-const Table = ({ rows }: { rows: string[][] }) => <div style={{ overflowX: 'auto', marginBottom: 24 }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}><thead><tr>{['Concern', 'Spark Structured Streaming', 'Apache Flink'].map(x => <th key={x} style={{ textAlign: 'left', padding: 10, color: 'var(--muted)', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>{x}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j} style={{ padding: 10, color: 'var(--text)', borderBottom: '1px solid var(--border)', verticalAlign: 'top' }}>{cell}</td>)}</tr>)}</tbody></table></div>
+const Table = ({ rows, headers = ['Concern', 'Spark Structured Streaming', 'Apache Flink'] }: { rows: string[][]; headers?: string[] }) => <div style={{ overflowX: 'auto', marginBottom: 24 }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}><thead><tr>{headers.map(x => <th key={x} style={{ textAlign: 'left', padding: 10, color: 'var(--muted)', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>{x}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j} style={{ padding: 10, color: 'var(--text)', borderBottom: '1px solid var(--border)', verticalAlign: 'top' }}>{cell}</td>)}</tr>)}</tbody></table></div>
 
 export default function StreamProcessingModule() {
   return (
@@ -32,19 +32,21 @@ export default function StreamProcessingModule() {
         <SectionTitle>Choose the Clock That Matches the Question</SectionTitle>
         <Para>Processing time is when an engine handles an event. Event time is when the event occurred in the source domain, usually carried in the record. Ingestion time marks when the platform accepted it. If events arrive out of order or are delayed, a processing-time window answers “what arrived now?” while an event-time window answers “what happened then?” Neither is universally correct. Operational alerting may care about arrival delay; business reporting usually cares about occurrence time.</Para>
         <Para>A tumbling window divides the timeline into adjacent, non-overlapping intervals. A sliding window overlaps intervals and can update more frequently than its width. A session window groups activity separated by less than a configured inactivity gap. Window boundaries need a defined timezone and alignment; use UTC instants in event records and convert for display. A fixed five-minute window is not the same thing as “five calendar minutes in the user's local timezone.”</Para>
-        <Table rows={[
+        <Table headers={['Window', 'Example use', 'Consideration']} rows={[
           ['Tumbling', 'One result per fixed interval; simple totals and hourly reporting.', 'Late data revises or misses a completed interval.'],
           ['Sliding', 'Rolling view such as activity over the most recent interval.', 'Overlap increases work and can make aggregate interpretation confusing.'],
           ['Session', 'Group events while a key stays active; useful for visits or user activity.', 'A late event can bridge sessions and change boundaries.'],
         ]} />
-        <CodeBox language="sql">{`-- Conceptual SQL: exact syntax and interval functions vary by engine.
+        <CodeBox language="sql">{`-- Flink SQL shape: orders must define event_time as a time attribute.
+-- Configure the source table and WATERMARK in its DDL before this query.
 SELECT
   window_start,
+  window_end,
   merchant_id,
   COUNT(*) AS order_count,
   SUM(order_total) AS gross_value
-FROM orders
-GROUP BY merchant_id, TUMBLE(event_time, INTERVAL '5' MINUTE);`}</CodeBox>
+FROM TUMBLE(TABLE orders, DESCRIPTOR(event_time), INTERVAL '5' MINUTES)
+GROUP BY window_start, window_end, merchant_id;`}</CodeBox>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -66,6 +68,8 @@ summary = (
     .agg(F.count("order_id").alias("orders"), F.sum("amount").alias("gross"))
 )`}</CodeBox>
         <Para>This snippet focuses on the transformation shape, not a complete deployable job: the source schema, broker options, checkpoint location, output mode, credentials, and sink must be configured for the chosen environment. Keep event identifiers and event timestamps explicit. Parse failures should be measurable and retained for diagnosis rather than silently discarded.</Para>
+        <Para>In Spark, the watermark for one input is approximately the maximum observed event time minus the configured delay; coordination can make it lag further. Its documented guarantee applies to events less late than the threshold for supported operations; records later than that may or may not be processed. An idle input can delay progress, and multiple-input queries have an engine-specific global watermark policy. A delay is not a wall-clock timer.</Para>
+        <Para>Output mode also changes what consumers see. In Spark append mode, a watermarked windowed aggregation emits a final row after the watermark passes the window. Update mode emits changed results while state is retained; the sink must support updates, or a replay-safe <code>foreachBatch</code> write must implement them. Complete mode emits the whole result table and does not use the watermark to remove aggregate state. The Delta streaming sink supports append and complete, not direct update mode.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -80,6 +84,7 @@ summary = (
           ['Must verify', 'Supported output mode, stateful operation, checkpoint and sink behavior.', 'Connector guarantees, state backend, checkpointing and upgrade behavior.'],
         ]} />
         <Callout label="Do not equate processing with delivery" type="warning">A successful engine checkpoint does not automatically make an external side effect exactly once. The sink may receive retries, and transactional support differs. Use deterministic keys, idempotent writes, or a supported transaction protocol, then test recovery against the real destination.</Callout>
+        <Para>Flink watermarks travel through the dataflow and represent event-time progress. With multiple inputs, a slow or idle input can hold back downstream progress. Configure idleness only when it matches the source behavior: marking a quiet input idle can advance the watermark, but an older event arriving when it resumes may then be late. Window triggers, allowed lateness, side outputs and cleanup are API- and version-specific; define the desired behavior and verify it on the deployed version.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -98,6 +103,7 @@ for merchant_id, event_epoch_seconds in [(7, 61), (7, 119), (8, 121)]:
 for key, count in sorted(window_counts.items()):
     print(f"merchant={key[0]} window_start={key[1]} count={count}")`}</CodeBox>
         <Para>The example's integer timestamps stand in for UTC seconds. Real systems need a documented event timestamp contract, input validation, and an explicit late-event policy. A simple in-memory counter is not durable state; an engine checkpoint and a sink commit protocol solve different parts of the recovery problem.</Para>
+        <Para>For a recovery drill, record the source positions, checkpoint identity, output version and expected totals before inducing a failure. Test a crash after a sink write but before progress is committed, then restart using the documented checkpoint. If the sink and progress do not share an atomic boundary, the same input can be applied again. Verify duplicate handling, late corrections and what consumers see during recovery; never delete a production checkpoint as a first troubleshooting step.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -105,7 +111,7 @@ for key, count in sorted(window_counts.items()):
         <SectionTitle>Make Edge Cases Visible Before They Become Metric Disputes</SectionTitle>
         <ul style={{ paddingLeft: 22, color: 'var(--text)', lineHeight: 1.9 }}>
           <li><strong>Using processing time for a business-time metric.</strong> Network delays move events into later windows. Carry event time and compare lateness against the business requirement.</li>
-          <li><strong>Picking a watermark without examining delay data.</strong> A too-short threshold drops legitimate late events; a too-long threshold retains more state. Measure the arrival-delay distribution and define correction behavior.</li>
+          <li><strong>Picking a watermark without examining delay data.</strong> A short threshold can exclude legitimate late events; a long threshold can retain more state. Measure the arrival-delay distribution and define correction behavior.</li>
           <li><strong>Assuming a checkpoint makes the sink transactional.</strong> Source offsets and output commits are separate boundaries. Use idempotent sink keys or a tested transaction mechanism.</li>
           <li><strong>Ignoring hot keys and cardinality.</strong> One merchant or an unbounded identifier field can dominate state. Profile key distribution and define retention.</li>
         </ul>
@@ -115,7 +121,7 @@ for key, count in sorted(window_counts.items()):
         <SectionTag text="// Part 07 — Guided Design Exercise" />
         <DEWorkshop title="Choose a lateness policy for order totals" objective="Calculate the event-time window for each event and identify what a watermark policy does and does not promise." prerequisites="Know integer division, event timestamps, tumbling windows, and the difference between event time and processing time.">
           <Para>A payment analytics team receives order events keyed by merchant. Its requirement is to publish five-minute event-time totals and correct results for events delayed by up to a measured tolerance. Events outside the allowed correction window must remain inspectable rather than disappearing. Work through which records share a window and which operational metrics would validate the policy.</Para>
-          <WorkshopCode language="python" expectedOutput={'window_start=300\ncount=2\nlate_beyond_policy=1'}>{`events = [
+          <WorkshopCode language="python" expectedOutput={'window_start=300\ncount=2\nolder_than_delay=1\nwindows=a:300,b:300,c:0'}>{`events = [
     {"event_id": "a", "event_time": 305},
     {"event_id": "b", "event_time": 301},
     {"event_id": "c", "event_time": 200},
@@ -125,13 +131,22 @@ watermark_seconds = 60
 window_start = (events[0]["event_time"] // window_seconds) * window_seconds
 inside = [event for event in events if event["event_time"] // window_seconds == window_start // window_seconds]
 latest_event_time = max(event["event_time"] for event in events)
-late_beyond_policy = sum(latest_event_time - event["event_time"] > watermark_seconds for event in events)
+older_than_delay = sum(latest_event_time - event["event_time"] > watermark_seconds for event in events)
+windows = ",".join(
+    f'{event["event_id"]}:{(event["event_time"] // window_seconds) * window_seconds}'
+    for event in events
+)
 print(f"window_start={window_start}")
 print(f"count={len(inside)}")
-print(f"late_beyond_policy={late_beyond_policy}")`}</WorkshopCode>
-          <WorkshopAnswer><Para>Events at 305 and 299 seconds both belong to the window beginning at 300 seconds. The record at 280 seconds is in the preceding window; it may already be outside the chosen lateness policy, but the toy calculation does not implement a production watermark. A real design needs event-time progress from the source, a late-data side path or correction policy, and tests for out-of-order arrival. Measure late-record count and age, state size, and result revisions.</Para></WorkshopAnswer>
+print(f"older_than_delay={older_than_delay}")
+print(f"windows={windows}")`}</WorkshopCode>
+          <WorkshopAnswer><Para>Events at 305 and 301 seconds belong to the half-open window [300, 600); the event at 200 belongs to [0, 300). The last event is 105 seconds behind the maximum observed event time of 305, exceeding the illustrative 60-second delay. That arithmetic alone does not determine whether an engine drops the event: it does not simulate arrival-time watermark advancement, operator state, output mode or cleanup. Define and test those behaviors with the selected engine.</Para></WorkshopAnswer>
+          <h3>Practice: restart after a partial effect</h3>
+          <Para>A five-minute aggregate is written to the sink, but the processor fails before its progress checkpoint is committed. What could happen on restart? How would you prevent an earlier result from overwriting a later correction?</Para>
+          <WorkshopAnswer><Para>The input can be replayed and the aggregate written again. Use a sink transaction supported by the engine or a replay-safe upsert keyed by merchant and window with a defined output version. Enforce ordering or compare versions so an older retry cannot replace a newer correction. Reconcile totals, preserve the checkpoint and test the actual source and sink connector behavior.</Para></WorkshopAnswer>
         </DEWorkshop>
         <Para>Practice: (1) draw a tumbling and a sliding window over the same timeline; (2) list the state a deduplication operator must retain; (3) compare the source and sink recovery guarantees for Spark and Flink connectors you might use; (4) define a correction policy for a late payment; (5) write a test containing duplicate, out-of-order, and malformed events.</Para>
+        <Para>Official references: <a href="https://spark.apache.org/docs/3.5.8/structured-streaming-programming-guide.html">Spark Structured Streaming programming guide</a>, <a href="https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/">Flink event time and watermarks</a>, <a href="https://nightlies.apache.org/flink/flink-docs-stable/docs/sql/reference/queries/window-tvf/">Flink SQL window functions</a>, and <a href="https://docs.delta.io/latest/delta-streaming.html">Delta streaming sinks</a>. Verify the versions and connectors used by your deployment.</Para>
       </section>
 
       <section style={{ marginBottom: 48 }}>
@@ -139,7 +154,7 @@ print(f"late_beyond_policy={late_beyond_policy}")`}</WorkshopCode>
         <KeyTakeaways items={[
           'A streaming query is a continuous computation over an unbounded input, often with retained state.',
           'Event time answers when the business event happened; processing time answers when the engine handled it.',
-          'Watermarks bound state and establish a lateness policy; they do not prove that no later record can arrive.',
+          'Watermarks can help bound state under supported operations and modes; they do not prove that no later record can arrive.',
           'Spark Structured Streaming and Flink differ in execution model and operational trade-offs; test the actual query and connectors.',
           'A checkpoint is not automatically an exactly-once external side effect; sink behavior must be designed and tested.',
           'Monitor lag, late data, state growth, checkpoint health, and sink latency against a product objective.',
