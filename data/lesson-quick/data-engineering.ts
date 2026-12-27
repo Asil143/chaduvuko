@@ -577,30 +577,35 @@ LIMIT 4;`,
   },
 
   [`${E}/ingestion-patterns`]: {
-    answer: 'Three patterns cover every source: full load (copy everything each run), incremental (copy rows changed since a high-water mark) and change data capture (read the database\'s transaction log for every insert, update and delete).',
+    answer: 'For relational tables, full loads refresh a snapshot, incremental extraction follows a reliable source cursor, and CDC consumes configured log/change events. None is universal; choose from source semantics, freshness, source cost and recovery needs.',
     points: [
-      'Full load suits small reference tables.',
-      'Incremental scales to huge tables but cannot see hard deletes.',
-      'CDC captures deletes and every intermediate change.',
+      'A full snapshot can reconcile current state at its snapshot point; measure scan, consistency, publish and freshness.',
+      'Incremental requires a complete change signal and replay-safe sink; a current-row query alone cannot reveal hard deletes.',
+      'CDC is asynchronous and configured; delete events, before images and recovery depend on source support, identity, offsets and retention.',
     ],
     example: {
-      label: 'An incremental run that advances its high-water mark',
+      label: 'An incremental run with a commit-ordered cursor',
       lang: 'python',
       code: `source = [
-    {"id": 1, "updated_at": "2024-03-01"},
-    {"id": 2, "updated_at": "2024-03-05"},
-    {"id": 3, "updated_at": "2024-03-09"},
+    {"id": 1, "change_seq": 101},
+    {"id": 2, "change_seq": 104},
+    {"id": 3, "change_seq": 109},
 ]
-watermark = "2024-03-04"                      # saved by the previous run
-changed = [r for r in source if r["updated_at"] > watermark]
-watermark = max(r["updated_at"] for r in changed)
-print("loaded ids", [r["id"] for r in changed], "| new watermark", watermark)`,
+watermark = 103  # saved by the previous run
+# Assumption: this source cursor is monotonic with commit visibility.
+changed = [row for row in source if row["change_seq"] > watermark]
+destination = {}
+for row in changed:
+    destination[row["id"]] = row  # idempotent current-state merge by key
+next_watermark = max((row["change_seq"] for row in changed), default=watermark)
+print("loaded ids", sorted(destination), "| next checkpoint", next_watermark)
+# In production, persist next_watermark only after the sink transaction commits.`,
     },
     check: {
-      question: 'Which pattern can detect rows that were hard-deleted in the source?',
-      options: ['Incremental by updated_at', 'Change data capture', 'Append-only', 'None of them'],
+      question: 'Which mechanism can emit a log-derived hard-delete event when the source and connector support it?',
+      options: ['A current-row query alone', 'Configured change data capture', 'A created_at watermark', 'A full snapshot only'],
       answer: 1,
-      explanation: 'A deleted row has no updated_at to find, but the delete is recorded in the transaction log that CDC reads.',
+      explanation: 'Configured CDC can emit a delete event from supported change logs. A full snapshot can reconcile current state later, but a query over surviving rows alone cannot identify the deleted key.',
     },
   },
 

@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Data Ingestion Patterns — Full Load, Incremental, CDC — Data Engineering | Chaduvuko',
   description:
-    'The three ingestion patterns every data engineer must know — full load, incremental with high watermarks, and Change Data Capture — when each is correct, how each fails, and how to choose.',
+    'Compare full-load, incremental, and change-data-capture strategies, their trade-offs and failure modes, and how to choose for a specific source.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,28 +172,34 @@ export default function IngestionPatternsModule() {
   return (
     <LearnLayout
       title="Data Ingestion Patterns — Full Load, Incremental, CDC"
-      description="The three patterns that cover every source — when each is correct, how each fails, and how to choose."
+      description="Compare full-load, incremental, and CDC strategies, their trade-offs and failure modes, and how to choose for a specific source."
       section="Data Engineering — Lesson 26"
       readTime="65 min"
     >
 
       {/* ── Part 01 ───────────────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
-        <SectionTag text="// Part 01 — The Three Patterns That Cover Everything" />
-        <SectionTitle>Every Ingestion Problem Falls Into One of Three Patterns</SectionTitle>
+        <SectionTag text="// Part 01 — Three Core Ingestion Patterns" />
+        <SectionTitle>Full Load, Incremental, and CDC — Core Choices for Table Ingestion</SectionTitle>
 
         <Para>
-          A data engineer&rsquo;s first job with any new source system is answering one
-          question: how do I get data out of this reliably, completely, and
-          without harming it? The answer is almost always a variant of one of
-          three ingestion patterns.
+          A data engineer&rsquo;s first job with a new source is to determine how to
+          capture the required data reliably, completely, and without harming the
+          source. Full load, incremental extraction, and change data capture (CDC)
+          are three common strategies for relational-table ingestion. They do not
+          cover every source type or transport pattern: files, APIs, event streams,
+          and SaaS connectors can require other mechanisms, and a single pipeline
+          can combine a baseline load with incremental or CDC updates.
         </Para>
 
         <Para>
-          The three patterns exist on a spectrum from simple-but-expensive to
-          complex-but-efficient. This lesson builds all three around FreshCart&rsquo;s
-          actual table inventory — reference data, the orders table, and the
-          tables where a missed delete is a real problem.
+          These strategies trade off scan cost, source impact, freshness, change
+          visibility, and operational complexity. None is universally “simple but
+          expensive” or “complex but efficient”: table size, indexes, change rate,
+          source limits, retention, consistency requirements, and recovery targets
+          determine the actual result. This lesson compares them using FreshCart&rsquo;s
+          illustrative inventory — reference data, orders, and tables where missed
+          changes could matter.
         </Para>
 
         <HighlightBox>
@@ -201,24 +207,24 @@ export default function IngestionPatternsModule() {
             fontSize: 14, fontWeight: 800, color: 'var(--text)',
             fontFamily: 'var(--font-display)', marginBottom: 16,
           }}>
-            The three ingestion patterns
+            Three common relational-table ingestion strategies
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
             {[
               {
                 num: '01', name: 'Full Load', color: '#00e676',
-                def: 'Read every row from the source on every run. Truncate destination and reload. Simple, correct, expensive.',
-                when: 'Small tables, reference data, no reliable change tracking.',
+                def: 'Read a source snapshot and refresh the destination from it. A full scan can be simple, but its cost and visibility depend on implementation.',
+                when: 'Small or bounded tables, reconciliation, or sources without a usable change signal.',
               },
               {
                 num: '02', name: 'Incremental (High-Watermark)', color: '#7b61ff',
-                def: 'Read only rows created or modified since the last run, tracked by a timestamp or ID watermark.',
-                when: 'Large tables with a reliable updated_at column. Cannot detect hard deletes.',
+                def: 'Read changes since a checkpoint using a reliable source signal such as a timestamp, sequence, or cursor.',
+                when: 'The source exposes a complete, queryable change signal and the pipeline has a delete/reconciliation plan.',
               },
               {
                 num: '03', name: 'Change Data Capture (CDC)', color: '#f97316',
-                def: 'Read the database transaction log to capture every insert, update, and delete as it happens, in real time.',
-                when: 'Any table where deletes matter, low-latency requirement, or high change velocity.',
+                def: 'Capture committed changes from a database log or change stream for configured tables, then process them asynchronously.',
+                when: 'The source supports CDC and the required change fidelity or freshness justifies its operational cost.',
               },
             ].map((item) => (
               <div key={item.num} style={{
@@ -243,9 +249,10 @@ export default function IngestionPatternsModule() {
 
         <TryThis>
           Name one table you&rsquo;ve worked with and answer, honestly: how would you
-          know if a row was deleted from the source? If the answer is &ldquo;I
-          wouldn&rsquo;t,&rdquo; that table is probably ingested incrementally when it
-          shouldn&rsquo;t be — keep that in mind through Part 03.
+          know if a row was deleted from the source? If the answer is &ldquo;I wouldn&rsquo;t,&rdquo; write down how deletes are
+          supposed to reach the destination: source-side soft deletes, CDC, periodic
+          reconciliation, or an explicit decision that delete propagation is not needed.
+          Keep that requirement in mind through Part 03.
         </TryThis>
       </section>
 
@@ -269,23 +276,27 @@ export default function IngestionPatternsModule() {
         </div>
 
         <Para>
-          Every run reads the complete source table and replaces the
-          destination&rsquo;s content entirely. No watermarks, no change tracking.
-          For small tables that change frequently in hard-to-track ways, this
-          is often the correct and permanent choice.
+          A full load reads a complete source result or consistent snapshot and
+          refreshes the destination from it. It does not depend on a per-row
+          watermark, but the source scan, snapshot consistency, write strategy,
+          and publish step still need careful design. It is often a good fit for
+          small or bounded tables, periodic reconciliation, and sources without
+          a trustworthy change signal; it is not automatically cheap or permanent.
         </Para>
 
         <SubSubTitle>Two implementation variants</SubSubTitle>
 
-        <CodeBox label="Variant A — truncate and reload (simple, empty during the transaction)">{`BEGIN;
+        <CodeBox label="Variant A — transactional truncate and reload (PostgreSQL example)">{`BEGIN;
 TRUNCATE TABLE silver.store_master;
 INSERT INTO silver.store_master
 SELECT store_id, store_name, city, region, is_active, manager_id FROM source.stores;
 COMMIT;
--- other queries see either all-old or all-new, never empty (MVCC) — but only
--- while this single transaction is what they're reading against`}</CodeBox>
+-- PostgreSQL holds an ACCESS EXCLUSIVE lock until commit. Concurrent statements
+-- that need the table block; they do not normally read an intermediate empty
+-- state from this uncommitted transaction. TRUNCATE has separate MVCC caveats
+-- for transactions using an older snapshot; verify isolation and engine behavior.`}</CodeBox>
 
-        <CodeBox label="Variant B — staging table swap (zero-downtime, always available)">{`CREATE TABLE silver.store_master_new AS
+        <CodeBox label="Variant B — staging and publish (engine-specific swap example)">{`CREATE TABLE silver.store_master_new AS
 SELECT store_id, store_name, city, region, is_active, manager_id FROM source.stores;
 
 BEGIN;
@@ -293,44 +304,97 @@ ALTER TABLE silver.store_master RENAME TO store_master_old;
 ALTER TABLE silver.store_master_new RENAME TO store_master;
 COMMIT;
 
-DROP TABLE silver.store_master_old;
--- during load: store_master_old serves queries. after rename: store_master (new) does.
--- zero seconds where the table is empty or has partial data`}</CodeBox>
+-- Retain the old relation until dependent objects and the new table are verified.
+-- A production publish must also account for indexes, constraints, grants,
+-- triggers, foreign keys, views, locks, and rollback in this specific database.
+-- Renaming relations is not a portable zero-downtime swap recipe.`}</CodeBox>
 
-        <CodeBox label="The same pattern in Python">{`def full_load_with_swap(source_conn, dest_conn, table: str) -> int:
-    df = pd.read_sql(f"SELECT * FROM {table}", source_conn)
-    staging = f"{table}_staging"
-    df.to_sql(staging, dest_conn, if_exists='replace', index=False)
-    with dest_conn.cursor() as cur:
-        cur.execute(f"ALTER TABLE {table} RENAME TO {table}_old")
-        cur.execute(f"ALTER TABLE {staging} RENAME TO {table}")
-        cur.execute(f"DROP TABLE {table}_old")
-    dest_conn.commit()
+        <Para>
+          A staging-and-publish approach can reduce the time consumers see a
+          partially loaded result, but table rename is not a universal atomic
+          replacement mechanism. In PostgreSQL, dependent views and permissions
+          are attached to relation objects, not just their names; a rename does
+          not automatically retarget those dependencies to a newly created table.
+          Build and validate the replacement schema, indexes, constraints, grants,
+          and consumers first, then use a switching mechanism supported by the
+          target database (for example, a tested partition or stable-view strategy).
+          Confirm lock duration, transaction behavior, and rollback before calling
+          a cutover zero-downtime.
+        </Para>
+
+        <CodeBox label="The same pattern in Python — fixed table allowlist, SQLAlchemy example">{`from sqlalchemy import text
+import pandas as pd
+
+TABLES = {
+    "store_master": {
+        "source_schema": "source",
+        "source_table": "stores",
+        "destination_schema": "silver",
+        "destination_table": "store_master",
+        "staging_table": "store_master_new",
+        "old_table": "store_master_old",
+    },
+}
+
+def full_load_with_swap(source_engine, destination_engine, table: str) -> int:
+    # Identifiers below come only from this code-owned mapping, never user input.
+    spec = TABLES.get(table)
+    if spec is None:
+        raise ValueError(f"Unsupported table: {table}")
+
+    df = pd.read_sql_table(
+        spec["source_table"], source_engine, schema=spec["source_schema"]
+    )
+    df.to_sql(
+        spec["staging_table"], destination_engine,
+        schema=spec["destination_schema"], if_exists="replace", index=False,
+    )
+
+    # Illustrative PostgreSQL DDL only: handle an existing old table, dependencies,
+    # grants, constraints, lock duration, concurrent runs, and rollback explicitly.
+    with destination_engine.begin() as conn:
+        old_relation = conn.execute(
+            text("SELECT to_regclass(:relation_name)"),
+            {"relation_name": f'{spec["destination_schema"]}.{spec["old_table"]}'},
+        ).scalar_one()
+        if old_relation is not None:
+            raise RuntimeError(
+                "The retained old table exists; review it before another cutover."
+            )
+        conn.execute(text(
+            f'ALTER TABLE {spec["destination_schema"]}.{spec["destination_table"]} '
+            f'RENAME TO {spec["old_table"]}'
+        ))
+        conn.execute(text(
+            f'ALTER TABLE {spec["destination_schema"]}.{spec["staging_table"]} '
+            f'RENAME TO {spec["destination_table"]}'
+        ))
+
     return len(df)`}</CodeBox>
 
-        <Output>{`>>> full_load_with_swap(source_conn, dest_conn, 'store_master')
+        <Output>{`>>> full_load_with_swap(source_engine, destination_engine, 'store_master')
 40
-# 40 stores reloaded, zero downtime — analysts querying store_master mid-swap
-# saw either the complete old table or the complete new one`}</Output>
+# 40 stores reloaded in this test environment.
+# A production cutover still needs engine-specific dependency, lock, and rollback checks.`}</Output>
 
         <SubSubTitle>When full load is genuinely the right choice</SubSubTitle>
 
         {[
           {
             scenario: 'Small reference / dimension tables',
-            detail: 'Product categories, store master, currency exchange rates, postal code mappings — these tables are small (< 1 million rows), change occasionally, and must always reflect the current state. Full load is simpler than tracking changes and is fast enough that performance is not a concern.',
+            detail: 'Product categories, store master, currency exchange rates, and postal-code mappings can be good candidates when measured source scans and destination replacement fit their freshness, cost, and locking requirements. “Small” has no universal row-count cutoff: row width, indexes, source capacity, and schedule matter as much as row count.',
           },
           {
             scenario: 'Tables with no reliable change tracking column',
-            detail: 'Some legacy source tables have no updated_at or created_at column and no auto-increment primary key. Without a reliable watermark, incremental extraction is impossible without CDC. Full load is often the only viable option.',
+            detail: 'Some legacy sources have no reliable updated_at, cursor, sequence, or other change signal. Query-based incremental extraction then needs another trustworthy mechanism; depending on source support and table size, options include a full load, CDC, or periodic reconciliation.',
           },
           {
             scenario: 'Tables where deletes are frequent and important',
-            detail: 'If rows are regularly hard-deleted and you need to reflect those deletions in the destination, incremental extraction misses the deletes. Full load naturally reflects them — if a row is gone from source, it will be gone after the next full load. CDC is the other option, but full load is simpler.',
+            detail: 'If hard deletes must be reflected, a full snapshot can reconcile the destination to the source state at the snapshot point, while CDC can emit delete events when the source and connector are configured for them. Full load is not immediate, and CDC is not the only option; compare the freshness, consistency, and operational requirements.',
           },
           {
             scenario: 'Nightly snapshot tables (SCD Type 1 overwrites)',
-            detail: 'Some dimension tables are intentionally reloaded nightly to capture the current state — no history needed, just the current view. Full load is the natural pattern here.',
+            detail: 'Some dimension tables are intentionally reloaded on a schedule to capture current state without preserving history in the destination. Full load is one option when its source scan, snapshot consistency, and publish behavior meet the required service level.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -350,21 +414,26 @@ DROP TABLE silver.store_master_old;
 
         <CodeBox label="Four failure modes, and the signal that tells you it's time to switch">{`1. TABLE GROWS TOO LARGE
    orders: 500M rows, full load takes 6h, SLA is 6 AM → barely fits.
-   Signal to switch: full load duration > 20% of the run interval.
+   Example review trigger: load duration consumes the headroom reserved for
+   source impact, retries, validation, and downstream completion.
+   Set the threshold from the table's SLA and measured run history.
 
 2. SOURCE LOAD DURING EXTRACTION
    A full table scan fills the buffer pool, evicting hot pages —
    the application slows down for 30-60 min afterward.
-   Fix: extract from a read replica, never the primary.
+   Consider a read replica or source snapshot when available, but measure
+   replica lag, consistency, and source impact; a replica is not automatically safe.
 
 3. DESTINATION INCONSISTENCY WINDOW
-   TRUNCATE-then-INSERT (Variant A) leaves the table empty mid-transaction
-   for any query outside that transaction. Fix: staging swap (Variant B).
+   A truncate and reload split across committed steps exposes an empty or partial
+   table. A single transaction can instead block readers, and long locks can
+   affect availability. Choose and test the publish strategy for the target engine.
 
 4. RELOAD OVERWRITES LATE-ARRIVING CORRECTIONS
    A manual data fix in the destination gets silently overwritten by the
    next full load. Expected behavior — but teams get surprised by it.
-   If destination edits must survive: use incremental or CDC instead.`}</CodeBox>
+   If destination edits must survive, define ownership and reconciliation rules;
+   changing to incremental or CDC alone does not resolve competing writes.`}</CodeBox>
       </section>
 
       <Divider />
@@ -388,45 +457,77 @@ DROP TABLE silver.store_master_old;
 
         <Para>
           A high-watermark column — typically <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated_at</code> — tracks
-          progress. A 1-billion-row orders table receiving 100,000 changes a
-          day only requires reading 100,000 rows per run, not 1 billion.
+          progress when the source reliably updates it for every relevant change.
+          For example, a billion-row table with 100,000 changed rows per day may
+          return roughly that change volume per run if the source can efficiently
+          filter on the watermark (for example, with an appropriate index) and
+          the query plan, transaction isolation, and source limits support it.
+          Without that support, an incremental query can still scan a large part
+          of the table; change volume alone does not determine extraction cost.
         </Para>
 
-        <SubSubTitle>Checkpoint management — load and save, atomically</SubSubTitle>
+        <SubSubTitle>Checkpoint management — persist a watermark after the sink commits</SubSubTitle>
 
-        <CodeBox label="checkpoint.py">{`import json, logging
+        <CodeBox label="checkpoint.py — atomic file replacement, not a distributed transaction">{`import json
+import logging
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 log = logging.getLogger('incremental_ingestion')
 CHECKPOINT_FILE = Path('/data/checkpoints/orders_watermark.json')
 
-def load_watermark() -> datetime:
+def load_watermark(initial_watermark: datetime) -> datetime:
     if CHECKPOINT_FILE.exists():
         wm = datetime.fromisoformat(json.loads(CHECKPOINT_FILE.read_text())['watermark'])
+        if wm.tzinfo is None or wm.utcoffset() is None:
+            raise ValueError('Checkpoint watermark must include a timezone offset')
         log.info('Loaded watermark: %s', wm.isoformat())
-        return wm
-    default = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    log.info('No checkpoint found — starting from %s', default.isoformat())
-    return default
+        return wm.astimezone(timezone.utc)
+    if initial_watermark.tzinfo is None or initial_watermark.utcoffset() is None:
+        raise ValueError('Initial watermark must include a timezone offset')
+    start = initial_watermark.astimezone(timezone.utc)
+    log.info('No checkpoint found — using configured baseline %s', start.isoformat())
+    return start
 
 def save_watermark(watermark: datetime) -> None:
+    if watermark.tzinfo is None or watermark.utcoffset() is None:
+        raise ValueError('Watermark must include a timezone offset')
+    watermark = watermark.astimezone(timezone.utc)
     tmp = CHECKPOINT_FILE.with_suffix('.tmp')
     tmp.write_text(json.dumps({'watermark': watermark.isoformat()}))
-    tmp.rename(CHECKPOINT_FILE)   # atomic on POSIX`}</CodeBox>
+    os.replace(tmp, CHECKPOINT_FILE)  # atomic when both paths are on the same filesystem
+
+# Production note: ensure the directory exists and is writable. Atomic replacement
+# is not the same as power-loss durability; use fsync/transactional checkpoint storage
+# when the recovery objective requires it, and serialize concurrent pipeline runs.`}</CodeBox>
 
         <SubSubTitle>Extraction and loading</SubSubTitle>
 
-        <CodeBox label="extract.py and load.py">{`def extract_changed_orders(conn, since: datetime, until: datetime) -> pd.DataFrame:
-    """since is exclusive, until is inclusive — no boundary row re-processed or skipped."""
+        <CodeBox label="extract.py and load.py — illustrative 30-minute overlap">{`import logging
+from datetime import datetime, timedelta
+
+import pandas as pd
+
+log = logging.getLogger('incremental_ingestion')
+
+def extract_changed_orders(conn, since: datetime, until: datetime) -> pd.DataFrame:
+    """Tune overlap to measured source lateness; make sink writes idempotent."""
     df = pd.read_sql("""
         SELECT order_id, customer_id, store_id, order_amount, status, created_at, updated_at
-        FROM orders WHERE updated_at > %s AND updated_at <= %s ORDER BY updated_at ASC
-    """, conn, params=(since, until))
-    log.info('Extracted %d rows (updated %s to %s)', len(df), since.isoformat(), until.isoformat())
+        FROM orders
+        WHERE updated_at >= %s AND updated_at < %s
+        ORDER BY updated_at ASC, order_id ASC
+    """, conn, params=(since - timedelta(minutes=30), until))
+    log.info(
+        'Extracted %d rows (overlap from %s to %s)',
+        len(df), since.isoformat(), until.isoformat(),
+    )
     return df
 
 def upsert_orders(df: pd.DataFrame, dest_conn) -> int:
+    # Assumes updated_at advances for every relevant order update. If timestamps
+    # can tie or be backdated, use a source version/sequence or CDC instead.
     if df.empty:
         return 0
     with dest_conn.cursor() as cur:
@@ -434,55 +535,80 @@ def upsert_orders(df: pd.DataFrame, dest_conn) -> int:
             cur.execute("""
                 INSERT INTO silver.orders (order_id, customer_id, store_id, order_amount, status, created_at, updated_at, ingested_at)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, NOW())
-                ON CONFLICT (order_id) DO UPDATE SET status = EXCLUDED.status, updated_at = EXCLUDED.updated_at, ingested_at = NOW()
+                ON CONFLICT (order_id) DO UPDATE SET
+                    customer_id = EXCLUDED.customer_id,
+                    store_id = EXCLUDED.store_id,
+                    order_amount = EXCLUDED.order_amount,
+                    status = EXCLUDED.status,
+                    created_at = EXCLUDED.created_at,
+                    updated_at = EXCLUDED.updated_at,
+                    ingested_at = NOW()
                 WHERE silver.orders.updated_at < EXCLUDED.updated_at
             """, (row.order_id, row.customer_id, row.store_id, row.order_amount, row.status, row.created_at, row.updated_at))
     dest_conn.commit()
-    return len(df)`}</CodeBox>
+    return len(df)  # rows attempted; equal-version replays may not update a row`}</CodeBox>
 
         <SubSubTitle>Wiring it together</SubSubTitle>
 
-        <CodeBox label="run_incremental() — the whole cycle">{`def run_incremental(source_conn, dest_conn) -> dict:
-    since = load_watermark()
-    until = pd.read_sql("SELECT NOW() AT TIME ZONE 'UTC'", source_conn).iloc[0, 0].to_pydatetime()
+        <CodeBox label="run_incremental() — the whole cycle">{`from datetime import datetime
+
+import pandas as pd
+
+from checkpoint import load_watermark, save_watermark
+from extract import extract_changed_orders
+from load import upsert_orders
+
+def run_incremental(source_conn, dest_conn, initial_watermark: datetime) -> dict:
+    # Set the first-run baseline from the source contract; do not silently guess it.
+    since = load_watermark(initial_watermark)
+    # Source-side timestamp avoids comparing the pipeline host's clock.
+    until = pd.read_sql(
+        "SELECT statement_timestamp()", source_conn
+    ).iloc[0, 0].to_pydatetime()
 
     df = extract_changed_orders(source_conn, since, until)
     if df.empty:
-        return {'rows_processed': 0, 'new_watermark': since.isoformat()}
+        save_watermark(until)
+        return {'rows_processed': 0, 'new_watermark': until.isoformat()}
 
     written = upsert_orders(df, dest_conn)
-    save_watermark(until)   # only AFTER the write succeeded
+    save_watermark(until)  # after sink commit; replay is possible if this save fails
     return {'rows_processed': written, 'new_watermark': until.isoformat()}`}</CodeBox>
 
         <Output>{`INFO Loaded watermark: 2026-03-17T05:45:00+00:00
-INFO Extracted 1,842 rows (updated 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00:00+00:00)
->>> run_incremental(source_conn, dest_conn)
+INFO Extracted 1,842 rows (overlap from 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00:00+00:00)
+        >>> run_incremental(
+        ...     source_conn, dest_conn,
+        ...     initial_watermark=datetime.fromisoformat('2026-01-01T00:00:00+00:00'),
+        ... )
 {'rows_processed': 1842, 'new_watermark': '2026-03-17T06:00:00+00:00'}`}</Output>
 
         <SubSubTitle>The four pitfalls that break incremental in production</SubSubTitle>
 
         <CodeBox label="Hard deletes and a missing updated_at column">{`# PITFALL 1: HARD DELETES ARE INVISIBLE
-# A deleted row produces no result from 'WHERE updated_at > checkpoint' —
-# there's nothing left to return. Destination silently diverges from source.
-# Fix A: use CDC (captures DELETE explicitly)
-# Fix B: soft-delete column (deleted_at / is_deleted) — updates updated_at, so it's seen
-# Fix C: periodic full-load reconciliation (weekly) if deletes are rare
+        # A query over rows currently in the source cannot return a hard-deleted row.
+        # Fix A: expose a source tombstone/deletion feed or use supported CDC.
+        # Fix B: retain a soft-delete flag and advance the tracked change signal.
+        # Fix C: periodically reconcile source and destination keys/current state.
 
 # PITFALL 2: NO updated_at COLUMN
-# Fix A: use max(primary_key) as watermark — ONLY safe if rows are insert-only
-# Fix B: CDC (doesn't depend on an application-maintained timestamp)
-# Fix C: full load, if the table is small enough`}</CodeBox>
+        # Fix A: use an append-only key/cursor only if commit ordering and late inserts
+        #         are covered by the source contract and replay strategy.
+        # Fix B: add a maintained version/update signal or expose an audit/change feed.
+        # Fix C: use supported CDC or a measured full-snapshot/reconciliation strategy.`}</CodeBox>
 
         <CodeBox label="Clock skew and late-arriving updates">{`# PITFALL 3: CLOCK SKEW BETWEEN SOURCE AND PIPELINE SERVER
-# pipeline clock 06:00:00, source clock 06:00:02 (2s ahead) —
-# a row inserted at 06:00:01 on the source's clock looks like "the future" and gets excluded
-# Fix: always use the SOURCE database's NOW() as the upper bound, never the pipeline server's
+        # A pipeline-host upper bound and a source-generated timestamp may use different clocks.
+        # Fix: obtain the upper bound from the source and compare timestamps in a defined timezone.
+        # A source-side bound alone does not cover timestamps assigned before a late commit.
 
 # PITFALL 4: LATE-ARRIVING UPDATES
-# row.updated_at = 11:58:00, but it doesn't actually reach the source table until
-# 12:03:00 (a delayed application retry) — by then the checkpoint has already moved past 12:00:00
-# Fix: extend the LOWER bound back by a safe margin (e.g. 30 min) and rely on
-# upsert to make the resulting re-processed overlap rows harmless`}</CodeBox>
+        # Example: updated_at is 11:00, but the row becomes visible at 12:03 after a delayed
+        # commit. If the checkpoint is 12:00 and the replay overlap is only 30 minutes,
+        # the next lower bound is 11:30 and this row is missed.
+# Fix: choose an overlap from measured source lateness and the recovery objective.
+# Use idempotent writes so overlap rows are safe to replay. A fixed 30 minutes is
+# only an example; it cannot protect against arbitrarily late/backdated updates.`}</CodeBox>
 
         <SubSubTitle>Watermark column selection — the decision matters</SubSubTitle>
 
@@ -496,9 +622,9 @@ INFO Extracted 1,842 rows (updated 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00
           ]}
           keys={['wm', 'query', 'updates', 'deletes', 'notes']}
           rows={[
-            { wm: 'updated_at (TIMESTAMPTZ)', query: 'WHERE updated_at > checkpoint', updates: '✓ Yes', deletes: '✗ No', notes: 'Best option. Requires the application to maintain updated_at correctly.' },
+            { wm: 'updated_at (TIMESTAMPTZ)', query: 'WHERE updated_at >= checkpoint - overlap', updates: '✓ If maintained for every change', deletes: '✗ No', notes: 'Requires reliable precision, update semantics, indexing, and a replay strategy for ties/late changes.' },
             { wm: 'created_at only', query: 'WHERE created_at > checkpoint', updates: '✗ No', deletes: '✗ No', notes: 'Only correct for append-only tables (logs, events, immutable facts).' },
-            { wm: 'Auto-increment PK', query: 'WHERE order_id > max_id', updates: '✗ No', deletes: '✗ No', notes: 'Only for insert-only tables. Breaks if rows insert out of ID order.' },
+            { wm: 'Auto-increment PK', query: 'WHERE order_id > max_id', updates: '✗ No', deletes: '✗ No', notes: 'Only for append-only sources whose IDs are committed in the order the cursor observes; late lower IDs can be missed.' },
             { wm: 'None — use CDC', query: 'Read WAL directly', updates: '✓ Yes', deletes: '✓ Yes', notes: 'When no reliable timestamp exists. Most complete, most complex.' },
           ]}
         />
@@ -520,15 +646,18 @@ INFO Extracted 1,842 rows (updated 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00
             fontSize: 'clamp(20px,2.5vw,26px)', fontWeight: 900,
             letterSpacing: '-1px', color: 'var(--text)', margin: 0,
             fontFamily: 'var(--font-display)',
-          }}>Change Data Capture — The Complete Picture</h2>
+          }}>Change Data Capture — Capabilities and Operational Boundaries</h2>
         </div>
 
         <Para>
-          CDC reads the database&rsquo;s own transaction log — the Write-Ahead Log in
-          PostgreSQL — and converts every insert, update, and delete into a
-          structured event. This captures what no query-based approach can:
-          hard deletes, multi-table transactions, and changes faster than any
-          polling interval.
+          Log-based CDC reads committed changes from a database log or supported
+          change stream. In PostgreSQL, logical decoding can expose row changes to
+          a connector such as Debezium. CDC can report deletes that a query for
+          currently existing rows cannot see, but capture depends on configured
+          tables, privileges, replica identity, connector offsets, log retention,
+          and downstream processing. It is asynchronous; “near-real-time” latency
+          is an observed service level, not a guarantee that every source change
+          is immediately delivered.
         </Para>
 
         <SubSubTitle>From a database operation to a Kafka message</SubSubTitle>
@@ -536,9 +665,10 @@ INFO Extracted 1,842 rows (updated 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00
         <CodeBox label="One UPDATE, traced from SQL to WAL to the event a consumer receives">{`-- Application writes:
 UPDATE orders SET status = 'delivered' WHERE order_id = 9284751;
 
--- PostgreSQL WAL records (simplified):
+-- Logical-decoding output (simplified; the old fields available depend on
+-- the table's REPLICA IDENTITY configuration):
 -- {LSN: 0/1A3F2B8, op: UPDATE, table: orders,
---  old: {order_id: 9284751, status: 'confirmed'}, new: {..., status: 'delivered'}}
+--  old: {order_id: 9284751}, new: {..., status: 'delivered'}}
 
 -- Debezium decodes the WAL and publishes to Kafka topic 'prod.public.orders':
 {
@@ -548,21 +678,44 @@ UPDATE orders SET status = 'delivered' WHERE order_id = 9284751;
   "source": {"lsn": 28437128, "txId": 847291}
 }
 
--- A DELETE looks like: {"before": {...}, "after": null, "op": "d"}`}</CodeBox>
+-- A DELETE is represented as a delete event; the before image depends on
+-- REPLICA IDENTITY and connector configuration.
+-- A full before image is not implied by CDC.`}</CodeBox>
 
-        <Output>{`CDC captures everything:
-✓ INSERT → op: "c"   ✓ UPDATE → op: "u" (before+after)   ✓ DELETE → op: "d" (before image)
-✓ Schema changes (with schema registry)   ✓ Transaction boundaries (atomic groups)`}</Output>
+        <Para>
+          PostgreSQL logical replication requires a replica identity for published
+          UPDATE and DELETE operations. With the default identity and a primary key,
+          old values generally include the key needed to identify the row, not
+          necessarily every previous column. <code>REPLICA IDENTITY FULL</code> can
+          expose the old row, with storage and processing trade-offs. Choose the
+          setting from the consumer requirement and verify the event payload.
+        </Para>
+
+        <Output>{`For configured tables and supported operations:
+✓ INSERT / UPDATE / DELETE events can be emitted from committed changes
+✓ Delete and update before-values depend on REPLICA IDENTITY and connector behavior
+✓ Schema-change history and transaction metadata require separate configuration
+✓ Kafka ordering is per partition; it does not make multi-topic sink writes atomic
+✓ Debezium can emit a table-level TRUNCATE event (op='t'); this consumer fails closed
+  until a sink strategy handles it and its ordering/partition implications`}</Output>
 
         <SubSubTitle>Setting up Debezium on PostgreSQL</SubSubTitle>
 
-        <CodeBox label="Step 1-3 — the source database side">{`# postgresql.conf — must restart PostgreSQL after this
+        <CodeBox label="Step 1-3 — source-side setup (version and service dependent)">{`# Check the supported PostgreSQL version and managed-service requirements first.
+# wal_level must be set at server start when an explicit change is required.
+# On newer PostgreSQL versions, logical slots can affect the effective WAL level;
+# verify the documented behavior for the exact server version/provider.
+# Size slots and senders for every connector and other replication consumer;
+# these example values are not production sizing recommendations.
 wal_level = logical
 max_replication_slots = 10
 max_wal_senders = 10
 
-CREATE USER debezium_user REPLICATION LOGIN PASSWORD 'strong_password';
+CREATE ROLE debezium_user WITH LOGIN REPLICATION;
+-- Provision credentials through the approved secret manager, not in source code.
+GRANT USAGE ON SCHEMA public TO debezium_user;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO debezium_user;
+-- Configure privileges for future tables as required by the ownership model.
 
 SELECT pg_create_logical_replication_slot('debezium_slot', 'pgoutput');`}</CodeBox>
 
@@ -582,60 +735,106 @@ SELECT pg_create_logical_replication_slot('debezium_slot', 'pgoutput');`}</CodeB
 }
 // creates Kafka topics: freshcart.cdc.public.{orders,customers,payments}`}</CodeBox>
 
-        <CodeBox label="Step 5 — consuming the events">{`consumer = Consumer({'bootstrap.servers': 'kafka:9092', 'group.id': 'freshcart-cdc-pipeline',
-                      'enable.auto.commit': False})   # manual commit — at-least-once
+        <CodeBox label="Step 5 — consuming events with explicit error and tombstone handling">{`import json
+from confluent_kafka import Consumer, KafkaError
+
+consumer = Consumer({'bootstrap.servers': 'kafka:9092', 'group.id': 'freshcart-cdc-pipeline',
+                     'enable.auto.commit': False})
 consumer.subscribe(['freshcart.cdc.public.orders'])
+
+def commit_after_processing(message):
+    committed = consumer.commit(message=message, asynchronous=False)
+    if any(partition.error is not None for partition in committed):
+        raise RuntimeError('Kafka offset commit failed')
 
 while True:
     msg = consumer.poll(timeout=1.0)
-    if msg is None or msg.error():
+    if msg is None:
         continue
+    if msg.error():
+        if msg.error().code() == KafkaError._PARTITION_EOF:
+            continue
+        raise RuntimeError(f'Kafka consumer error: {msg.error()}')
+
+    # With the JSON key converter assumed here, a tombstone retains the primary key
+    # but has no value. Apply the delete idempotently; never silently discard it.
+    if msg.value() is None:
+        if msg.key() is None:
+            raise RuntimeError('Delete tombstone has no key')
+        key = json.loads(msg.key())
+        soft_delete_in_silver(key['order_id'])
+        commit_after_processing(msg)
+        continue
+
+    # This example assumes JSON key/value converters; other converters need
+    # their matching deserializers and schema/configuration.
     event = json.loads(msg.value())
     if event['op'] in ('c', 'u', 'r'):
+        # This sink operation must be durable/idempotent before committing Kafka.
         upsert_to_silver(event['after'])
     elif event['op'] == 'd':
         soft_delete_in_silver(event['before']['order_id'])
-    consumer.commit()   # only after the write succeeds`}</CodeBox>
+    else:
+        # This also stops on Debezium op='t' (table truncate). It needs an
+        # explicit table-level sink strategy; it is not an ordinary row event.
+        raise RuntimeError(
+            f'Unsupported Debezium operation {event["op"]}; define sink semantics first'
+        )
+    commit_after_processing(msg)  # sink success first; a crash can still replay`}</CodeBox>
 
         <SubSubTitle>The initial snapshot — bootstrapping a large table</SubSubTitle>
 
         <Para>
-          The first time CDC starts, it needs the existing data too, not just
-          future changes. <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>snapshot.mode: initial</code> reads
-          the entire table as <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>&quot;r&quot;</code> events
-          before switching to streaming — but for 500M rows that snapshot alone can take 8+ hours.
+          A new CDC pipeline usually needs a consistent baseline as well as future
+          changes. In Debezium, <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>snapshot.mode: initial</code>
+          performs an initial consistent snapshot and then streams changes from
+          the corresponding log position. Snapshot modes and defaults are connector-
+          and version-specific; a mode that skips a snapshot is safe only when the
+          required history is still available from the stored offset or log. A
+          snapshot of 500 million rows can take hours, but actual duration depends
+          on row size, database load, snapshot configuration, network, and sink
+          throughput. Measure it on the target environment.
         </Para>
 
-        <CodeBox label="A faster bootstrap for large tables">{`# snapshot.mode options: initial (default, full read then stream) | never (stream only,
-# misses everything before connector start) | schema_only (schema only, no data) | always (dev only)
+        <CodeBox label="Bootstrap options and consistency requirements">{`# Debezium PostgreSQL supports versioned snapshot modes such as:
+# initial, initial_only, never, no_data, when_needed, and always.
+# Confirm names, defaults, and behavior for the connector version you deploy.
 
-# PRACTICAL BOOTSTRAP for a 500M-row table:
-# 1. pg_dump → S3 (parallel, 1-2 hours)
-# 2. Bulk load the S3 dump into the destination
-# 3. Start Debezium with snapshot.mode=schema_only, from the WAL LSN at dump time
-# 4. Apply WAL events from that LSN forward — catches up during/after the bulk load
-# → reduces bootstrap from 8 hours to ~2 hours`}</CodeBox>
+# For a separately bulk-loaded baseline, coordinate a consistent database
+# snapshot with a replication slot/LSN using the documented protocol for the
+# source and connector. A pg_dump and an independently sampled LSN are not
+# automatically a matching snapshot; changes can be missed or applied twice.
+# Benchmark snapshot and catch-up time; do not assume a fixed duration or speedup.`}</CodeBox>
 
         <SubSubTitle>Operational concerns every DE must know</SubSubTitle>
 
-        <CodeBox label="Replication slot bloat and lag — the two things that page you">{`-- A stuck consumer means WAL accumulates on the SOURCE forever until it's read.
--- Monitor:
-SELECT slot_name, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS lag_bytes
+        <CodeBox label="Replication slot health — monitor retained WAL and recovery headroom">{`-- Inspect slot activity and retained-WAL indicators for your PostgreSQL version:
+SELECT slot_name, active, restart_lsn, confirmed_flush_lsn,
+       wal_status, safe_wal_size
 FROM pg_replication_slots;
--- Alert when lag_bytes > 10 GB. If the consumer is unrecoverable: DROP the slot
--- (accepting data loss) rather than let the source disk fill and crash the database.`}</CodeBox>
 
-        <Output>{`CDC LATENCY (Debezium + Kafka + consumer), end to end:
-Source write → Kafka event:        50-200ms
-Kafka event → consumer processing:  10-100ms
-Consumer → destination write:       50-500ms
-Total: 200ms - 1s — fine for near-real-time dashboards, NOT for synchronous app flow`}</Output>
+-- Track disk headroom and WAL generation/retention rate alongside slot lag.
+-- Set alerts from the server's capacity, acceptable recovery point, and
+-- measured workload. A single universal byte/minute threshold is not safe.
+-- max_slot_wal_keep_size can bound retained WAL on supported versions, but a
+-- slot may become unusable if required WAL is removed. Validate recovery and
+-- resnapshot/reconciliation before dropping or recreating a slot.`}</CodeBox>
+
+        <Output>{`CDC LATENCY IS A MEASURED PIPELINE PROPERTY:
+Source commit → connector capture → Kafka publish → consumer → destination
+Measure each stage under normal and peak load, including retries and catch-up.
+Use the resulting SLO to decide whether the pipeline is suitable for dashboards,
+operational decisions, or neither. CDC is asynchronous; do not use it as a
+synchronous request/response mechanism.`}</Output>
 
         <Callout type="warning">
-          CDC + Kafka is at-least-once delivery — the same event can arrive
-          twice on consumer restart. The destination write must be a genuine
-          upsert on a UNIQUE business key. A plain INSERT with CDC will
-          eventually double a row.
+          Delivery guarantees depend on the source connector, Kafka configuration,
+          consumer offset strategy, and destination. A consumer that commits its
+          Kafka offset only after a sink write can replay an event if it crashes
+          between those steps. Make sink writes idempotent (for example, deduplicate
+          on a stable event identity or upsert by a suitable key) and test failure
+          windows. Kafka transactions do not automatically make writes to an
+          unrelated database atomic.
         </Callout>
       </section>
 
@@ -655,15 +854,15 @@ Total: 200ms - 1s — fine for near-real-time dashboards, NOT for synchronous ap
           ]}
           keys={['dim', 'full', 'incremental', 'cdc']}
           rows={[
-            { dim: 'What is read', full: 'Every row, every run', incremental: 'Only rows with updated_at > checkpoint', cdc: 'Every database operation from WAL' },
-            { dim: 'Captures hard deletes', full: '✓ Yes (row absent after reload)', incremental: '✗ No (invisible to query)', cdc: '✓ Yes (op: d, with before image)' },
-            { dim: 'Source load', full: 'Full table scan every run — high', incremental: 'Index scan on watermark — low', cdc: 'WAL streaming — minimal (async)' },
-            { dim: 'Latency', full: 'Run interval', incremental: 'Run interval', cdc: 'Near-real-time (seconds)' },
-            { dim: 'Before image available', full: '✗ No', incremental: '✗ No', cdc: '✓ Yes — previous values' },
+            { dim: 'What is read', full: 'A full result or consistent snapshot', incremental: 'Rows matching a source change signal and checkpoint', cdc: 'Committed changes exposed by the configured log/connector' },
+            { dim: 'Captures hard deletes', full: 'Reflected in a completed snapshot; not as individual delete events', incremental: 'Not from a query of surviving rows alone', cdc: 'Can emit deletes when source, publication, identity, and connector support them' },
+            { dim: 'Source load', full: 'Potentially scans the full result; measure source impact', incremental: 'Depends on indexes, query plan, change volume, and pagination', cdc: 'Reads/retains log data; overhead and retention depend on source and lag' },
+            { dim: 'Latency', full: 'Bounded by schedule and publish time', incremental: 'Bounded by poll interval, query, and processing time', cdc: 'Asynchronous; measure end-to-end latency for the configured pipeline' },
+            { dim: 'Before image available', full: 'Not as an individual event by default', incremental: 'Not from a current-row query alone', cdc: 'Depends on replica identity and connector configuration' },
             { dim: 'Complexity', full: 'Low', incremental: 'Medium', cdc: 'High' },
-            { dim: 'Requires source config', full: 'No', incremental: 'No', cdc: 'Yes — wal_level=logical, replication slot' },
-            { dim: 'Recovery from failure', full: 'Re-run full load', incremental: 'Re-run from checkpoint', cdc: 'Resume from last Kafka offset' },
-            { dim: 'Best for', full: 'Small tables, reference data', incremental: 'Large append-heavy tables', cdc: 'Deletes, financial data, low latency' },
+            { dim: 'Requires source config', full: 'Usually low; snapshot/permissions still matter', incremental: 'Watermark, cursor, query, and permissions', cdc: 'Logical decoding/slot or source-specific CDC configuration' },
+            { dim: 'Recovery from failure', full: 'Re-read a consistent source snapshot and republish', incremental: 'Replay an overlap/checkpoint range idempotently', cdc: 'Resume connector from source LSN/offset and consumer from Kafka offsets as applicable' },
+            { dim: 'Best for', full: 'Bounded snapshots and reconciliation', incremental: 'A complete, queryable source change signal with replay/reconciliation', cdc: 'Configured log changes when fidelity or freshness justifies the operational cost' },
           ]}
         />
       </section>
@@ -673,54 +872,61 @@ Total: 200ms - 1s — fine for near-real-time dashboards, NOT for synchronous ap
       {/* ── Part 06 — Decision Framework ─────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 06 — Decision Framework" />
-        <SectionTitle>How to Choose the Right Pattern for Any Source Table</SectionTitle>
+        <SectionTitle>How to Choose a Pattern for a Specific Source Table</SectionTitle>
 
         <Para>
-          The choice is never arbitrary — it&rsquo;s determined by the source
-          table&rsquo;s characteristics. Answer these four questions in order and the
-          right pattern becomes clear.
+          Start from the source contract, change visibility, consistency needs,
+          freshness objective, source capacity, and recovery plan. The questions
+          below are a decision aid, not universal row-count or latency cutoffs.
         </Para>
 
-        <CodeBox label="Four questions, in order">{`1. Row count and growth rate?
-   < 1M rows, grows slowly  → Full Load is viable
-   > 1M rows or grows fast  → Incremental or CDC required
+        <CodeBox label="Questions to answer before choosing">{`1. What is the source's size, growth, row width, and query capacity?
+   Benchmark a full snapshot and a change query; row count alone is not a cutoff.
 
-2. Reliable updated_at column?
-   Yes → Incremental is viable, continue to Q3
-   No, insert-only → use created_at or auto-increment PK
-   No, has updates/deletes → CDC or Full Load only
+2. Which changes can the source reliably expose?
+   Timestamp/cursor → confirm update semantics, precision, indexing, and lateness.
+   Append-only key   → confirm commit ordering and late-arriving inserts.
+   Log/CDC           → confirm table, operation, replica-identity, and retention support.
 
-3. Do hard deletes matter for the destination?
-   No (rare, or soft-deleted) → Incremental is sufficient
-   Yes → CDC required — incremental cannot see hard deletes
+3. How must updates and deletes appear downstream?
+   Current-state snapshot or periodic reconciliation may be sufficient.
+   If delete events and low-latency propagation are required, evaluate CDC;
+   soft-delete columns and source tombstones may also satisfy the contract.
 
-4. Latency requirement?
-   > 15 min acceptable → Incremental on a schedule
-   < 15 min           → CDC, or 5-minute micro-batch incremental
-   < 1 min             → CDC only`}</CodeBox>
+4. What freshness, recovery, and availability objectives apply?
+   Include polling delay, snapshot/catch-up time, source load, log retention,
+   sink idempotency, retries, and the time to rebuild after a gap.
 
-        <CodeBox label="Practical routing, FreshCart's own tables">{`product_categories    (500 rows, rarely changes)             → Full Load
-orders                (500M rows, updated frequently)        → Incremental
-customers             (10M rows, hard deletes for GDPR)      → CDC
-payment_transactions  (1B rows, financial accuracy critical) → CDC
-delivery_events       (append-only, no deletes)              → Incremental (created_at)
-inventory             (updates + deletes frequently)         → CDC`}</CodeBox>
+5. Which measurable design meets those requirements at acceptable total cost?
+   Validate with production-like volume and explicit failure/replay tests.`}</CodeBox>
+
+        <CodeBox label="Illustrative routing for FreshCart — validate each source contract">{`product_categories    (small reference data; periodic current state) → Full Load
+orders                (reliable updated_at; replayable query window) → Incremental
+customers             (delete propagation required; CDC supported)   → CDC
+payment_transactions  (ordered changes; audit/replay requirements)   → CDC or governed batch
+delivery_events       (append-only; reliable commit cursor)          → Incremental
+inventory             (updates + deletes; low-latency consumers)     → CDC
+
+These choices are assumptions for the example, not size- or domain-based rules.
+Confirm privacy, retention, transaction ordering, source capacity, and recovery
+requirements with the owners of each table.`}</CodeBox>
 
         <SubSubTitle>Most production platforms use all three at once</SubSubTitle>
 
-        <CodeBox label="FreshCart's actual ingestion schedule">{`FULL LOAD (nightly, 5 min total):
+        <CodeBox label="Illustrative FreshCart ingestion schedule">{`        FULL LOAD (nightly, measured runtime depends on source and table size):
   reference.store_master, reference.product_categories, reference.city_tier_mapping
 
-INCREMENTAL (every 15 min, updated_at watermark):
+INCREMENTAL (scheduled to its freshness objective, with a validated watermark):
   orders (500M rows), delivery_events (2B rows, created_at), customer_reviews (created_at)
 
-CDC (continuous, sub-second latency):
+CDC (continuous capture; end-to-end latency is measured, not guaranteed):
   customers (GDPR deletes), payments (financial), merchant_accounts, inventory_live
 
 TOTAL INFRASTRUCTURE:
   Full load: 2 cron jobs. Incremental: 3 Airflow tasks.
   CDC: 1 Debezium connector, 4 Kafka topics, 1 consumer group.
-  → Most data volume is incremental. Most operational complexity is CDC — for only 4 tables.`}</CodeBox>
+  → This illustrative schedule should be load-tested and sized to the actual
+    source, retention, freshness objective, and failure-recovery window.`}</CodeBox>
       </section>
 
       <Divider />
@@ -733,23 +939,23 @@ TOTAL INFRASTRUCTURE:
         {[
           {
             wrong: '"Incremental ingestion is strictly better than full load — always prefer it"',
-            right: 'Part 02 lists real cases where full load is the correct, permanent choice: small reference tables, tables with no reliable timestamp, and tables where deletes matter but CDC is more infrastructure than the table is worth. Incremental adds real complexity (checkpoints, watermark pitfalls) that isn\'t worth paying for on a 500-row table.',
+            right: 'Full load can be a good fit for bounded reference data, reconciliation, or a source without a usable change signal. Choose it only when the measured scan, snapshot consistency, destination publish, and freshness meet the requirement; table size alone is not the decision.',
           },
           {
             wrong: '"If a table has an updated_at column, incremental ingestion captures everything that matters"',
-            right: 'It captures every UPDATE, but Part 03\'s Pitfall 1 is specific: a hard DELETE produces no row for the query to return at all, regardless of how good updated_at is. An updated_at column solves the update problem, not the delete problem — those are two separate risks.',
+            right: 'It can capture updates only if the source reliably advances the field for every relevant change and extraction handles ties, late commits, and replay. A query over surviving rows still cannot reveal a hard delete without a tombstone, deletion feed, CDC, or reconciliation.',
           },
           {
             wrong: '"CDC is just a faster version of incremental ingestion"',
-            right: 'The difference isn\'t speed, it\'s what\'s structurally visible — Part 04\'s before/after image and explicit delete events come from reading the WAL directly, something no polling query at any frequency can produce. A CDC pipeline running once an hour still captures deletes that a 1-minute incremental poll cannot.',
+            right: 'CDC reads configured committed changes from a log or change stream; a polling query reads the rows exposed by its query. CDC is asynchronous, requires source and connector support, and does not guarantee a complete before image or a particular end-to-end latency by itself.',
           },
           {
             wrong: '"A replication slot is just Debezium\'s internal bookkeeping — nothing to actively monitor"',
-            right: 'This lesson\'s Error Library and Part 04\'s operational concerns both treat this as a genuine production risk: an unmonitored, stuck slot causes PostgreSQL to retain WAL indefinitely, and on a high-write table that fills the source disk and crashes the PRODUCTION database, not just the CDC pipeline.',
+            right: 'A stalled slot can retain WAL and consume disk, depending on PostgreSQL version and retention settings. A configured retention cap can instead make the slot unusable if it falls behind. Monitor slot state, WAL headroom, and disk capacity, and rehearse recovery.',
           },
           {
             wrong: '"Once you pick full load, incremental, or CDC for a table, that\'s a permanent architectural decision"',
-            right: 'Part 06\'s FreshCart routing table shows all three patterns coexisting across different tables in the same platform, and Part 02\'s "signal to switch" (full load duration exceeding 20% of the run interval) is specifically meant to trigger re-evaluating that decision as a table grows — the right pattern for a table today may not be the right one in a year.',
+            right: 'Revisit the choice when source volume, change semantics, cost, freshness objective, or recovery requirements change. Use measured runtime and the available SLA headroom as a review trigger; there is no universal percentage that applies to every pipeline.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -811,8 +1017,8 @@ $ tail -100 /var/log/airflow/orders_incremental_20260317.log | grep ERROR
 14:00:00 INFO  Database connection restored`}</CodeBox>
 
           <Output>{`14:00:02 INFO Loaded watermark: 2026-03-17T08:00:00+00:00
-14:00:03 INFO Extracted 284,721 rows (updated 08:00 to 14:00)
-14:00:47 INFO 284,721 rows upserted successfully
+14:00:03 INFO Extracted 284,721 rows (checkpoint range plus configured replay overlap)
+14:00:47 INFO 284,721 rows processed; destination transaction committed
 14:00:47 INFO Saved watermark: 2026-03-17T14:00:00+00:00
 
 SELECT status FROM silver.orders WHERE order_id = 9284751;
@@ -821,12 +1027,14 @@ SELECT status FROM silver.orders WHERE order_id = 9284751;
           <Para>
             This was not a bug in the ingestion pattern — it was a 6-hour source
             database outage. The incremental pattern with checkpointing
-            recovered perfectly: it resumed exactly where it stopped, processed
-            the backlog, and Silver was correct within minutes of the database
-            recovering. A full load would have needed a full 6-hour table scan
-            to recover the same ground; CDC would have needed Kafka retention
-            to have covered the whole 6-hour gap. Incremental just needed its
-            next scheduled run.
+            recovered this bounded incident: it resumed from the saved checkpoint,
+            replayed the relevant extraction window, and the idempotent sink
+            corrected the example order after the source recovered. A full load
+            could also reconcile the current state, at the cost of a complete
+            source read and a tested publish. CDC recovery would depend on the
+            connector's retained source history, Kafka retention, offsets, and
+            sink behavior. No strategy is inherently outage-proof; test the full
+            recovery path against the actual outage and retention objectives.
           </Para>
         </div>
       </section>
@@ -841,55 +1049,49 @@ SELECT status FROM silver.orders WHERE order_id = 9284751;
         {[
           {
             q: 'Q1. What are the three main data ingestion patterns and when would you use each?',
-            a: `The three ingestion patterns are full load, incremental (high-watermark), and Change Data Capture.
+            a: `Full load reads a complete result or consistent snapshot and refreshes the destination. It can reflect the source's current state, including rows no longer present, but does not by itself emit individual change events or preserve history. Use it when measured scan cost, source impact, publish behavior, and freshness meet the requirement—for example, a small reference table or periodic reconciliation.
 
-Full load reads every row from the source and replaces the destination on every run. It is the simplest pattern — no watermark tracking, no change detection. Use it for small reference tables (product categories, store master, currency mappings) where the table is small enough that reading everything is fast, and where all three types of changes (inserts, updates, deletes) need to be reflected in the destination.
+Incremental extraction reads changes after a saved watermark or cursor, often an updated_at value. It is appropriate only when the source maintains a complete, queryable change signal and the pipeline handles ties, late commits, retries, and deletes. Querying current rows alone cannot reveal a hard-deleted row; use source tombstones, soft deletes, CDC, or periodic reconciliation when deletes must propagate.
 
-Incremental ingestion reads only rows that changed since the last run, tracked by a high-watermark column — typically updated_at. This scales to arbitrarily large tables because extraction time is proportional to change volume rather than total table size. Use it for large tables that have a reliable updated_at timestamp and where hard deletes are either not important or handled via soft deletes.
+Log-based CDC reads committed changes exposed by a database log or change stream for configured tables. It can emit update and delete events when the source, publication, privileges, replica identity, and connector support them. It is asynchronous, and a full before image is not guaranteed by default. Use it when measured change fidelity or freshness justifies the source configuration, log-retention risk, connector, and downstream operational cost.
 
-Change Data Capture reads the database transaction log (WAL in PostgreSQL, binlog in MySQL) to capture every insert, update, and delete as a structured event. It captures hard deletes (which both full load and incremental cannot do without source cooperation), provides sub-second latency, and includes the before-image of the row for updates. Use it for financial tables where every operation matters, any table where hard deletes must be reflected accurately, and any use case requiring near-real-time freshness.
-
-Most production platforms use all three simultaneously: full load for reference tables, incremental for large transaction tables with soft deletes, and CDC for financial and customer tables where deletes matter.`,
+Teams can combine the strategies: an initial full snapshot followed by CDC, full loads for bounded reference data, incremental extraction for a reliable source cursor, and reconciliation to verify completeness. The best design is determined per source contract and recovery objective—not by table category alone.`,
           },
           {
             q: 'Q2. Why can\'t incremental ingestion detect hard deletes? What are the solutions?',
-            a: `Incremental ingestion works by querying rows where updated_at is greater than the last checkpoint. A hard delete removes the row from the source table. There is no row to return from the query — the deleted row simply does not exist in the result set. The incremental pipeline has no visibility into what was there before.
+            a: `A query that selects only rows currently present and filters on updated_at cannot return a row after the source has hard-deleted it. This is a limitation of that extraction query, not of every process called “incremental”: the source could expose a tombstone table, audit log, deletion feed, or another change record that the pipeline consumes.
 
-This is a fundamental structural limitation. No matter how frequently you run the incremental query, deleted rows are invisible to it. The pipeline sees the world through a lens of "what rows exist now and were modified recently." Deletion is the absence of a row, and SQL queries return rows, not absences.
+Choose a delete strategy from the freshness and audit requirements. With soft deletes, the source retains a row and marks it deleted; the change signal must advance reliably and the pipeline must propagate the deletion state. With log-based CDC, a configured connector can emit a delete event, but source identity, connector behavior, log retention, and downstream tombstone handling matter. A periodic full snapshot can reconcile current state, though it may be expensive and does not preserve the exact delete event or its time. A dedicated deletion feed or audit table is another option.
 
-Three solutions exist. First, use CDC: the WAL contains a DELETE operation record with the before image of the deleted row. CDC can capture this and emit a delete event to the pipeline. This is the most complete solution but requires WAL-level access and additional infrastructure. Second, use soft deletes: instead of deleting rows, the source application sets a deleted_at timestamp or is_deleted flag and the row stays in the table. Soft deletes update the updated_at column, which the incremental query sees. The pipeline propagates the deletion flag to the destination. This requires the source application to be modified but is operationally simpler than CDC. Third, periodic full load reconciliation: run the incremental pattern daily for efficiency and run a weekly full load that overwrites the destination with the current source state, catching any accumulated deletions. Use upsert semantics in the daily incremental and full overwrite in the weekly reconciliation. The trade-off is that deletions are reflected with up to one week of lag.`,
+For periodic reconciliation, compare stable keys and define how to safely remove destination-only keys; do not blindly overwrite a table if consumers need transactional availability or historical data. If reconciliation runs weekly, the deletion-detection delay can approach a week, but actual delay depends on the schedule and successful completion. Test each method with a delete, a retry, and a failure between capture and destination update.`,
           },
           {
             q: 'Q3. What is a WAL and why is it the basis for CDC?',
-            a: `The Write-Ahead Log (WAL) is the mechanism by which databases guarantee durability and enable crash recovery. Every change a database makes — every INSERT, UPDATE, and DELETE — is written to the WAL before the actual data pages are modified. The WAL is sequential and append-only. On crash recovery, the database replays the WAL to apply any changes that were committed but not yet written to data pages.
+            a: `PostgreSQL's Write-Ahead Log (WAL) supports crash recovery and replication. Logical decoding exposes committed table changes in a logical form through an output plugin; it is not a promise that a CDC consumer receives every physical database operation or every prior value. A logical replication slot tracks a stream of changes and a restart position so a client can resume while the required WAL remains available.
 
-CDC is based on the WAL because the WAL already contains an exact, ordered, complete record of every database operation. It is already maintained by the database for its own purposes — CDC just reads it. This gives CDC properties that no query-based approach can match: completeness (every operation, including deletes), ordering (WAL records are ordered by Log Sequence Number), and atomicity (multi-table transactions are represented as atomic groups in the WAL).
+Debezium connects through PostgreSQL's logical replication protocol, decodes configured row changes, and publishes change-event records to Kafka. LSNs identify positions in the source log. Connector source offsets, replication-slot progress, Kafka producer records, and downstream consumer offsets are separate progress points; recovery must coordinate them.
 
-PostgreSQL exposes WAL content through a logical replication protocol. Debezium connects to PostgreSQL as a logical replication client, receives WAL records, decodes them from binary format into structured JSON, and publishes them to Kafka. The position in the WAL is tracked by Log Sequence Number — the consumer commits the LSN it has processed, and Debezium resumes from that position on restart.
+The available UPDATE/DELETE old values depend on REPLICA IDENTITY. With PostgreSQL's default identity and a primary key, the key is generally available to identify the row, but all old column values are not guaranteed. REPLICA IDENTITY FULL can make the full old row available at a cost. Configure and test the exact event shape required by the sink.
 
-The WAL-based approach has one critical operational requirement: PostgreSQL must be configured with wal_level=logical (not the default replica). This must be set before CDC is needed — it requires a database restart and cannot be changed on the fly. It also requires a replication slot, which retains WAL segments until the consumer acknowledges them. An unmonitored replication slot on a high-write database can fill the disk if the consumer falls behind.`,
+Transaction boundaries and schema history also require care. Debezium can provide transaction metadata when configured, but events for different tables may go to different Kafka topics/partitions; consumers do not automatically apply a multi-table transaction atomically to an unrelated database. Schema Registry checks schemas only when compatible serializers and registry configuration are used; it is not automatically wired to every Debezium source change.
+
+Logical decoding and WAL settings vary by PostgreSQL version and managed provider. Check the versioned PostgreSQL and Debezium setup documentation rather than assuming a universal wal_level change or restart procedure. Replication slots can retain WAL and consume disk; configured retention caps can instead make a lagging slot unusable. Monitor both outcomes and maintain a resnapshot/reconciliation plan.`,
           },
           {
             q: 'Q4. An orders table has 800 million rows and no updated_at column — only created_at. How would you design the ingestion?',
-            a: `This scenario is common with tables that were designed for insert-only use cases but later had updates added without schema changes. The absence of updated_at means incremental by timestamp is not directly possible for updated rows.
+            a: `First establish whether orders are truly insert-only, whether updates are stored in another table, and how late inserts or corrections are recorded. If the table is append-only and created_at is reliable, a created_at cursor can capture new rows, subject to indexing, timestamp ties, commit ordering, and a replay window.
 
-I would first understand the table's actual usage pattern. Are orders ever updated after creation? If orders progress through status changes (placed → confirmed → delivered), there must be updates somewhere — either to this table or to a separate order_status table.
+If the table is mutable but exposes only created_at, that field cannot identify later updates. Do not treat PostgreSQL's xmax or ctid as a durable update timestamp: they are transaction/tuple metadata, not a supported application-level change cursor. Work with the source owner to add a maintained update/version field, expose an audit/change feed, or use supported CDC.
 
-If the table is genuinely insert-only — orders are never modified, only created — then the created_at column works perfectly as an incremental watermark. Query WHERE created_at > checkpoint. This is efficient because created_at is typically indexed, the query returns only new rows, and since rows are never modified there is no risk of missing updates.
-
-If the table has updates (status changes) but only exposes created_at, I have two options. First, add updated_at to the source table — work with the application team to add the column and backfill it from the database's internal row modification time (xmax or ctid in PostgreSQL can approximate this). This is the cleanest solution but requires source schema change. Second, use CDC — CDC reads the WAL and captures both INSERTs and UPDATEs regardless of whether the table has an application-maintained timestamp. CDC does not depend on the application schema at all.
-
-A third pragmatic option for 800 million rows: use incremental on created_at for new orders (most of the volume), and layer a small periodic full reconciliation for a recent window (last 30 days) where order status changes are most likely. Most orders reach a final status within days. This gives 99.9% accuracy with the simplicity of incremental, with CDC reserved as a future upgrade when the operational investment is justified.`,
+For a large table, a hybrid design may use the insert cursor for new rows and reconcile a bounded recent window, but it will only catch updates covered by that window and cannot establish a universal accuracy percentage. Measure the true correction-delay distribution and compare keys/versions against the source. If the required completeness cannot be demonstrated, expand the reconciliation history or use CDC; document any unrecoverable history before rollout.`,
           },
           {
             q: 'Q5. What is a Debezium replication slot and what happens if you forget to monitor it?',
-            a: `A PostgreSQL replication slot is a server-side object that tracks how far a logical replication consumer has read in the WAL. When Debezium creates a replication slot, PostgreSQL promises to retain all WAL segments from that slot's last confirmed position forward — it will not delete them for log rotation, even if disk space is running out.
+            a: `A PostgreSQL replication slot records progress for a replication or logical-decoding consumer and prevents required WAL from being recycled while the slot remains valid and retains that history. In common deployments, a stalled slot can therefore grow retained WAL and consume source disk. Exact retention behavior depends on PostgreSQL version and settings such as max_slot_wal_keep_size; a cap can protect disk at the cost of invalidating a slot that falls too far behind.
 
-The replication slot stores one critical piece of information: the LSN (Log Sequence Number) of the last WAL record the consumer acknowledged. PostgreSQL uses this to know which WAL segments are still needed. Before the consumer's LSN: WAL can be cleaned up. After it: WAL must be retained.
+Monitor the slot's activity, restart_lsn, confirmed_flush_lsn, WAL status and remaining safe WAL headroom where those fields are available, along with disk free space and WAL generation rate. Do not interpret confirmed_flush_lsn alone as the complete storage/recovery signal: restart_lsn indicates older WAL that may still be needed. Choose alert thresholds from the environment's write rate, disk capacity, recovery objective, and configured retention cap, and test the alert under a stopped connector.
 
-If you forget to monitor a replication slot, the consequence is potentially catastrophic. If the Debezium connector stops consuming — due to a bug, a network partition, or being deliberately stopped — the replication slot continues to mark WAL as "needed." The source database writes new data, accumulates WAL, and cannot clean it up. On a high-write database that produces gigabytes of WAL per hour, this can fill the server's disk in hours or days. A full disk on a PostgreSQL server crashes the database — not just the CDC pipeline, but the production application that depends on it.
-
-The correct monitoring setup: query pg_replication_slots regularly and alert when the lag (pg_current_wal_lsn() - confirmed_flush_lsn) exceeds a threshold — typically 10 GB or 30 minutes of WAL. Also alert on inactive slots: any slot that has not advanced in more than a configured period should be investigated. If a slot is stale and cannot be recovered, the correct action is to drop it (pg_drop_replication_slot) rather than let it fill the disk — accept the data loss and re-snapshot from the current database state. This is a painful recovery but less painful than a full disk crash.`,
+If a slot is stale, first determine whether the connector can resume from retained WAL and stored offsets. Dropping a slot can remove the ability to continue from that point; it is not routine cleanup. If required WAL is gone or the slot is unusable, follow a documented rebootstrap, consistent snapshot, and reconciliation procedure before recreating it. Coordinate the recovery with the database owner and downstream consumers.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -920,11 +1122,11 @@ The correct monitoring setup: query pg_replication_slots regularly and alert whe
           },
           {
             q: 'Using the pipeline server\'s clock instead of the source database\'s clock for the extraction upper bound',
-            a: 'Even a few seconds of clock skew between the pipeline host and the source database can silently exclude rows right at the boundary — Part 03\'s Pitfall 3 is exactly this. Always fetch NOW() from the source connection itself, never from the pipeline\'s local system clock.',
+            a: 'Using a source-side upper bound avoids comparing clocks from different hosts, but it does not solve every late-data case. A timestamp assigned before commit can become visible after the extraction query has passed it, and backdated updates can arrive outside the replay overlap. Use an overlap based on measured lateness, idempotent writes, a source sequence/CDC feed, or reconciliation as the source contract requires.',
           },
           {
             q: 'Setting up a Debezium connector without a monitoring alert on the replication slot',
-            a: 'Part 04 and this lesson\'s Error Library both treat this as one of the highest-severity operational gaps in data engineering — an unmonitored slot doesn\'t just slow the CDC pipeline down, it can fill the SOURCE database\'s disk and crash production. Wire the lag alert before the connector goes live, not after an incident.',
+            a: 'A stalled slot can retain WAL and consume source disk, depending on retention settings; a cap can instead make the slot unusable after enough lag. Monitor slot state, retained-WAL headroom, and disk capacity with thresholds derived from measured write rate and recovery objectives, and rehearse the alert and recovery path before production.',
           },
           {
             q: 'Saving the checkpoint before confirming the destination write succeeded',
@@ -932,7 +1134,7 @@ The correct monitoring setup: query pg_replication_slots regularly and alert whe
           },
           {
             q: 'Treating a stale prod reference table as evidence full load "isn\'t needed anymore" for it',
-            a: 'A rarely-changing table is exactly the case where full load is still correct and simplest — see Part 02\'s scenario list. Switching a 500-row reference table to incremental or CDC adds real operational complexity (checkpoints, replication slots) for a table that never needed it.',
+            a: 'Low change frequency alone does not mean a pipeline is unnecessary or that another pattern is better. Reconfirm who consumes the table, required freshness, source scan cost, and the operational cost of its current pattern before changing it.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -954,29 +1156,29 @@ The correct monitoring setup: query pg_replication_slots regularly and alert whe
 
         {[
           {
-            error: `Incremental ingestion: Silver table has 20% fewer rows than source — rows silently missing with no pipeline error`,
-            cause: 'The source table has rows that were hard-deleted since the last full reconciliation. The incremental pattern cannot detect these deletions — it only sees rows with updated_at greater than the watermark. Deleted rows have no updated_at at all. Over time, the gap between source and destination grows as more rows are deleted from source without being removed from destination.',
-            fix: 'Immediate: count distinct primary keys in both source and destination, identify the specific missing/extra keys, and reconcile manually. Long-term: switch to CDC if deletes must be reflected promptly, or add a soft-delete pattern to the source (is_deleted column updated on deletion, which incremental can then detect). For periodic reconciliation: run a weekly full load that completely replaces the destination from source, using the destination\'s staging swap pattern to avoid downtime.',
+            error: `Incremental ingestion: a source hard delete remains present in the destination`,
+            cause: 'The extraction queries surviving source rows by a watermark, but the source does not expose a tombstone, deletion feed, or log event for the removed key. The row therefore cannot be returned by that query, and a destination upsert does not remove it.',
+            fix: 'First compare source and destination keys over the same scope and a consistent-enough snapshot, accounting for filters and intentional retention differences. Then reconcile the affected keys under an approved deletion policy. For future runs, use a source soft-delete/tombstone, a supported CDC delete event, or scheduled snapshot/key reconciliation. A snapshot replacement requires a tested publish strategy; table renames alone are not a universal zero-downtime swap.',
           },
           {
             error: `Debezium connector error: ERROR: replication slot "debezium_slot" already exists — cannot start CDC connector`,
-            cause: 'A previous Debezium connector instance created the replication slot and the connector was restarted (or a new instance was deployed) without the old slot being cleaned up. PostgreSQL prevents creating a duplicate slot name. If the old connector is still running, two consumers would compete for the same slot.',
-            fix: 'Check if another Debezium connector is actively using the slot: SELECT * FROM pg_replication_slots WHERE slot_name = \'debezium_slot\'. If active=true and it is a stale/orphaned slot, drop it: SELECT pg_drop_replication_slot(\'debezium_slot\'). Then restart the connector — it will recreate the slot and begin a fresh snapshot. If you want to resume from where the old slot left off, do NOT drop it — configure the new connector to use the existing slot (Debezium supports this with the correct slot.name configuration).',
+            cause: 'The connector is configured to create a slot name that already exists, perhaps because a previous connector used it or a manual slot was created. An active slot must not be disrupted; a new connection cannot safely take over an active consumer\'s progress simply by reusing the name.',
+            fix: 'Inspect pg_replication_slots and the Kafka Connect connector state, then compare slot.name, slot ownership, stored connector offsets, and the intended recovery procedure. If the original connector is healthy, restore it with its existing configuration. If the slot is inactive, determine whether its retained WAL and offsets permit resume. Drop/recreate only as an approved rebootstrap plan: that can discard continuity and require a consistent snapshot plus downstream reconciliation. Do not drop a slot merely to clear this error.',
           },
           {
-            error: `Full load pipeline: destination table is empty during business hours — queries return zero rows for 45 minutes`,
-            cause: 'The full load pipeline used TRUNCATE followed by INSERT within the same transaction, but the INSERT took 45 minutes to complete. During this window, other sessions using READ COMMITTED isolation saw the table as empty — TRUNCATE committed but INSERT had not. MVCC in PostgreSQL means each statement in READ COMMITTED sees the latest committed state, and the latest committed state was the empty table after TRUNCATE.',
-            fix: 'Use the staging table swap pattern instead of truncate-and-reload. Load into a new staging table: CREATE TABLE silver.store_master_new AS SELECT... then atomically rename: ALTER TABLE silver.store_master RENAME TO old; ALTER TABLE store_master_new RENAME TO store_master. The rename is instantaneous. Queries see either all-old or all-new, never empty. Alternatively, wrap TRUNCATE and INSERT in a single explicit transaction — queries using REPEATABLE READ or SERIALIZABLE will see the pre-truncate state until commit, but READ COMMITTED queries (the default) will still see empty during the window.',
+            error: `PostgreSQL reader sees an unexpected empty result after a truncate-and-reload`,
+            cause: 'TRUNCATE takes an ACCESS EXCLUSIVE lock and is transactional, so a concurrent READ COMMITTED statement does not normally see the uncommitted intermediate empty table; it waits and then sees committed state. PostgreSQL documents a separate MVCC caveat: a transaction using a snapshot taken before TRUNCATE can see the table as empty after the truncation. This is not the same as TRUNCATE committing before INSERT when both are in one transaction.',
+            fix: 'Confirm transaction boundaries, isolation level, lock waits, and the reader\'s snapshot before changing the load. If long-lived snapshots must continue to see the old rows, use a tested MVCC-safe method such as transactional DELETE where appropriate, or an engine-specific publish design validated for dependencies and consumers. A pair of ALTER TABLE renames does not automatically retarget PostgreSQL views, grants, foreign keys, or other dependencies.',
           },
           {
             error: `CDC pipeline: same event processed twice — duplicate rows in destination despite ON CONFLICT clause`,
-            cause: 'The Kafka consumer committed its offset before the destination write completed, or the consumer crashed after writing to the destination but before committing the Kafka offset. On restart, the consumer replayed the uncommitted event, processed it again, and the ON CONFLICT clause should have handled it — but the destination table is missing the UNIQUE constraint on order_id that the ON CONFLICT clause requires.',
-            fix: 'Add the missing UNIQUE constraint: ALTER TABLE silver.orders ADD CONSTRAINT uq_order_id UNIQUE (order_id). Without this constraint, ON CONFLICT has nothing to conflict on and inserts a second row. For the immediate fix: deduplicate with DELETE FROM silver.orders WHERE ctid NOT IN (SELECT MIN(ctid) FROM silver.orders GROUP BY order_id). Also ensure Kafka offset is committed AFTER the destination write completes, not before — set enable.auto.commit=false and call consumer.commitSync() after confirming the write.',
+            cause: 'The consumer can replay an event if the destination write succeeds but the Kafka offset is not committed before a crash. That is expected in an at-least-once flow. If the sink has no matching unique constraint or idempotency key, replay can create a duplicate. Committing the Kafka offset before the sink write instead risks losing the event.',
+            fix: 'Use a stable event identity or business key with a matching unique constraint and an idempotent upsert, and commit the consumer offset only after the sink transaction succeeds. Before adding a uniqueness constraint, back up and reconcile duplicates according to business rules; do not arbitrarily discard rows by physical tuple location. Test crashes both before and after the sink commit, including null/key semantics.',
           },
           {
             error: `Incremental pipeline: watermark not advancing despite successful runs — Silver table shows no new data after 3 hours`,
             cause: 'The pipeline extracted rows but the checkpoint file write failed silently (disk full, permissions error), or the checkpoint save code runs before the write to destination is confirmed. The pipeline reports success but the watermark stays at the old value. On the next run, it re-extracts the same rows it already processed.',
-            fix: 'Always save the checkpoint AFTER confirming the destination write succeeded, never before. Wrap checkpoint save in explicit error handling: try: save_checkpoint(new_watermark) except Exception as e: log.error("Failed to save checkpoint: %s", e); raise. Check the checkpoint file exists and has the correct timestamp: cat /data/checkpoints/orders_watermark.json. Add a monitoring check: if the watermark has not advanced in 2× the run interval, alert. Also verify disk space: df -h /data/checkpoints before every write.',
+            fix: 'Save the checkpoint only after confirming the destination write succeeded. If checkpoint persistence fails, fail the run and surface the error; the next run can replay the batch only if the sink is idempotent. Monitor checkpoint progress against the pipeline freshness objective and alert before the allowed recovery/freshness window is exhausted. For file-backed state, validate permissions and available storage; for concurrent workers, use a coordination mechanism that prevents conflicting checkpoint updates.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1030,17 +1232,40 @@ print(f"composite_cursor={correct}")`}</WorkshopCode>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Three ingestion patterns cover every source: Full Load (read everything, replace destination), Incremental High-Watermark (read only changed rows since last checkpoint), and CDC (read the database transaction log for every operation). Every source table fits one of these three.',
-        'Full load is the right choice for small reference tables (under 1 million rows), tables with no reliable change tracking, and tables where deletes must be reflected and CDC is too complex. Use the staging table swap variant to avoid the empty-table window that truncate-and-reload creates.',
-        'Incremental ingestion scales to billions of rows because extraction time is proportional to change volume, not total table size. It requires a reliable high-watermark column (updated_at is ideal). It cannot detect hard deletes — deleted rows are invisible to any query-based extraction.',
-        'CDC reads the database transaction log (WAL in PostgreSQL) to capture every INSERT, UPDATE, and DELETE as a structured event. It is the only pattern that captures hard deletes with the before-image of the deleted row. It requires wal_level=logical on PostgreSQL and a replication slot.',
-        'Watermark columns: updated_at (best — works for updates), created_at (only for insert-only tables), auto-increment PK (only for insert-only tables with sequential inserts). When none is available: CDC or full load.',
-        'The four incremental ingestion pitfalls: hard deletes are invisible, missing updated_at forces full load or CDC, clock skew between source and pipeline server can skip rows (fix: use source DB\'s NOW() as upper bound), and late-arriving updates miss the window (fix: overlap the lower bound by 30 minutes and upsert).',
-        'CDC infrastructure requires: wal_level=logical in postgresql.conf (requires DB restart), a dedicated replication user with REPLICATION privilege, a replication slot, and a Debezium connector publishing to Kafka. Always use Schema Registry with Debezium — it enforces schema compatibility as upstream tables evolve, so a source schema change fails loudly at the registry instead of silently breaking every downstream consumer.',
-        'Replication slot monitoring is critical. An unmonitored slot on a high-write database can fill the server disk and crash the production database. Alert when lag exceeds 10 GB or 30 minutes. If a slot is stale and unrecoverable, drop it rather than risk disk full.',
-        'CDC provides at-least-once delivery — the same event can be delivered more than once on consumer restart. The destination must handle this idempotently with upserts and UNIQUE constraints on the business key. Never use plain INSERT with CDC.',
-        'Most production platforms use all three patterns simultaneously: full load for reference tables (nightly, fast), incremental for large transaction tables (every 15 minutes), and CDC for financial and customer tables where deletes matter (continuous). Match the pattern to the table\'s characteristics, not to a personal preference.',
+        'Full load, incremental extraction, and CDC are common relational-table strategies, not a taxonomy for every source or transport. Files, APIs, SaaS connectors, and event streams can need different mechanisms; a pipeline can also combine a baseline snapshot with incremental updates or CDC.',
+        'A full load reads a complete result or consistent snapshot and refreshes destination state. It can reconcile rows absent from the source at the snapshot point, but scan cost, source impact, snapshot consistency, destination publish, availability, and history retention must all be designed and measured.',
+        'A transactional PostgreSQL TRUNCATE and reload does not expose its uncommitted intermediate table state to ordinary concurrent READ COMMITTED statements; TRUNCATE takes an ACCESS EXCLUSIVE lock. PostgreSQL separately documents an MVCC caveat for transactions whose snapshot predates the truncate. Check lock behavior, isolation, and engine-specific semantics.',
+        'Staging and renaming tables is not a universal zero-downtime swap. PostgreSQL dependencies such as views and grants follow relation objects, so renaming a new relation into an old name does not automatically retarget dependencies. Validate the complete replacement schema and use a publish mechanism tested for the target database.',
+        'Incremental extraction is correct only when its source cursor/change signal captures the changes required by the contract and the query can use it efficiently. Timestamp ties, late commits, backdated updates, transaction visibility, retries, and checkpoint durability require explicit handling; an overlap only covers bounded lateness.',
+        'A query of currently surviving rows cannot discover a hard-deleted row. Use a source tombstone/soft delete, deletion feed, supported CDC delete event, or periodic key/snapshot reconciliation. Each has different freshness, history, source-load, and operational costs.',
+        'A created_at cursor is appropriate only for an append-only contract with explicit handling for late inserts; later corrections require a separate change signal or reconciliation. PostgreSQL xmax and ctid are not durable application-level update timestamps. If mutable rows lack a reliable change field, add a maintained version/update signal, expose an audit feed, use CDC, or reconcile.',
+        'CDC is asynchronous and captures only the configured scope and change data the source, connector, and permissions expose. PostgreSQL UPDATE/DELETE old values depend on REPLICA IDENTITY; the default primary-key identity does not promise every old column, while REPLICA IDENTITY FULL has trade-offs.',
+        'Debezium snapshot modes and defaults are connector-version-specific. A consistent baseline must be coordinated with the change-stream position; an independent table dump and separately sampled LSN are not automatically a matching snapshot.',
+        'Source LSN/slot progress, Debezium offsets, Kafka producer records, consumer offsets, and destination commits are distinct recovery points. Test crashes between each step, make sink effects idempotent, and do not assume Kafka transactions make an unrelated destination database atomic.',
+        'Replication slots can retain WAL; a configured retention cap can instead cause required WAL to be removed and a slot to become unusable. Monitor slot state, restart position, retained-WAL headroom, WAL generation, and disk capacity using thresholds based on measured workload and recovery objectives—not universal byte or time values.',
+        'Schema Registry is an optional, separately configured schema-management component. Its compatibility checks apply to registered schemas and configured serializers/subjects; it does not automatically validate every source DDL change or guarantee that all downstream consumers are safe.',
+        'Choose and revisit each table strategy using its source contract, change visibility, consistency, freshness objective, source capacity, total cost, and recovery plan. Validate the design with production-like volume and explicit delete, late-data, outage, replay, and sink-failure tests.',
       ]} />
+
+      <section style={{ marginBottom: 48 }} data-toc-kind="plain">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Primary Documentation for the Behaviors in This Lesson</SectionTitle>
+        <Para>
+          These references describe product behavior, not a substitute for checking
+          the exact database, connector, managed-service, and library versions used
+          in a deployment.
+        </Para>
+        <ul style={{ color: 'var(--text)', fontSize: 14, lineHeight: 2, paddingLeft: 24 }}>
+          <li><a href="https://www.postgresql.org/docs/current/sql-truncate.html">PostgreSQL: TRUNCATE</a> — locking, transaction safety, and the MVCC caveat.</li>
+          <li><a href="https://www.postgresql.org/docs/current/logical-replication.html">PostgreSQL: Logical Replication</a> — publications, replica identity, and row-change behavior.</li>
+          <li><a href="https://www.postgresql.org/docs/current/view-pg-replication-slots.html">PostgreSQL: pg_replication_slots</a> — slot progress, WAL status, and safe WAL headroom.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/connectors/postgresql.html">Debezium: PostgreSQL Connector</a> — snapshots, logical decoding, connector configuration, and recovery behavior.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/transformations/applying-transformations-selectively.html">Debezium: Tombstones and selective transformations</a> — delete tombstone records and their Kafka compaction role.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/configuration/topic-routing.html">Debezium: Topic Routing</a> — how emitted events are routed to Kafka topics.</li>
+          <li><a href="https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html">Confluent Kafka Python client</a> — synchronous commit return values and per-partition errors.</li>
+          <li><a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">Confluent Schema Registry: Schema Evolution and Compatibility</a> — compatibility modes and their configured scope.</li>
+        </ul>
+      </section>
 
 
       {/* ── Next Module CTA ──────────────────────────────────────────────── */}

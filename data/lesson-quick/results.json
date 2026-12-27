@@ -697,7 +697,7 @@
  },
  "/learn/data-engineering/ingestion-patterns": {
   "kind": "text",
-  "text": "loaded ids [2, 3] | new watermark 2024-03-09"
+  "text": "loaded ids [2, 3] | next checkpoint 109"
  },
  "/learn/data-engineering/medallion-architecture": {
   "kind": "table",
