@@ -1076,28 +1076,37 @@ FROM checks;`,
   },
 
   [`${E}/monitoring-observability`]: {
-    answer: 'Data observability uses metrics (row counts, durations, error rates), structured logs and lineage to tell you when data is late, incomplete or wrong. SLIs measure, SLOs set internal targets, and SLAs are promises to the business; alerts are tiered by urgency.',
+    answer: 'Data observability monitors consumer-visible freshness and completeness using expected intervals, source progress, committed publication, and quality results. Structured logs, bounded metrics, and appropriately scoped traces support diagnosis. An SLI defines a measured outcome, population, and window; an SLO is the target, and an SLA is an agreement.',
     points: [
-      'Set SLOs stricter than SLAs to leave a buffer.',
-      'Page only for imminent SLA breaches; send the rest to chat.',
-      'Alert on anomalies such as a sudden drop in row count.',
+      'Persist expected intervals before execution so missed schedules remain detectable.',
+      'Correlate stable orchestration run IDs with task attempts; do not treat run IDs as trace IDs.',
+      'Monitor DLQ depth and age; reprocess idempotently with bounded, non-sensitive error details.',
     ],
     example: {
-      label: 'Flag a day whose row count drops far below normal',
+      label: 'Find expected pipeline intervals that were not published',
       lang: 'python',
-      code: `from statistics import mean, stdev
-
-counts = {"03-10": 10_120, "03-11": 9_980, "03-12": 10_340, "03-13": 10_050, "03-14": 4_210}
-history = list(counts.values())[:-1]
-today = counts["03-14"]
-z = (today - mean(history)) / stdev(history)
-print(f"z-score {z:.1f}:", "ALERT, volume anomaly" if abs(z) > 3 else "ok")`,
+      code: `expected = {
+    ("silver_orders", "2026-03-17T06:00:00Z"),
+    ("silver_orders", "2026-03-17T07:00:00Z"),
+}
+published = {
+    ("silver_orders", "2026-03-17T06:00:00Z"),
+}
+missing = sorted(expected - published)
+print(f"expected={len(expected)} published={len(published)} missing={len(missing)}")
+for pipeline, interval_end in missing:
+    print(f"MISSING {pipeline} interval_end={interval_end}")`,
     },
     check: {
-      question: 'What is the difference between an SLO and an SLA?',
-      options: ['They are the same', 'An SLO is an internal target; an SLA is an external promise', 'An SLA is internal; an SLO is external', 'SLOs are only for streaming'],
-      answer: 1,
-      explanation: 'Teams aim for the SLO so that the business-facing SLA is met with room to spare.',
+      question: 'What should a scheduled pipeline SLO denominator include?',
+      options: [
+        'Every expected due interval, including runs that never started',
+        'Only successful task runs',
+        'Only intervals containing at least one row',
+        'The number of tasks in the DAG',
+      ],
+      answer: 0,
+      explanation: 'Record the expected schedule before execution, then count each due consumer interval against the agreed completion and publication criteria.',
     },
   },
 

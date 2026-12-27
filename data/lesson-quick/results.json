@@ -754,7 +754,7 @@
  },
  "/learn/data-engineering/monitoring-observability": {
   "kind": "text",
-  "text": "z-score -37.9: ALERT, volume anomaly"
+  "text": "expected=2 published=1 missing=1\nMISSING silver_orders interval_end=2026-03-17T07:00:00Z"
  },
  "/learn/data-engineering/python-for-de": {
   "kind": "text",
