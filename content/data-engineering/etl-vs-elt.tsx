@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'ETL vs ELT — History, Difference, When to Use Each — Data Engineering | Chaduvuko',
   description:
-    'Why ETL dominated for 30 years, why ELT replaced it, the real technical differences between them, when each still belongs in a modern stack, and the tools each pattern uses.',
+    'Why ETL was common, how cloud platforms enabled ELT, the technical differences between them, and how to choose a pattern for each workload.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function ETLvsELTModule() {
   return (
     <LearnLayout
       title="ETL vs ELT — History, Difference, When to Use Each"
-      description="Why ETL dominated for 30 years, why ELT replaced it, and when each still belongs in a modern stack."
+      description="Why ETL was common, how cloud platforms enabled ELT, and how to choose the right pattern for each workload."
       section="Data Engineering — Lesson 25"
       readTime="50 min"
     >
@@ -228,12 +228,12 @@ export default function ETLvsELTModule() {
                 textTransform: 'uppercase', marginBottom: 6,
               }}>ELT</div>
               <div style={{ fontSize: 14, color: 'var(--text)', lineHeight: 1.7, marginBottom: 6 }}>
-                Load <strong>before</strong> transforming — raw data lands in the destination first,
-                then SQL/dbt transforms it in place inside the warehouse or lake.
+                Load <strong>before</strong> transforming — source-faithful data lands in a
+                controlled destination layer first, then downstream models transform it.
               </div>
               <div style={{ fontSize: 12, color: 'var(--muted)', fontStyle: 'italic' }}>
-                A destination may retain raw and transformed data, subject to access, retention,
-                cost, and deletion policies.
+                A destination may retain source-faithful and transformed data, subject to
+                data contracts, access, retention, cost, and deletion policies.
               </div>
             </div>
           </div>
@@ -245,81 +245,99 @@ export default function ETLvsELTModule() {
       {/* ── Part 02 — History ─────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 02 — History" />
-        <SectionTitle>Why ETL Dominated for 30 Years — And Why It No Longer Does</SectionTitle>
+        <SectionTitle>Why ETL Was Common — And What Made ELT Practical</SectionTitle>
 
         <Para>
-          ETL was not a design choice — it was a constraint. Understanding the
-          constraint explains everything about why ETL looks the way it does and
-          why ELT became possible only when specific infrastructure conditions changed.
+          Cost and capacity influenced many early warehouse designs, but ETL was not
+          caused by one universal storage constraint. Organizations also used ETL to
+          enforce schemas, isolate workloads, control what data entered a warehouse,
+          and work within the tools and operating models available at the time. ELT
+          became more practical as inexpensive object storage, scalable analytical
+          compute, and SQL-based transformation tooling became widely available.
         </Para>
 
-        <SubTitle>The 1990s–2000s: storage was expensive, compute was centralised</SubTitle>
+        <SubTitle>The 1990s–2000s: warehouse capacity was costly and tightly managed</SubTitle>
 
-        <SubSubTitle>What warehouse storage cost, and what that forced onto every pipeline</SubSubTitle>
-        <CodeBox label="The economic constraint that created ETL">{`ECONOMIC REALITY OF DATA WAREHOUSING IN 2000:
+        <SubSubTitle>Why teams often curated data before loading it into a warehouse</SubSubTitle>
+        <CodeBox label="Historical pressures — not one universal price or architecture">{`FACTORS THAT MADE WAREHOUSE CAPACITY VALUABLE:
 
   On-premises warehouse hardware (Teradata, IBM Netezza, Oracle Exadata):
-    Storage cost: $5,000 – $50,000 per terabyte
-    Typical warehouse: 5–20 TB = $25,000 – $1,000,000 just for storage
-    Hardware refresh: every 3–5 years, another $millions
+    Capacity, appliances, licenses, support, and expansion carried substantial
+    costs, but there was no single per-terabyte price applicable to every system.
+    Vendor, configuration, contract, redundancy, and whether costs were capital
+    or operating expenses all changed the comparison.
 
-  CONSEQUENCE: warehouse storage was precious
-    You could NOT afford to store raw, unprocessed data in the warehouse.
-    Every byte had to earn its place. Only clean, modelled, business-ready
-    data was allowed through the warehouse door.
+  COMMON DESIGN RESPONSE:
+    Warehouse capacity was planned and governed carefully.
+    Teams often loaded curated, structured data instead of every source record.
+    Some organizations kept extracts or archives outside the warehouse; others
+    retained raw data when audit, recovery, or business requirements justified it.
 
-  THEREFORE: transformation MUST happen before loading (ETL)
+  ETL WAS ONE PRACTICAL PATTERN:
     Extract from source systems (nightly, during off-peak hours)
     Transform on a separate processing server (ETL server)
       → clean, type, deduplicate, join, validate
-      → discard raw data after transformation
-    Load ONLY the clean data into the warehouse
+      → retain or discard source extracts according to policy and cost
+    Load the prepared result into the warehouse
 
-  ETL tools of the era:
+  Other factors also mattered:
+    Schema control, security boundaries, source and destination capabilities,
+    batch windows, licensing, and the skills and tools available to each team.`}</CodeBox>
+
+        <SubSubTitle>ETL tools of the era and the workflows they enabled</SubSubTitle>
+        <CodeBox label="Examples of established enterprise ETL tools">{`Tools used in many enterprise environments:
     IBM DataStage, Informatica PowerCenter, Oracle Data Integrator,
     Microsoft SSIS (SQL Server Integration Services), Talend
-    → GUI-based, proprietary, $100k+ enterprise licences
-    → Version control was difficult; collaboration was harder
-    → "ETL developers" were a separate job title from software engineers`}</CodeBox>
+    → Many were commercial, GUI-oriented products with vendor-specific workflows.
+    → Version control and code review varied by product, configuration, and team.
+    → Specialist ETL developer roles became common in some organizations.
 
-        <SubTitle>The 2010s: cloud storage changed the economics entirely</SubTitle>
+  These are broad historical patterns, not universal properties of every product
+  or team. ETL can also be built with code, and modern ETL tools can support
+  version control and collaborative development.`}</CodeBox>
 
-        <SubSubTitle>What changed — S3 and cloud warehouses removed the original constraint</SubSubTitle>
+        <SubTitle>The 2010s: cloud storage and elastic compute changed the trade-offs</SubTitle>
+
+        <SubSubTitle>What changed — object storage and managed analytical compute broadened the options</SubSubTitle>
         <CodeBox label="What changed in the 2010s">{`Amazon S3 launched 2006:
-  Storage cost: $0.023 per GB per month ($23 per TB)
-  Compare to on-premises warehouse hardware: $5,000–$50,000/TB
-  Reduction: 99.5% cheaper
-  → Suddenly affordable to store ALL raw data indefinitely
+  Object storage made it practical to retain large datasets outside a warehouse.
+  Its price depends on region and storage class, and storage is only one part of
+  total cost: requests, retrieval, transfer, replication, and lifecycle choices
+  can also matter. Check the current AWS pricing page for a workload estimate.
 
 Cloud data warehouses (Redshift 2012, BigQuery 2012, Snowflake 2014):
-  Separated compute from storage
-  Compute: pay-per-query or pay-per-warehouse-minute
-  Storage: cheap (Snowflake ~$40/TB/month, BigQuery ~$20/TB/month)
-  Massively parallel: 100s of nodes available on demand
-  → Warehouse compute was no longer the bottleneck`}</CodeBox>
+  Offered managed, scalable analytical compute and storage options.
+  Pricing and execution models differ by provider, region, edition, workload,
+  concurrency, data scanned, and configuration; compute is not automatically cheap.
+  → Teams gained more ways to scale storage and transformation independently.`}</CodeBox>
 
-        <SubSubTitle>The consequence — the ETL constraint evaporated, and ELT became possible</SubSubTitle>
-        <CodeBox label="The consequence — ELT becomes economically rational">{`CONSEQUENCE: the ETL constraint evaporated
-  You CAN afford to store raw data (S3 is nearly free)
-  You CAN afford to transform inside the warehouse (cheap on-demand compute)
-  You DO NOT need a separate ETL server (warehouse IS the compute engine)
+        <SubSubTitle>The consequence — ELT became practical for more workloads</SubSubTitle>
+        <CodeBox label="The consequence — ELT becomes practical for more workloads">{`CONSEQUENCE: trade-offs shifted; no universal constraint disappeared
+  Object storage can make retention economical for some workloads, but it is not
+  free and does not remove access, privacy, retention, or deletion obligations.
+  Managed warehouse compute can run transformations at scale, but cost and speed
+  depend on the workload and require measurement and governance.
+  A separate processing engine may still be preferable or required.
 
 THEREFORE: transformation can happen AFTER loading (ELT)
-  Extract from source and load raw to S3 or warehouse staging
+  Extract and load source-faithful data to an approved landing or staging layer
   Transform inside the warehouse with SQL
-  → Raw data can be retained for a defined replay or audit window
-  → No separate transformation server
-  → SQL replaces GUI-based ETL tools
+  → Retain source-faithful inputs for a defined, justified replay window
+  → A separate transformation server may not be needed for some workloads
+  → SQL models offer another option alongside GUI-based ETL tools
   → dbt (data build tool, launched 2016) codifies this with SQL + Git
 
-THE RESULT: ETL tools lost their purpose
-  When the warehouse can run SQL on 100 nodes at $0.25/query,
-  there is no reason to transform on a separate server first.`}</CodeBox>
+THE RESULT: the design space broadened
+  ELT can simplify iteration when the destination is suitable and the inputs may
+  safely be retained there. ETL and other pre-load controls remain useful when
+  policy, latency, cost, transformation needs, or destination constraints call
+  for them.`}</CodeBox>
 
         <Para>
-          This is not "ETL is dead" — it is "the reason ETL was necessary no longer
-          exists for most workloads." ETL tools and patterns still serve specific
-          purposes that ELT cannot, which we will cover in Part 05.
+          This is not "ETL is dead" or "ELT is always cheaper." Cloud platforms
+          made ELT practical for many analytical workloads, while ETL and hybrid
+          designs remain useful where they better fit the trust boundary, latency,
+          processing, governance, or destination requirements.
         </Para>
       </section>
 
@@ -372,17 +390,20 @@ THE RESULT: ETL tools lost their purpose
                       [Load]
                       INSERT INTO silver.orders
                       ON CONFLICT (order_id) DO UPDATE ...`}</CodeBox>
-        <Output>{`WHAT THE DESTINATION RECEIVES: typed, validated, deduplicated, enriched rows
-only. Invalid rows never reach the destination. Raw source data is never
-stored in the destination.`}</Output>
+        <Output>{`IN THIS EXAMPLE, THE TARGET RECEIVES: typed, validated, deduplicated,
+enriched rows. Invalid rows are routed to a reject path before the target write.
+This is one ETL design, not a guarantee of every ETL system: a pipeline may also
+retain source extracts, audit records, or rejected rows under separate controls.`}</Output>
 
-        <SubSubTitle>What ETL loses, and the tools built around this pattern</SubSubTitle>
-        <CodeBox label="What is lost, and the typical ETL toolset">{`WHAT IS LOST:
-  The original raw data is discarded after transformation.
-  If a bug was introduced in the transformation:
-    → Cannot reprocess raw data from the destination
-    → Must re-extract from the source (if still available)
-    → Or accept the incorrect data until a correction run
+        <SubSubTitle>What this ETL design loses if it keeps no separate input copy</SubSubTitle>
+        <CodeBox label="Recovery implications in this example, and common ETL tool choices">{`RECOVERY LIMITATION IN THIS EXAMPLE:
+  If the original input is discarded after transformation and no other archive
+  or audit record is retained, a later transformation bug cannot be replayed from
+  this destination alone.
+  The team may need to:
+    → re-extract from the source if the required history is still available
+    → restore an approved archive or backup, if one exists
+    → document any period that cannot be reconstructed
 
 TYPICAL ETL TOOLS AND WHEN USED:
   Python + Pandas/PySpark:  Most common in modern pipelines
@@ -392,29 +413,32 @@ TYPICAL ETL TOOLS AND WHEN USED:
   IBM DataStage:            Legacy enterprise, banking/finance
   Microsoft SSIS:           SQL Server ecosystem
   Talend:                   Open-source ETL alternative
-  AWS Glue:                 Serverless Spark ETL on AWS`}</CodeBox>
+  AWS Glue:                 Managed data integration and ETL options on AWS
+
+Tool capabilities and deployment options change over time; select by workload,
+operational model, data policy, and current product documentation.`}</CodeBox>
 
         <SubTitle>When ETL is genuinely the right choice</SubTitle>
 
         {[
           {
-            scenario: 'PII masking before data reaches any analytical system',
-            detail: 'If data contains personal information (SSN numbers, phone numbers, email addresses) that must be masked or hashed before landing in any analytical layer, ETL is required. The raw data cannot be allowed to reach the warehouse — it must be masked in the pipeline before loading. ELT would land the raw PII in the warehouse first, creating a compliance violation.',
-            example: 'A healthcare platform hashing patient IDs and masking phone numbers before loading to the analytics warehouse.',
+            scenario: 'Applying data minimization or pseudonymization before a broad-access destination',
+            detail: 'A policy, contract, risk assessment, or applicable legal requirement may prohibit copying particular identifiers into a general analytics environment. In that case, transform or exclude the fields at an approved boundary before loading to that destination. ETL is one option; source-side filtering, a tokenization service, or a separately governed restricted landing zone may also fit. Masking or hashing alone does not prove that data is anonymous or compliant.',
+            example: 'A healthcare platform keeps direct identifiers in a restricted system and uses an approved tokenization service before loading a limited analytics dataset.',
           },
           {
             scenario: 'Complex Python/ML transformations unavailable in SQL',
-            detail: 'Some transformations require capabilities that SQL does not provide: running an ML model to classify events, using NLP to extract entities from text, calling a third-party geocoding API to enrich addresses, or applying complex regex-based data parsing. These operations require Python code in the pipeline, not SQL in the warehouse.',
+            detail: 'Some transformations are better performed in a separate processing environment: running a specific ML model, applying a specialized NLP library, or parsing a format unsupported by the destination. A warehouse may also offer SQL functions, user-defined functions, or integrations that can meet the need, so compare operational, privacy, latency, and cost trade-offs before choosing where the work runs.',
             example: 'Running a sentiment classifier on customer reviews before loading the sentiment scores into the warehouse.',
           },
           {
             scenario: 'Connecting two systems with incompatible schemas',
-            detail: 'When integrating two systems where the source schema cannot be loaded into the destination at all without transformation — different column counts, different types, deeply nested JSON that must be flattened before the destination can accept it — ETL is natural. The transformation is structural, not analytical.',
+            detail: 'When the destination cannot accept a source representation, or the contract requires a specific output schema, transforming before the final load may be practical. But many analytical destinations can land semi-structured data or files first; schema incompatibility is a destination- and format-specific constraint, not an automatic reason that ELT is impossible.',
             example: 'Flattening nested XML from a legacy ERP system before loading into a modern warehouse that only accepts tabular data.',
           },
           {
             scenario: 'Strict destination schema with no staging tables allowed',
-            detail: 'Some regulated systems (banking core systems, legacy data marts) do not allow staging tables or schema evolution. Every load must be perfectly typed and validated before touching the destination. Sending raw data and transforming later is architecturally impossible.',
+            detail: 'Some destinations, such as tightly controlled operational systems or legacy marts, may not permit staging tables or schema evolution. They can require a validated, contract-compliant payload before the final write. This requirement concerns that target boundary; a separate approved landing zone may still be possible.',
             example: 'Loading into a bank\'s core reporting system that has strict schema enforcement and no concept of a staging layer.',
           },
         ].map((item, i) => (
@@ -439,9 +463,11 @@ TYPICAL ETL TOOLS AND WHEN USED:
 
         <TryThis>
           For a pipeline you maintain, check whether raw source data survives anywhere
-          after transformation — a staging table, a landing zone, an S3 prefix. If it
-          doesn't, that pipeline has ETL's exact recovery problem: a bug found next
-          year means re-extracting from the source, if the source even still has the data.
+          after transformation — a staging table, a landing zone, an S3 prefix, or a
+          source archive. If it does not, record the recovery implications: a bug found
+          later may require a source re-extract, and the source may no longer retain the
+          needed history. Any retained copy still needs an owner, access controls, and
+          a retention/deletion policy.
         </TryThis>
       </section>
 
@@ -467,14 +493,16 @@ TYPICAL ETL TOOLS AND WHEN USED:
         <Para>
           In ELT, the extraction layer does as little as possible — it reads from the
           source and lands the data in the destination with minimal transformation.
-          All meaningful transformation happens inside the destination using SQL,
-          typically powered by dbt. The destination holds both the raw staging data
-          and the transformed analytical tables.
+          Downstream transformations happen after the initial load, often inside the
+          destination using SQL and tools such as dbt. ELT systems commonly retain
+          source-faithful inputs separately from transformed analytical tables, but
+          exactly what is retained depends on the data contract, access policy,
+          retention limits, deletion obligations, and cost controls.
         </Para>
 
         <SubTitle>ELT data flow</SubTitle>
 
-        <SubSubTitle>Land the raw data first, then transform it in place with dbt</SubSubTitle>
+        <SubSubTitle>Land an approved source-faithful representation, then transform it with dbt</SubSubTitle>
         <CodeBox label="ELT flow — extract and load, then transform inside the warehouse">{`ELT DATA FLOW:
 
   SOURCE              EL LAYER (thin Python loader)     DESTINATION (warehouse/lake)
@@ -484,8 +512,8 @@ TYPICAL ETL TOOLS AND WHEN USED:
                       WHERE updated_at > checkpoint      ├── silver.orders   (cleaned)
                                                          └── gold.daily_rev  (aggregated)
                       [Load — minimal transformation]
-                      INSERT INTO raw.orders             ← raw data lands here
-                      (just type coercion for load compatibility)
+                      INSERT INTO raw.orders             ← approved input lands here
+                      (preserve source values; add ingestion metadata)
 
                       ↓  (separate step, runs after load)
 
@@ -507,18 +535,30 @@ TYPICAL ETL TOOLS AND WHEN USED:
             - name: order_id
               data_tests: [not_null, unique]
             - name: amount
-              data_tests: [{dbt_utils.accepted_range: {min_value: 0}}]`}</CodeBox>
+              data_tests:
+                - dbt_utils.accepted_range:
+                    arguments: {min_value: 0}
+          (accepted_range is from the separately installed dbt_utils package)`}</CodeBox>
 
         <SubSubTitle>What survives a bug, and what each schema in the warehouse holds</SubSubTitle>
-        <CodeBox label="What ELT preserves, and what the destination contains">{`WHAT IS PRESERVED:
-  raw.orders contains the original source data — always.
-  If a bug is found in silver.orders 6 months later:
-    → dbt run --select silver.orders --full-refresh
-    → Reprocess from raw.orders in the same warehouse
-    → No re-extraction from source needed
+        <CodeBox label="What ELT can preserve, and the conditions for replay">{`WHAT MAY BE PRESERVED:
+  A governed landing layer can retain source-faithful inputs for a defined period.
+  Retention is a design decision, not a guarantee built into the ELT label.
+
+IF A BUG IS FOUND IN silver.orders LATER:
+  → Correct the model and select the model by its dbt name, for example:
+      dbt run --select stg_orders --full-refresh
+  → For an incremental model, --full-refresh asks dbt to rebuild it as a table.
+  → Confirm the model is incremental, required inputs still exist, and rebuild
+    cost, permissions, downstream dependencies, and replacement behavior are safe.
+  → Use dbt build when the selected model's configured tests should run as part
+    of the same invocation; a plain dbt run does not run data tests.
+
+This only reprocesses data represented in the available inputs. It cannot restore
+source history that was never retained, was deleted, or changed upstream.
 
 WHAT THE DESTINATION CONTAINS:
-  raw schema:    exact source data, typed minimally for load
+  raw schema:    approved source-faithful fields plus ingestion metadata
   silver schema: cleaned, validated, deduplicated
   gold schema:   aggregated, business-ready metrics`}</CodeBox>
 
@@ -534,19 +574,24 @@ WHAT THE DESTINATION CONTAINS:
         </Para>
 
         <Para>
-          In ELT, the raw data is in your warehouse (or S3). You fix the dbt model,
-          run <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>dbt run --full-refresh</code>,
-          and six months of correctly-transformed data is available in hours. This
-          reprocessing capability compounds in value over time as bugs are inevitably
-          discovered.
+          In ELT, source-faithful inputs may be available in a warehouse or object
+          store. If the relevant inputs and metadata have been retained and remain
+          accessible, you can correct the model and rebuild affected outputs without
+          querying the source again. For dbt incremental models,
+          <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> dbt run --select model_name --full-refresh</code>
+          requests a full rebuild; it does not guarantee a particular runtime, and
+          a plain <code>dbt run</code> does not execute data tests.
         </Para>
 
         <SubTitle>dbt — the tool that operationalises ELT</SubTitle>
 
         <Para>
-          dbt takes SQL SELECT statements and manages running them in the right order,
-          testing the outputs, and generating documentation — all from within the
-          warehouse.
+          dbt takes SQL SELECT statements and manages running models in dependency
+          order against the configured target. Tests and documentation are distinct
+          capabilities: define and run tests explicitly, and configure CI/CD if they
+          should be enforced on pull requests. Model SQL commonly executes in the
+          warehouse, while dbt itself orchestrates the work from its configured
+          runtime.
         </Para>
 
         <SubSubTitle>How a dbt project is laid out, and what one staging model looks like</SubSubTitle>
@@ -586,33 +631,44 @@ A SIMPLE dbt MODEL (models/staging/stg_orders.sql):
   )
   SELECT * FROM renamed`}</CodeBox>
 
-        <SubSubTitle>The commands you run daily, the tests dbt gives you for free, and where it sits in ELT</SubSubTitle>
+        <SubSubTitle>Common dbt commands, data tests, and where execution happens</SubSubTitle>
         <CodeBox label="dbt commands, tests, and how it fits into ELT">{`dbt COMMANDS:
-  dbt run                    # run all models
-  dbt run -s stg_orders      # run one model
-  dbt run -s +fct_orders     # run fct_orders and all its ancestors
-  dbt test                   # run all data quality tests
+  dbt run                    # run selected/all models; does not run tests
+  dbt run --select stg_orders # run one model by its dbt node name
+  dbt build --select stg_orders
+                              # build the selected model and its selected tests
+  dbt run --select stg_orders --full-refresh
+                              # fully rebuild an incremental model
+  dbt test                    # run selected/all configured data tests
   dbt docs generate          # generate documentation
   dbt docs serve             # view documentation in browser
 
-dbt TESTS (schema.yml):
+dbt TESTS (schema.yml; dbt 1.10.5+ argument syntax):
   models:
     - name: stg_orders
       columns:
         - name: order_id
           data_tests: [not_null, unique]
         - name: order_amount
-          data_tests: [not_null, {dbt_utils.accepted_range: {min_value: 0}}]
+          data_tests:
+            - not_null
+            - dbt_utils.accepted_range:
+                arguments:
+                  min_value: 0
         - name: status
           data_tests:
             - accepted_values:
-                values: [placed, confirmed, delivering, delivered, cancelled]
+                arguments:
+                  values: [placed, confirmed, delivering, delivered, cancelled]
 
 HOW dbt FITS INTO ELT:
-  1. Python/Fivetran/Airbyte: Extract + Load raw data to warehouse
-  2. dbt: Transform raw → staging → intermediate → Gold (inside warehouse)
+  1. Python/Fivetran/Airbyte: Extract + Load approved source data
+  2. dbt: Transform available inputs → staging → intermediate → Gold
   3. BI tools (Metabase, Superset): Query Gold tables
-  No separate compute engine. No code outside the warehouse for analytics logic.`}</CodeBox>
+  dbt coordinates model execution; warehouse-side SQL is common, but adapters,
+  Python models, and external orchestration can change where work runs.
+  The dbt_utils.accepted_range example requires the separately configured package.
+  Tests run only when invoked or included in a configured workflow.`}</CodeBox>
 
         <TryThis>
           Pick any Gold-layer model in a dbt project (yours, or the sample above) and
@@ -638,19 +694,19 @@ HOW dbt FITS INTO ELT:
           keys={['dim', 'etl', 'elt']}
           rows={[
             { dim: 'Where transform happens', etl: 'In a separate processing engine before the destination', elt: 'Inside the destination (warehouse/lake) after loading' },
-            { dim: 'Raw data preserved?', etl: 'No — raw data discarded after transformation', elt: 'Yes — raw data always in staging layer' },
-            { dim: 'Reprocessing on bug fix', etl: 'Must re-extract from source (may be unavailable)', elt: 'Run dbt --full-refresh from raw already in warehouse' },
+            { dim: 'Raw data preserved?', etl: 'Depends on the pipeline; ETL can retain a separate source archive', elt: 'Often retained in a controlled landing layer, subject to policy and retention' },
+            { dim: 'Reprocessing on bug fix', etl: 'Use retained inputs or re-extract if available', elt: 'Rebuild from retained inputs; a full refresh cannot recreate missing history' },
             { dim: 'Transformation language', etl: 'Python, Java, Scala, SQL, GUI tools', elt: 'SQL (dbt) — occasionally Python for complex logic' },
             { dim: 'Version control', etl: 'Varies — some GUI tools have poor git integration', elt: 'Native — dbt models are SQL files in git' },
-            { dim: 'Testability', etl: 'Unit tests in Python, integration tests hard', elt: 'dbt tests built-in, run automatically in CI' },
+            { dim: 'Testability', etl: 'Test coverage depends on the tools and workflow', elt: 'dbt supports built-in and custom tests; CI execution must be configured' },
             { dim: 'Compute location', etl: 'Separate ETL server/cluster', elt: 'Warehouse itself (Snowflake, BigQuery, Spark)' },
-            { dim: 'PII handling', etl: '✓ Can mask/hash before data reaches destination', elt: 'Raw PII lands first — requires separate masking step' },
-            { dim: 'Schema flexibility at load', etl: 'Low — must know schema before extraction', elt: 'High — raw lands with minimal schema, transform later' },
+            { dim: 'Sensitive data controls', etl: 'Can filter or transform before a destination boundary', elt: 'Can use a restricted landing zone or minimize fields before loading' },
+            { dim: 'Schema flexibility at load', etl: 'Depends on the destination and ETL implementation', elt: 'Can defer some modeling; the destination still has format and schema limits' },
             { dim: 'Analyst access to logic', etl: 'Hard — transformation in Python/Java code', elt: 'Easy — transformation in SQL in the warehouse' },
             { dim: 'Suitable for semi-structured', etl: 'Yes — Python handles JSON natively', elt: 'Yes (Snowflake VARIANT, BigQuery JSON) but SQL is awkward for deep nesting' },
-            { dim: 'Cost model', etl: 'ETL compute cost + warehouse storage', elt: 'Warehouse compute + storage (one platform)' },
-            { dim: 'Best tools (2026)', etl: 'PySpark, Python/Pandas, AWS Glue, Flink', elt: 'dbt + Fivetran/Airbyte, Snowflake, BigQuery' },
-            { dim: 'Dominant era', etl: '1990s–2015', elt: '2015–present' },
+            { dim: 'Cost model', etl: 'Separate processing, movement, and destination costs vary by design', elt: 'Landing, storage, compute, movement, and governance costs vary by design' },
+            { dim: 'Example tools', etl: 'PySpark, Python, AWS Glue, Flink, and commercial ETL platforms', elt: 'dbt, managed or self-managed connectors, warehouses, and lakehouse engines' },
+            { dim: 'Adoption', etl: 'Still used where it fits technical or governance constraints', elt: 'Common in cloud analytics; not a universal replacement for ETL' },
           ]}
         />
       </section>
@@ -665,12 +721,13 @@ HOW dbt FITS INTO ELT:
         <Para>
           The framing of "ETL vs ELT" implies a binary choice. In practice, mature
           data platforms use both, each handling the workloads it is best suited for.
-          The modern pattern is ELT by default, with ETL inserted for specific
-          transformations that cannot or should not happen inside the warehouse.
+          Evaluate ELT when the destination is appropriate for the data and workload,
+          then place pre-load processing where a documented requirement calls for it.
+          Neither pattern overrides policy, recovery, performance, or cost needs.
         </Para>
 
-        <SubSubTitle>Sources, ingestion, and the two ETL exceptions that stay outside the warehouse</SubSubTitle>
-        <CodeBox label="Modern hybrid architecture — sources through the ETL exceptions">{`SOURCES
+        <SubSubTitle>Sources, ingestion, and the boundary for pre-load processing</SubSubTitle>
+        <CodeBox label="Modern hybrid architecture — sources and governed processing boundaries">{`SOURCES
   PostgreSQL (orders, customers)
   Stripe API (payments)
   ShipFast API (deliveries)
@@ -682,9 +739,9 @@ INGESTION LAYER (thin EL — Python scripts / Fivetran / Airbyte)
   Stripe API  → raw.payments (EL — minimal typing for load)
   ShipFast API  → raw.deliveries (EL — minimal typing for load)
 
-ETL EXCEPTIONS — Python pipelines that transform BEFORE loading:
-  Customer reviews → [Python ETL: mask email, hash user_id, extract sentiment]
-                   → raw.reviews (PII-free, sentiment_score added)
+PRE-LOAD PROCESSING — when policy and design call for it:
+  Customer reviews → [approved tokenization/filtering boundary; derive sentiment]
+                   → raw.reviews (limited fields; access and retention controlled)
   ML predictions   → [Python ETL: parse model output, apply business rules]
                    → raw.risk_scores`}</CodeBox>
 
@@ -705,10 +762,13 @@ SERVING LAYER
   FastAPI / GraphQL   → queries Silver tables for product features
   ML training         → reads raw.* tables in S3 directly (Spark)
 
-DECISION RULE: ELT or ETL for each source?
-  Ask: can the raw data touch the warehouse safely?
-    Yes (no PII, no compliance issue, schema is loadable): ELT
-    No (PII masking needed, complex Python transform, incompatible schema): ETL`}</CodeBox>
+DECISION RULE: choose the processing boundary for each source and field
+  Ask: where may source-faithful data be stored, processed, and accessed?
+    If it may be retained in the destination with suitable controls, ELT may fit.
+    If fields must be excluded/transformed before that destination, or processing,
+    latency, format, or cost favors another engine, process before load or use a
+    separately governed landing zone.
+  Record the policy, owner, retention, recovery plan, and cost either way.`}</CodeBox>
 
         <SubSubTitle>Push vs pull: who initiates ingestion?</SubSubTitle>
         <Para>
@@ -734,11 +794,11 @@ contract and define reconciliation.`}</CodeBox>
         <SubTitle>Commercial ELT tools — Fivetran, Airbyte, and the data movement layer</SubTitle>
 
         <Para>
-          The EL part of ELT — the extraction and loading of raw data into the
-          warehouse — has been largely commoditised by managed connector tools.
-          These tools pre-build and maintain connectors to hundreds of data sources,
-          handling authentication, pagination, incremental extraction, and schema
-          evolution automatically.
+          The EL part of ELT — extraction and loading — can use managed connector
+          tools to reduce custom integration work. Exact source support, sync modes,
+          delete handling, schema-change behavior, regional availability, support
+          tiers, and pricing differ by connector and plan. Confirm current product
+          documentation and test failure and replay behavior for the specific source.
         </Para>
 
         <CompareTable
@@ -750,20 +810,21 @@ contract and define reconciliation.`}</CodeBox>
           ]}
           keys={['tool', 'type', 'best', 'tradeoff']}
           rows={[
-            { tool: 'Fivetran', type: 'Managed, fully hosted', best: 'SaaS sources (Salesforce, HubSpot, Stripe, Google Analytics)', tradeoff: 'Expensive ($1/1000 rows in some plans). No customisation of connector logic.' },
-            { tool: 'Airbyte', type: 'Open-source + managed cloud', best: 'When you need custom connectors or open-source flexibility', tradeoff: 'Self-hosted option requires Kubernetes management. Cloud version costs money.' },
-            { tool: 'Stitch', type: 'Managed, mid-market', best: 'Smaller teams, simpler sources', tradeoff: 'Fewer connectors than Fivetran. Limited transformation options.' },
+            { tool: 'Fivetran', type: 'Managed connector platform', best: 'Sources with a maintained connector and supported sync requirements', tradeoff: 'Review connector behavior, data residency, support tier, and current usage-based pricing for your workload.' },
+            { tool: 'Airbyte', type: 'Managed and self-managed options', best: 'Teams comparing hosted services, self-managed deployment, or connector customization', tradeoff: 'Operations, feature availability, and pricing depend on the deployment and plan; validate upgrade and support requirements.' },
+            { tool: 'Stitch', type: 'Managed connector service', best: 'Teams evaluating its supported sources and sync behavior', tradeoff: 'Connector coverage and product limits can change; check current documentation and pricing.' },
             { tool: 'dlt (data load tool)', type: 'Python library (open-source)', best: 'Custom API sources where you write the extraction code but want automatic schema management and loading', tradeoff: 'Requires Python code. No UI. More engineering than Fivetran.' },
             { tool: 'Custom Python', type: 'Hand-built', best: 'Sources with unusual auth, pagination, or data structures that managed tools cannot handle', tradeoff: 'Full maintenance burden — schema changes, auth refresh, pagination bugs are yours to fix.' },
           ]}
         />
 
         <Callout type="tip">
-          <strong>The practical decision:</strong> use Fivetran or Airbyte for any
-          source that has a maintained connector and where the cost is justified by
-          engineering time saved. Build custom Python EL for proprietary APIs,
-          internal databases, and sources where the managed connectors are inadequate.
-          Use dbt for 100% of the T in ELT — SQL transformations inside the warehouse.
+          <strong>The practical decision:</strong> use a managed connector when its
+          supported source and sync behavior meet the requirements and measured total
+          cost is acceptable. Build or extend a connector for proprietary APIs,
+          internal databases, and sources where a managed option is inadequate.
+          Use dbt where its supported model types, adapters, and deployment workflow
+          fit the transformation workload.
         </Callout>
       </section>
 
@@ -784,13 +845,13 @@ contract and define reconciliation.`}</CodeBox>
         {[
           {
             antipattern: 'Transforming in the EL layer (secretly doing ETL)',
-            description: 'The Python loader that is supposed to do minimal EL actually applies business logic — filtering rows, computing derived fields, joining to lookups. When this logic has a bug, the raw table does not contain the data needed to debug it. The staging table has already applied incorrect logic to it.',
-            fix: 'The EL layer should do only what is necessary for the raw data to be loadable: type coercion for basic load compatibility, adding ingested_at and source metadata, and splitting large files. Never apply business logic in the EL layer. If you find yourself writing WHERE clauses that filter for business reasons, that logic belongs in a dbt model.',
+            description: 'The Python loader that is supposed to perform extraction and loading also applies undocumented business rules—filtering rows, computing derived fields, or joining lookups. When a rule has a bug, the retained landing data may no longer contain the inputs needed to investigate or replay it.',
+            fix: 'Keep analytical business rules downstream when the platform and policy allow it, so reviewers can see them in versioned models and tests. Ingestion may still need source-contract handling, format conversion, validation, field minimization, or security controls. Document those transformations and preserve permitted original values or reject records when the recovery plan requires them.',
           },
           {
-            antipattern: 'Not preserving raw data (half-ELT)',
-            description: 'The team uses dbt for transformations but the "raw" table is actually the Silver table — the EL pipeline already cleaned and validated the data before loading. When a bug is found in the transformation logic, there is no raw data to reprocess from. The raw/staging layer exists in name only.',
-            fix: 'The raw/staging schema must contain exact source data with minimal transformation. At minimum, every column from the source should be present in raw. Add source metadata columns (ingested_at, pipeline_run_id) but do not remove or alter source columns. The Silver transformation — cleaning, deduplication, business logic — must happen in dbt, not in the loader.',
+            antipattern: 'Calling a landing table “raw” when it cannot support the promised replay',
+            description: 'The team uses dbt for transformations but has already filtered, overwritten, or normalized the only retained copy in the loader. A correction to downstream logic may still be impossible to replay because the source values or version context were lost. Conversely, retaining every sensitive field indefinitely is not a safe default either.',
+            fix: 'Define source fidelity and replay requirements per source. Preserve the fields and metadata needed for approved recovery, but exclude or transform data that must not enter that environment. Record intentional changes, retain rejects when permitted, and make sure the retention and deletion schedule matches the documented recovery window.',
           },
           {
             antipattern: 'Monolithic dbt models (one 300-line SQL file)',
@@ -798,9 +859,9 @@ contract and define reconciliation.`}</CodeBox>
             fix: 'Apply the single responsibility principle to dbt models. Each model should do one conceptual thing: stg_orders types and validates, int_orders_with_customers joins, fct_orders applies order-level business rules, daily_revenue aggregates. The CTE chain within one model is fine for related steps. Separate models for conceptually separate concerns.',
           },
           {
-            antipattern: 'No tests on raw or staging models',
-            description: 'Teams add dbt tests on Gold models but skip raw and staging. A bad batch of source data with duplicate primary keys or null required fields flows through staging untested, corrupts the Silver layer, and is detected only when the Gold metric is wrong — after the data has already been used in reports.',
-            fix: 'Add tests at every layer. Raw: test that source_id is not null. Staging: test uniqueness on business key, not_null on required fields, accepted_values on categoricals. Silver: test relationship integrity (foreign keys exist). Gold: test value ranges. Test failures at raw or staging are caught before they propagate to Gold.',
+            antipattern: 'No tests or reconciliations on raw or staging models',
+            description: 'Teams add checks on Gold models but skip ingestion and staging. A source change or unexpected batch can introduce duplicates, missing keys, or nulls that flow into downstream tables and are detected only after reports use the result.',
+            fix: 'Choose checks from the source contract and business rules rather than applying the same tests blindly at every layer. Examples include freshness, expected schema, key uniqueness, required-field nullability, accepted values, relationship integrity, and row/key reconciliation across a documented filter. Set the response for each failure: warn, quarantine, block, or route to review.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -841,8 +902,8 @@ contract and define reconciliation.`}</CodeBox>
 
         {[
           {
-            wrong: '"ETL is obsolete — nobody should use it in 2026"',
-            right: 'Part 03 is explicit that ETL is still the correct choice in specific cases: PII masking before data reaches any analytical system, Python/ML transformations SQL cannot express, and destinations with incompatible schemas or no staging tables allowed. The shift is "ELT by default," covered in Part 06, not "ETL never."',
+            wrong: '"ETL is obsolete — nobody should use it"',
+            right: 'ETL remains useful when its processing boundary, destination contract, latency, or operational model fits the workload. ELT is common for cloud analytics, but adoption does not prove it is always cheaper, safer, or more reliable. Compare both against explicit requirements rather than choosing by slogan.',
           },
           {
             wrong: '"Since ELT preserves raw data, you don\'t need to test data quality as carefully"',
@@ -854,11 +915,11 @@ contract and define reconciliation.`}</CodeBox>
           },
           {
             wrong: '"dbt is just SQL, so it doesn\'t need the rigor of software engineering practices"',
-            right: 'Part 04 is explicit that dbt\'s core value is bringing software-engineering discipline to transformations that used to live in ungoverned stored procedures or GUI tools — git-native version control, automated schema tests, and generated documentation are the point, not an afterthought.',
+            right: 'dbt can bring software-engineering practices to analytical transformations through version-controlled models, declared dependencies, tests, and generated documentation. These benefits depend on how the project and CI/CD workflows are configured; a SQL file alone does not automatically receive review, testing, or deployment safeguards.',
           },
           {
-            wrong: '"ELT lands raw data first, so it\'s fine to load any data including PII into the warehouse and mask it later"',
-            right: 'Part 03 and Part 06\'s decision rule both say the opposite: if raw data cannot safely touch the warehouse, that source stays ETL, with masking happening in Python before load — not ELT with a "mask it later" plan. Landing unmasked PII, even briefly, is the compliance violation itself.',
+            wrong: '"ELT lands raw data first, so it is fine to load every field, including identifiers, into a warehouse and mask it later"',
+            right: 'Decide which fields may enter each environment before designing the pipeline. If policy or applicable requirements prohibit copying a field to a broad analytics destination, exclude or transform it before that boundary, or use a separately governed restricted landing zone. Hashing or masking alone does not establish anonymity or compliance; pseudonymized data may remain identifiable when combined with other information. See the source guidance below and check the rules that apply to your jurisdiction and contract.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -935,8 +996,10 @@ Step 5:  Join to customer lookup table for city enrichment
 Step 6:  Compute order_tier (high/mid/low) based on amount thresholds
          → Category: BUSINESS RULE — move to fct_orders.sql
 
-Step 7:  Hash customer_phone for privacy
-         → Category: PII MASKING — KEEP in ETL (Python), must happen BEFORE load
+Step 7:  Pseudonymize customer_phone for a restricted analytics use case
+         → Category: SENSITIVE-DATA CONTROL — decide whether to exclude,
+           tokenize, or otherwise transform before the approved destination.
+           A plain hash of a phone number is not proof of anonymisation.
 
 Step 8:  Compute daily revenue aggregates
          → Category: AGGREGATION — move to gold/daily_revenue.sql
@@ -947,28 +1010,33 @@ Step 9:  Reject rows with NULL order_id to error file
 
 Summary:
   8 of 9 steps → ELT (dbt models)
-  1 of 9 steps → Stays ETL (PII masking before raw data reaches warehouse)
-  This is the typical pattern — most logic migrates to dbt, PII stays in Python`}</CodeBox>
+  1 of 9 steps → Pre-load sensitive-data decision; implementation depends on policy
+  This is an illustrative migration, not a universal count or rule. Some inputs
+  may use source-side minimization or a governed restricted landing zone instead.`}</CodeBox>
 
           <Para>
-            <strong>Step 2 — Build the EL layer.</strong> Write a thin Python loader
-            that extracts from PostgreSQL with incremental watermark, applies the PII
-            masking (the one step that must stay ETL), and loads to Snowflake's raw
-            schema with no other transformations.
+            <strong>Step 2 — Build the EL layer.</strong> Write a thin loader
+            that extracts from PostgreSQL with an incremental watermark, applies the
+            approved field minimization or tokenization at the designated boundary,
+            and loads only permitted fields to the appropriate Snowflake schema.
+            Keep token maps or other re-identification material separately controlled.
           </Para>
 
           <Para>
             <strong>Step 3 — Build the dbt models.</strong> Create stg_orders.sql
-            (type casting, normalisation, business filter), int_orders_with_customer.sql
+            (documented type handling, normalisation, business filter), int_orders_with_customer.sql
             (enrichment join), fct_orders.sql (business rules), and daily_revenue.sql
             (aggregation). Add schema.yml tests at each layer.
           </Para>
 
           <Para>
             <strong>Step 4 — Run both in parallel and compare outputs.</strong> For
-            two weeks, both the old Informatica pipeline and the new ELT pipeline run.
-            Daily row counts, SUM(revenue), and a sample of individual rows are
-            compared. When the outputs match, the old pipeline is decommissioned.
+            a defined validation window, run the old and new paths against aligned
+            source snapshots where feasible. Compare row counts and SUM(revenue), then
+            compare keyed rows, null/type distributions, late updates, deletes, and
+            business segments. Before parallel processing sensitive data, verify that
+            both paths and their access controls are approved. Retire the old path only
+            after owners review differences, rollback criteria, and operational evidence.
           </Para>
 
           <Para>
@@ -990,56 +1058,54 @@ Summary:
 
         {[
           {
-            q: 'Q1. What is the difference between ETL and ELT and which does the industry prefer in 2026?',
-            a: `ETL stands for Extract, Transform, Load. The transformation step happens in a separate processing engine before the data reaches the destination. Raw source data is extracted, shaped and cleaned in a pipeline, and only the transformed output is written to the destination. The destination never sees the raw data.
+            q: 'Q1. What is the difference between ETL and ELT, and which pattern should a team prefer?',
+            a: `ETL stands for Extract, Transform, Load. The main transformation step happens before the prepared output is written to its target. The processing may run in a separate engine, an integration platform, or another system; ETL does not inherently mean that no source extract or reject record is retained elsewhere.
 
-ELT stands for Extract, Load, Transform. The extraction layer does minimal processing and lands raw data directly in the destination first. The transformation step then runs inside the destination using SQL, typically powered by dbt. The destination holds both the raw staging data and the transformed analytical tables.
+ELT stands for Extract, Load, Transform. Data is first loaded into an approved landing or staging destination, then transformed downstream, often with SQL in a warehouse or lakehouse. ELT does not require every source field to be copied, nor does it guarantee that raw data is kept forever. A team should define what “raw” means for its source contract, trust boundary, replay needs, and retention policy.
 
-The industry strongly prefers ELT for most analytical workloads in 2026, for four reasons. First, modern cloud data warehouses (Snowflake, BigQuery, Redshift) have massive compute capacity and can run SQL transformations on terabytes in seconds — there is no performance advantage to transforming on a separate server first. Second, raw data preservation: since raw data lands first in ELT, you can always reprocess by re-running the transformation, which is impossible in ETL if the raw data was discarded and the source is unavailable or has changed. Third, version control and collaboration: dbt SQL models are text files that live in git, with built-in testing and documentation. ETL GUI tools have poor git integration and are hard for teams to collaborate on. Fourth, analyst accessibility: transformation logic in SQL is readable and modifiable by analysts and analytics engineers, not just data engineers with Python expertise.
+There is no single industry-wide preference that makes ELT the right answer for every workload. Cloud analytical platforms and SQL transformation tools have made ELT a common and practical choice for many analytics teams. It can make transformation logic easier to review and replay when the inputs are retained. ETL or a hybrid design can better fit a workload that must filter or transform data before a particular destination, needs specialized processing, has latency or cost constraints, or targets a system that cannot accept the source representation.
 
-ETL remains the correct choice when data must be masked or anonymised before touching any analytical system (PII compliance), when the transformation requires Python or ML capabilities unavailable in SQL, or when the destination has strict schema requirements that prevent landing raw data.`,
+Compare both designs using the same requirements: source and destination capabilities, data classification and access, transformation needs, failure and replay behavior, data deletion, operational ownership, runtime, and total cost. SQL and dbt can make logic accessible to analysts, while code-based ETL can also be version-controlled and tested. Tooling and team practice—not the acronym alone—determine those benefits.`,
           },
           {
-            q: 'Q2. Why was ETL the dominant pattern for 30 years and what changed?',
-            a: `ETL dominated because of a simple economic constraint: warehouse storage was expensive. Traditional on-premises data warehouse hardware (Teradata, IBM Netezza, Oracle Exadata) cost $5,000 to $50,000 per terabyte. At that price, you could not afford to store raw, unprocessed data — every byte had to earn its place. Only clean, modelled, business-ready data was allowed into the warehouse. The transformation had to happen before loading, using dedicated ETL servers and proprietary tools like Informatica and DataStage.
+            q: 'Q2. Why was ETL common in earlier warehouse architectures, and what changed?',
+            a: `ETL became common for a combination of reasons, not one universal price threshold. On-premises enterprise warehouses had planned capacity, appliance and licensing costs, and workload constraints. Teams often curated data before loading it to control schemas, storage, security, and downstream access. ETL products also provided managed workflows for moving and transforming data. The cost of a specific system depended on its hardware, contract, support, capacity, and operating model; a single per-terabyte figure cannot represent all Teradata, Netezza, or Exadata installations.
 
-Two changes in the 2010s made this constraint irrelevant. First, Amazon S3 reduced storage cost by 99.5% — from thousands of dollars per terabyte to $23 per terabyte per month. Suddenly affordable to store all raw data indefinitely. Second, cloud data warehouses (Redshift in 2012, BigQuery in 2012, Snowflake in 2014) separated compute from storage and made massively parallel SQL compute available on demand. Snowflake can run a transformation on terabytes in seconds for a few dollars. There is no longer any reason to use a separate ETL server when the warehouse can do the transformation faster and cheaper.
+Cloud object storage and managed analytical services changed the trade-offs over time. Object storage can provide economical retention for suitable data, but current prices vary by region and storage class, and storage is only one cost component: requests, retrieval, transfer, replication, management, and data lifecycle choices can also matter. A comparison between appliance purchase cost and monthly object-storage price is not an apples-to-apples estimate.
 
-When storage became cheap enough to keep raw data and the warehouse became powerful enough to do the transformation itself, ELT became the natural architecture. dbt, launched in 2016, provided the tooling that operationalised ELT — version-controlled SQL transformations with automated testing and documentation, running entirely inside the warehouse.`,
+Cloud warehouses and lakehouse platforms also offered managed, scalable compute and different ways to separate storage from processing. That can make loading first and transforming later attractive, but it does not make compute free or guarantee that it will be faster or cheaper than a separate engine. Workload size, query design, concurrency, data movement, and platform configuration determine the result; measure them in the target environment.
+
+These changes made ELT feasible for more analytics workloads, rather than making the earlier constraints irrelevant for every organization. dbt, first released as an open-source project in 2016, helped teams organize SQL transformations as version-controlled models with dependency management, tests, and documentation. Its tests and CI behavior still need to be configured and run by the project.`,
           },
           {
-            q: 'Q3. In an ELT architecture, what is the purpose of the staging layer and why should it never contain business logic?',
-            a: `The staging layer in ELT is the set of tables (typically in a raw or staging schema) that hold the source data in near-original form after extraction and loading. Its purpose is to be the single source of truth for what the source system actually sent, with only the minimal transformations needed to make the data loadable.
+            q: 'Q3. What is the purpose of a staging layer, and which transformations belong there?',
+            a: `A staging or landing layer holds data received from a source in a form that supports the platform's trust boundary, replay needs, and downstream transformations. It can include source columns, ingestion metadata (such as ingested_at, pipeline_run_id, and source_system), and documented compatibility changes. It is not automatically a complete or permanent copy of the source system.
 
-The staging layer should contain: the original source columns, basic type coercions necessary for load compatibility (a string that must be cast to an integer so the column can exist), pipeline metadata added at load time (ingested_at timestamp, pipeline_run_id, source_system), and nothing else.
+Define source fidelity explicitly. If a value is cast, normalized, truncated, filtered, or deduplicated during loading, keep the original value or an auditable reject record when recovery, reconciliation, or audit requirements depend on it. If policy prohibits retaining a field, do not copy it merely to satisfy an idealized definition of raw. Document exclusions and their consequences for replay.
 
-The staging layer should never contain business logic for three reasons. First, it breaks the reprocessing guarantee. The defining advantage of ELT over ETL is that bugs in transformation logic can be fixed by reprocessing from the raw staging data without re-extracting from the source. If business logic is applied in the loader before data reaches staging, then staging is not actually raw — it already has incorrect business logic applied. Reprocessing from staging will still produce wrong results until the loader is also fixed.
+Teams often keep business rules and analytical calculations in downstream models so reviewers can find them in version control, tests, and lineage. This separation makes changes easier to inspect and helps prevent loader changes from silently changing business meaning. It is a design principle, not a ban on all pre-load processing: access controls, field exclusion, tokenization, format conversion, validation, and required source-contract handling may need to happen at the ingestion boundary.
 
-Second, it hides logic from review. Business logic in the dbt staging model is visible in a SQL file, version-controlled, and testable. Business logic in the Python loader is buried in code that runs before dbt, not part of the dbt lineage graph, not tested by dbt tests, and not visible to analysts.
-
-Third, it violates separation of concerns. The loader's job is moving data. The transformer's job is shaping data. When both jobs are in the loader, debugging requires understanding both simultaneously.`,
+The recovery benefit depends on preserving the inputs needed to reproduce a result. If business logic is applied before the retained landing layer, downstream replay will reproduce that prior logic unless the original inputs are also available. Record which component owns each rule, how it is tested, and whether its output is reversible.`,
           },
           {
             q: 'Q4. How does dbt fit into an ELT architecture and what problem does it solve?',
-            a: `dbt (data build tool) is the transformation layer in an ELT architecture. It takes SQL SELECT statements written by data engineers and analysts, runs them against the data warehouse in the correct dependency order, tests the outputs, and generates documentation — all within the warehouse itself.
+            a: `dbt (data build tool) is commonly used as the transformation and project-management layer in an ELT architecture. It compiles and runs model SQL against a configured target in dependency order. The SQL commonly executes in the warehouse, while dbt's commands and project orchestration run in the configured environment. dbt also supports tests and documentation, but these are explicit project capabilities rather than automatic outcomes of writing a model.
 
-The problem dbt solves is the operational mess of ad-hoc SQL transformations. Before dbt, the T in ELT was done with a collection of stored procedures, scheduled SQL scripts, or Python scripts that ran SQL against the warehouse. These were hard to version control (stored procedures are not easily diff-able), had no built-in testing, generated no documentation, and created implicit dependencies that were not tracked anywhere.
+The problem dbt can help solve is the operational mess of disconnected SQL transformations. Teams may otherwise maintain stored procedures, scheduled SQL scripts, or Python scripts that run SQL against a warehouse. Depending on the surrounding tooling, these can be difficult to version, test, document, or connect through explicit dependencies; they are not inherently untestable, but require a deliberate workflow.
 
-dbt addresses all of these. dbt models are plain SQL SELECT statements in text files — they live in git and are diffed, reviewed, and merged like any other code. Dependencies between models are declared using the ref() macro (SELECT * FROM {{ ref('stg_orders') }}) and dbt builds the full dependency graph automatically, running models in the correct order. Schema tests (not_null, unique, accepted_values, relationships) run automatically as part of the dbt build, catching data quality issues before they reach analysts. Documentation is generated from schema.yml files and browsable in a local web server.
+dbt models are commonly SQL files that can live in git and be reviewed like other code. Dependencies declared with ref() form a graph that dbt uses to order selected resources. Generic tests such as not_null, unique, accepted_values, and relationships are defined in project YAML; run dbt test or use dbt build to execute selected tests with models. CI must be configured to run the desired commands and enforce their results. Documentation can be generated from project metadata and served for browsing.
 
-In practical terms: a data engineer writes a SQL file named fct_orders.sql, commits it to git, opens a PR, CI runs dbt compile (SQL is valid) and dbt test (data quality checks pass), the PR is merged, and the CI/CD pipeline runs dbt run --select fct_orders in production. The entire transformation lifecycle is software-engineered, not ad-hoc.`,
+In practical terms: a data engineer writes a model such as fct_orders.sql, commits it to git, and opens a PR. A configured CI workflow might run dbt compile and dbt build against a safe development target with representative data and credentials. After review, a deployment workflow builds the selected production resources under the platform's release and rollback controls. The exact steps depend on the team's dbt version, adapter, CI system, and environment.`,
           },
           {
             q: 'Q5. A data engineer tells you "we should use ETL instead of ELT because ETL is more reliable — data in the warehouse is always clean." Is this correct?',
-            a: `This reasoning confuses the mechanism of data quality enforcement with its effectiveness, and it omits a critical failure mode of ETL.
+            a: `The claim assumes that a warehouse only receives clean data under ETL and that ELT necessarily retains replayable data. Neither is guaranteed by the pattern name. Both ETL and ELT can validate inputs, route bad records, fail a batch, or allow defects through if checks are absent or misconfigured.
 
-The claim that ETL is more reliable because the warehouse only receives clean data is partially true in the narrow sense — if the ETL pipeline succeeds, only transformed data reaches the warehouse. But this reliability is purchased at a cost that the statement does not acknowledge: if a transformation bug exists, the raw data needed to fix it is gone.
+ETL may make a prepared output the first data written to a particular target, but the pipeline can still preserve source extracts elsewhere. ELT may make reprocessing easier if it retains suitable inputs, schema context, and metadata for long enough. A full refresh is not a universal recovery operation: dbt documents it for rebuilding incremental models, and it cannot recover deleted or never-retained source history. Runtime and output-replacement behavior also depend on the model and adapter.
 
-In ELT, a bug in a dbt model is discovered and the fix is: update the SQL, run dbt --full-refresh, and the corrected data replaces the incorrect data within hours. In ETL, a bug in the transformation pipeline means the warehouse has incorrect data that was transformed from raw data that was discarded. To fix it, you must either re-extract from the source (which may be unavailable, rate-limited, or have already changed) or accept that the historical data is wrong.
+Compare reliability across the whole pipeline: validation coverage, quarantine and reject handling, source contracts, idempotency, checkpoints, retention, access control, replay procedures, downstream impact, and recovery objectives. A useful design can combine pre-load checks with a governed replay layer and tested downstream models.
 
-The ETL approach trades reprocessing capability for the appearance of cleanliness. ELT makes data quality explicit and testable: dbt tests on staging models catch the same quality issues the ETL pipeline would catch, but with the raw data still available for reprocessing when bugs slip through.
-
-ELT with good dbt tests is more reliable than ETL with the same quality checks, because it additionally preserves the ability to recover from both known and unknown bugs by reprocessing from raw. The correct response to the data engineer is: both patterns can enforce data quality equally well — but only ELT preserves raw data for reprocessing, which is the more important reliability property over the lifetime of a pipeline.`,
+The better interview answer is not that one pattern is categorically more reliable. Explain which failure modes each design addresses, what evidence is retained for correction, and how the team proves a recovery works. Then choose the pattern that meets the workload's measurable data-quality, governance, performance, cost, and operational requirements.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1065,12 +1131,12 @@ ELT with good dbt tests is more reliable than ETL with the same quality checks, 
 
         {[
           {
-            q: 'Letting a dbt staging model silently drop rows via a WHERE clause or INNER JOIN with no test to catch it',
-            a: 'This lesson\'s Error Library shows exactly this: raw.orders at 48,234 rows and stg_orders at 31,847 rows with no error raised. Part 07\'s "no tests on raw or staging" anti-pattern is the root cause — add a row-count comparison test between raw and staging so a silent drop fails the dbt build instead of quietly reaching Gold.',
+            q: 'Letting a dbt staging model silently drop rows via a WHERE clause or INNER JOIN with no test or reconciliation to catch it',
+            a: 'This lesson\'s Error Library shows a possible discrepancy: raw.orders at 48,234 rows and stg_orders at 31,847 rows. A row-count difference can be intentional—for example, deduplication or a documented filter—so do not apply a universal percentage threshold. Define expected inclusion and exclusion rules, then test or reconcile the relevant keys and counts so an unexpected drop is investigated before data reaches Gold.',
           },
           {
             q: 'Calling a table "raw" when the EL loader already cleaned or filtered it',
-            a: 'Part 07\'s "half-ELT" anti-pattern describes this precisely: if the raw table has already had business logic applied, reprocessing from it after a bug fix still produces wrong results, because the raw table isn\'t actually raw. Verify the raw schema matches the source column-for-column before trusting it as a recovery point.',
+            a: 'Part 07\'s "half-ELT" anti-pattern describes the recovery risk: if the retained table already has business rules applied, replay may reproduce the earlier logic. Compare the landing schema and values with the source contract, record intentionally excluded fields, and preserve original values when recovery requirements depend on them.',
           },
           {
             q: 'Writing one dbt model that extracts, joins five tables, and computes three aggregations',
@@ -1078,7 +1144,7 @@ ELT with good dbt tests is more reliable than ETL with the same quality checks, 
           },
           {
             q: 'Running dbt on a schedule with no dependency check on whether the EL load actually succeeded',
-            a: 'This lesson\'s Error Library shows dbt failing with "relation raw.orders does not exist" after an EL failure went unnoticed. Add dbt source freshness checks or an explicit task dependency (Airflow: dbt task depends on the EL task) so a failed load blocks the dbt run instead of silently transforming stale or missing data.',
+            a: 'This lesson\'s Error Library shows dbt failing with "relation raw.orders does not exist" after an EL failure went unnoticed. Add an explicit task dependency (for example, make the Airflow dbt task depend on the EL task) and configure a source-freshness check in the orchestrator or dbt workflow. Freshness checks do not run or block a job merely because they are defined; schedule the check and make its result a gate.',
           },
           {
             q: 'Treating a migration from ETL to ELT as automatically fixing existing data-quality problems',
@@ -1105,28 +1171,28 @@ ELT with good dbt tests is more reliable than ETL with the same quality checks, 
         {[
           {
             error: `dbt run failed: Compilation Error in model stg_orders — Database error: column "order_amount" does not exist — the source table has "amount" not "order_amount"`,
-            cause: 'The source table column was renamed upstream (in the PostgreSQL source or the raw staging table) but the dbt staging model still references the old column name. In ELT, column renames in the source propagate into dbt models as compilation errors. The error is clear and immediate — no data was incorrectly processed.',
-            fix: 'Update the column reference in the dbt model: amount AS order_amount instead of order_amount. Before deploying, add a source freshness check and a column existence assertion in the source definition. For ongoing protection: add the raw table schema to dbt sources with column definitions so dbt warns when expected columns are missing. Consider whether the source team should send a schema change notification before renaming columns.',
+            cause: 'The source or landing-table column changed, but the model still references the old name. Depending on the adapter and when the SQL is parsed, the failure may appear during compilation, relation inspection, or query execution; not every source schema change produces an immediate dbt compilation error.',
+            fix: 'Update the model to use the actual source field, for example amount AS order_amount. Before deploying, inspect the source relation and add appropriate schema or contract checks in the integration workflow. Source freshness checks measure update timing; they do not by themselves assert that every expected column exists. Coordinate schema-change notices with the source owner when possible.',
           },
           {
             error: `ELT pipeline: raw.orders row count = 48,234 but stg_orders row count = 31,847 — 16,387 rows missing with no error`,
             cause: 'The dbt staging model has a filter that is silently excluding rows. Common culprits: a WHERE clause that excludes rows with NULL in a column that recently started receiving NULLs, an INNER JOIN that drops unmatched rows when a LEFT JOIN was intended, or a QUALIFY/ROW_NUMBER deduplication that is over-aggressive.',
-            fix: 'Add row count tests to dbt that compare staging to raw: a custom generic test that asserts stg_count >= raw_count * 0.95. Run dbt test immediately to surface the discrepancy before it reaches Gold. Audit every WHERE clause and JOIN in the staging model. Replace WHERE col IS NOT NULL with explicit handling: if the column should not be null, add a not_null test and send failures to a DLQ rather than silently filtering. Use LEFT JOIN where applicable and check is_inner_join for missing rows.',
+            fix: 'Reconcile the missing keys and classify each exclusion: intended filter, duplicate resolution, late/deleted record, or defect. Write tests around the documented rule—such as uniqueness, relationships, accepted values, or an approved filter—and alert on unexpected changes. Do not set a generic raw-to-staging percentage threshold unless the source contract justifies it. For required fields, test nullability and choose an explicit quarantine, reject, or fail policy rather than silently filtering rows. Inspect join key coverage and unmatched records with an anti-join or an appropriate relationships test.',
           },
           {
             error: `Informatica ETL job: TRANSFORMATION ERROR row 47,291 — cannot cast "N/A" to DECIMAL — entire job aborted, zero rows loaded`,
-            cause: 'Classic ETL all-or-nothing failure. A single invalid value in one row caused the entire transformation job to abort, loading zero rows into the destination. In ETL pipelines that do not have row-level error handling, one bad record brings down the entire batch.',
-            fix: 'For Informatica (and similar ETL tools): configure the transformation to route invalid rows to a reject file rather than aborting the job. Set the error threshold to allow a percentage of failures before aborting. For Python ETL: add row-level try/except that sends bad rows to a DLQ and continues processing. For ELT (if migrating): this failure mode largely disappears — raw data is loaded with the bad value as a string, and the dbt staging model uses TRY_CAST or equivalent to handle invalid values gracefully.',
+            cause: 'This job is configured to fail the batch when a cast error occurs. Some ETL systems and workflows can instead route invalid rows, continue within a configured threshold, or fail only a partition; failure behavior depends on the tool and job settings.',
+            fix: 'For Informatica and similar tools, choose an explicit reject or error-handling policy and verify it with a test row. For Python ETL, catch and route record-level failures only when continuing is safe; otherwise fail the batch and preserve the input for replay. For ELT, retain the original value where permitted and use the target warehouse\'s safe-cast behavior in a tested staging model. A bad record does not automatically become harmless just because it was loaded as text.',
           },
           {
             error: `dbt Cloud scheduled run failed: Runtime Error — relation "raw.orders" does not exist — tables in the raw schema were dropped during a warehouse maintenance window`,
             cause: 'The EL pipeline that populates the raw schema failed or was not run, and the dbt transformation ran against an empty raw schema. In ELT, dbt depends on the raw tables being present and populated. If the upstream EL step fails, dbt has nothing to transform.',
-            fix: 'Add explicit dependency management between the EL pipeline and dbt runs. In Airflow: make the dbt task depend on the EL extraction task — if EL fails, dbt does not run. In dbt Cloud: use dbt\'s source freshness checks to verify raw tables were updated recently before running: dbt source freshness will fail if raw.orders was not updated within the configured freshness threshold, preventing the dbt run from executing on stale or missing data.',
+            fix: 'Add explicit dependency management between the EL pipeline and dbt runs. In Airflow, make the dbt task depend on the successful EL extraction task. Configure and schedule a source-freshness check (or an equivalent source-specific validation) and make its result a gate before transformation; defining a freshness threshold alone does not schedule a check. Also verify that the relation exists and contains the expected load, since freshness is not a row-count or completeness guarantee.',
           },
           {
             error: `After migrating from ETL to ELT, a data quality issue was found that existed in the ETL pipeline for 6 months — the ETL had silently been incorrectly computing a metric with no tests to catch it`,
             cause: 'The ETL pipeline had no automated tests on transformation outputs. The incorrect computation passed through the ETL transformation, loaded into the warehouse, and was used in reports for 6 months. This is the classic ETL reliability risk: a bug in the transformation layer silently corrupts the warehouse, and without tests, nobody knows.',
-            fix: 'This is not an error to fix — it is a lesson. The resolution for the historical data: in an ELT architecture, fix the dbt model and run dbt --full-refresh to reprocess from preserved raw data. In the old ETL architecture: re-extract 6 months of data from PostgreSQL (8 hours) and reprocess. Going forward: add tests at every dbt layer. The migration to ELT does not automatically fix bad data quality practices — you must also add tests to the dbt models as part of the migration.',
+            fix: 'First establish whether source-faithful inputs, transformation versions, and required metadata still exist. If they do, correct the model and plan a bounded rebuild; dbt --full-refresh rebuilds selected incremental models and does not restore missing history. If inputs are unavailable, negotiate a source re-extract or document the unrecoverable period. The stated six-month and eight-hour figures are scenario details, not general guarantees. Add tests that encode the metric owner\'s rules and run them in the migration workflow.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1180,17 +1246,73 @@ Publish consumer mart            Serving layer; apply least-privilege access`}</
         <p>Continue with <a href="/learn/dbt">dbt transformations and testing</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginBottom: 48 }}>
+        <SectionTag text="// Sources and Further Reading" />
+        <SectionTitle>Verify Product Behavior and Current Pricing</SectionTitle>
+        <Para>
+          Pricing, product capabilities, and compliance rules change. These official
+          references support the command, cost-component, connector-pricing, and
+          pseudonymization guidance in this lesson. The ICO link describes UK
+          guidance; apply the law and contractual requirements relevant to your
+          organization and data.
+        </Para>
+        <ul style={{ color: 'var(--text)', fontSize: 14, lineHeight: 1.9, paddingLeft: 24 }}>
+          <li>
+            <a href="https://aws.amazon.com/s3/pricing/" target="_blank" rel="noreferrer">
+              Amazon S3 pricing
+            </a>
+            {' '}— storage-class rates and other cost components such as requests,
+            retrieval, transfer, replication, and management.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/reference/commands/run" target="_blank" rel="noreferrer">
+              dbt run
+            </a>
+            {' '}— model execution and the scope of <code>--full-refresh</code>.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/reference/commands/build" target="_blank" rel="noreferrer">
+              dbt build
+            </a>
+            {' '}— running selected models, tests, snapshots, and seeds in DAG order.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/reference/resource-properties/data-tests" target="_blank" rel="noreferrer">
+              dbt data tests
+            </a>
+            {' '}— built-in generic tests and version-aware test argument syntax.
+          </li>
+          <li>
+            <a href="https://www.fivetran.com/pricing" target="_blank" rel="noreferrer">
+              Fivetran pricing
+            </a>
+            {' '}and{' '}
+            <a href="https://airbyte.com/pricing" target="_blank" rel="noreferrer">
+              Airbyte pricing
+            </a>
+            {' '}— check current plan, deployment, and usage costs before selection.
+          </li>
+          <li>
+            <a href="https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/data-sharing/anonymisation/pseudonymisation" target="_blank" rel="noreferrer">
+              UK Information Commissioner&apos;s Office: Pseudonymisation
+            </a>
+            {' '}— pseudonymization can reduce risk but does not by itself make
+            personal data anonymous.
+          </li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'ETL transforms before loading — raw data is processed in a separate engine and only clean data reaches the destination. ELT loads raw data first and transforms inside the destination using SQL. The letters describe where transformation happens, which determines tool choice, raw data preservation, and reprocessing capability.',
-        'ETL dominated for 30 years because warehouse storage was expensive ($5,000–$50,000/TB). You could not afford to store raw data, so it had to be cleaned before entering. Cloud storage ($23/TB on S3) and cloud warehouses (cheap on-demand SQL compute) eliminated this constraint, making ELT economically rational.',
-        'ELT\'s defining advantage is raw data preservation. In ELT, the raw staging layer always contains the original source data. When a transformation bug is discovered months later, fix the dbt model and run --full-refresh. In ETL, if raw data was discarded, historical correction requires re-extraction from the source, which may be unavailable.',
-        'ETL is still the right choice when: raw data contains PII that must be masked before touching any analytical system, transformations require Python or ML capabilities unavailable in SQL, or the destination has strict schema requirements that prevent landing raw data.',
-        'dbt is the standard transformation layer in ELT. SQL SELECT statements in text files, version-controlled in git, with built-in testing (not_null, unique, accepted_values, relationships) and auto-generated documentation. dbt test runs in CI on every PR, catching data quality issues before they reach production.',
-        'The modern pattern is ELT by default with targeted ETL exceptions. Most logic lives in dbt SQL models. Python ETL is used only for PII masking, ML inference, and complex transformations unavailable in SQL. This is not a binary choice — mature platforms use both.',
-        'The staging layer in ELT must contain near-raw source data. Never apply business logic in the EL loader. Business logic belongs in dbt models where it is visible, version-controlled, tested, and independent of the loading mechanism. Applying business logic in the loader makes reprocessing from raw ineffective.',
-        'Fivetran and Airbyte are managed EL tools that pre-build connectors to hundreds of SaaS sources. Use them for standard sources (Salesforce, Stripe, Google Analytics) to save engineering time. Build custom Python EL for proprietary APIs, internal databases, and sources with unusual authentication or pagination.',
-        'The four ELT anti-patterns to avoid: transforming in the EL layer (secretly doing ETL), not preserving raw data (staging layer is already Silver), monolithic dbt models (one 300-line file doing everything), and no tests on raw or staging models (bugs propagate silently to Gold).',
-        'When comparing ETL vs ELT for reliability: both can enforce data quality equally well with the same checks. But ELT additionally preserves the ability to recover from both known and unknown bugs by reprocessing from raw. Over the lifetime of a pipeline — typically years — this reprocessing capability is the more important reliability property.',
+        'ETL transforms before writing its prepared output to the target; ELT loads into an approved destination layer before downstream transformation. These terms describe transformation placement, not whether every source field is copied, whether an archive exists, or how long data is retained.',
+        'ETL was shaped by multiple historical pressures, including capacity planning, licensing, schema control, and operational constraints. Comparing an appliance purchase estimate with a monthly object-storage rate is not apples to apples. Current object-storage and warehouse costs depend on region, service tier, workload, requests, retrieval, transfer, compute, and governance.',
+        'ELT can make replay easier when the required source-faithful inputs, schema context, and metadata are retained and accessible. A dbt full refresh rebuilds selected incremental models; it cannot restore data that was never retained or has been deleted, and its runtime and cost depend on the workload.',
+        'Choose a sensitive-data boundary from policy, contracts, risk, and applicable law. Exclude or transform fields before a destination when required, or use a separately governed landing environment. Hashing or masking alone does not prove data is anonymous or compliant.',
+        'dbt manages model dependencies and can run configured data tests and generate documentation. A plain dbt run executes models, not tests. Use dbt test or dbt build as appropriate, and configure CI/CD explicitly if checks must gate a pull request or deployment.',
+        'There is no universal rule that ELT should be the default for every source. Consider ELT when the destination and controls fit; use ETL or a hybrid path when governance, processing, latency, format, recovery, or measured cost makes it a better fit.',
+        'Define source fidelity and replay requirements for the landing layer. Preserve permitted inputs needed for recovery, document intentional transformations and exclusions, and avoid both undocumented loader-side business rules and indefinite collection of every source field.',
+        'Managed connector platforms can reduce custom integration work, but connector support, deletion behavior, schema handling, deployment choices, pricing, and support vary. Verify the current connector contract and test replay and failure behavior for your exact source.',
+        'Important failure modes include undocumented transformation in the loader, a landing table that cannot support the promised recovery, monolithic models, and missing checks or reconciliations. Apply tests based on source contracts and business rules rather than arbitrary universal thresholds.',
+        'Neither ETL nor ELT is categorically more reliable. Compare validation, quarantine, idempotency, source history, retention, replay, access, downstream impact, and recovery objectives. Verify the chosen recovery procedure with representative data before relying on it.',
       ]} />
 
 
