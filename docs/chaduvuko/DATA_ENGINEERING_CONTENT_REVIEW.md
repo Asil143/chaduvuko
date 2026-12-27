@@ -66,6 +66,12 @@ The descriptions below identify concrete teaching additions and the issues exami
 | 46 | [system-design-de](../../content/data-engineering/system-design-de.tsx) | Add integrated end-to-end capstone, capacity calculations, deliverables and acceptance/failure/recovery criteria. |
 | 47 | [de-interview-questions](../../content/data-engineering/de-interview-questions.tsx) | Add evidence-based interview assessment, correction of memorized absolutes and graded design drill tied to capstone. |
 
+## Follow-up review after the original 47-module baseline
+
+| Course module | Source | Focus of review |
+| --- | --- | --- |
+| 36 | [nosql-stores-data-engineers](../../content/data-engineering/nosql-stores-data-engineers.tsx) | Completed: preserved and expanded the existing lesson; added product-scoped transaction/consistency, TTL, partition-key, and analytics CDC details for MongoDB, DynamoDB, Cassandra, and Bigtable; added a Cassandra key example and partition-sizing exercise; included official references and aligned navigation, quick-answer, and review-date metadata. |
+
 ## Reproducible verification
 
 Run `npm run validate:de`.

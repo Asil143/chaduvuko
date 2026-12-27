@@ -871,6 +871,32 @@ yesterday = (spark.read.format("delta")
     },
   },
 
+  [`${E}/nosql-stores-data-engineers`]: {
+    answer: 'NoSQL includes different, sometimes overlapping data models. Choose by access pattern and correctness needs; keys, consistency, transaction scope, TTL, and CDC behavior are product-specific.',
+    points: [
+      'Document stores can suit bounded aggregates; key-value stores exact-key lookups; wide-column systems partition-first queries.',
+      'Do not transfer key terminology or consistency claims between MongoDB, DynamoDB, Cassandra, and Bigtable.',
+      'Analytics extraction needs a safe snapshot/CDC boundary, durable progress, idempotent replay, delete handling, and retention.',
+    ],
+    example: {
+      label: 'A Cassandra-style partition-first primary key',
+      lang: 'text',
+      code: 'PRIMARY KEY ((region, event_date), event_time, order_id, event_id)',
+      static: true,
+    },
+    check: {
+      question: 'When is an expired DynamoDB TTL item guaranteed to be physically absent?',
+      options: [
+        'At the exact expiration timestamp',
+        'Within one second',
+        'After asynchronous background deletion; filter it if it must be unusable immediately',
+        'Only after a manual table scan',
+      ],
+      answer: 2,
+      explanation: 'TTL cleanup is asynchronous. An expired item may still be returned before deletion, so enforce application validity separately when timing matters.',
+    },
+  },
+
   [`${E}/data-modelling`]: {
     answer: 'Dimensional modelling splits analytics data into fact tables (numeric measurements of business events at a declared grain) and dimension tables (the who, what, where and when that describe them). A star schema joins one fact table directly to its dimensions.',
     points: [
