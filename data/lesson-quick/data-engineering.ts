@@ -636,11 +636,11 @@ print("loaded ids", sorted(destination), "| next checkpoint", next_watermark)
   },
 
   [`${E}/batch-pipeline-from-scratch`]: {
-    answer: 'A production batch pipeline is a set of single-purpose steps: load and validate config, read a checkpoint, extract in chunks, validate rows, transform, upsert into the destination, then save the checkpoint, with logging and metrics throughout.',
+    answer: 'Validate config, read the checkpoint, extract chunks, validate and transform, merge accepted rows, quarantine rejects, then checkpoint only after both writes succeed. Atomic replacement protects the local file, not a distributed Snowflake transaction. Replays need idempotent destination keys; DLQ consumers should deduplicate source keys. Timestamp overlap covers only measured lateness.',
     points: [
-      'Fail at startup when configuration is missing.',
-      'Save the checkpoint only after the write succeeds.',
-      'Write checkpoints atomically: write a temp file, then rename it.',
+      'Fail at startup on missing configuration; advance only after destination merges and DLQ appends succeed.',
+      'Use same-filesystem atomic checkpoint replacement; use CDC or reconciliation when timestamp lateness is not bounded.',
+      'Reject duplicate source keys before MERGE and measure rejected rows against all extracted rows, including all-invalid batches.',
     ],
     example: {
       label: 'An atomic checkpoint: write, then rename',

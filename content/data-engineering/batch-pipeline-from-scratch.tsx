@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Building a Batch Pipeline From Scratch — Data Engineering | Chaduvuko',
   description:
-    'Build a complete, production-grade batch pipeline from zero — requirements to deployment. Schema validation, chunked extraction, transformation logic, upserts, observability, testing, and scheduling.',
+    'Design a robust incremental batch pipeline, with a runnable local SQLite lab and deployment-specific PostgreSQL, Snowflake, and Airflow patterns.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -138,10 +138,19 @@ export default function BatchPipelineFromScratchModule() {
         </Para>
 
         <Para>
-          By the end of this lesson you will have a complete, deployable pipeline
+          By the end of this lesson you will understand a complete pipeline design
           with chunked extraction, schema validation, row-level error handling, upsert
-          loading, structured observability, a test suite, and a cron/Airflow schedule.
-          Every component is explained — not just shown.
+          loading, structured observability, tests, and Airflow scheduling. The local
+          SQLite lab runs without cloud services; the PostgreSQL, Snowflake, and
+          Airflow sections are integration patterns that need environment-specific
+          dependencies, configuration, and staging validation. Cron is an alternative
+          scheduler, not a second implementation in this lesson.
+        </Para>
+
+        <Para>
+          FreshCart, its order data, row counts, timings, alert thresholds, and
+          performance figures are illustrative teaching examples. They are not live
+          telemetry from a real company or a benchmark of a provisioned platform.
         </Para>
 
         <HighlightBox>
@@ -158,7 +167,7 @@ export default function BatchPipelineFromScratchModule() {
               { label: 'Schedule', value: 'Every 15 minutes via Airflow', color: '#f97316' },
               { label: 'Destination', value: 'Snowflake — silver.orders table', color: '#00add4' },
               { label: 'Load mode', value: 'Upsert — MERGE (order_id) WHEN MATCHED THEN UPDATE', color: '#00e676' },
-              { label: 'SLA', value: 'Data no older than 20 minutes at all times', color: '#facc15' },
+              { label: 'Freshness objective', value: 'Data no older than 20 minutes', color: '#facc15' },
             ].map((item) => (
               <div key={item.label} style={{
                 borderLeft: `3px solid ${item.color}`,
@@ -222,10 +231,13 @@ export default function BatchPipelineFromScratchModule() {
           cryptic attribute error.
         </Para>
 
-        <CodeBox label="pipeline/config.py — validated configuration from environment">{`from pydantic_settings import BaseSettings
+        <CodeBox label="pipeline/config.py — validated configuration from environment">{`from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator
 from typing import Literal
 from pathlib import Path
+import re
+
+IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 
 
 class PipelineConfig(BaseSettings):
@@ -238,15 +250,15 @@ class PipelineConfig(BaseSettings):
     source_table:  str = Field(default='orders')
 
     # ── Destination ────────────────────────────────────────────────────────────
-    dest_db_url:    str = Field(..., description='Snowflake connection string')
+    dest_connection_name: str = Field(..., description='Name of an out-of-band Snowflake connection profile')
     dest_schema:    str = Field(default='silver')
     dest_table:     str = Field(default='orders')
 
     # ── Extraction ─────────────────────────────────────────────────────────────
     batch_size:          int = Field(default=50_000,  ge=1_000, le=500_000)
     overlap_minutes:     int = Field(default=5,       ge=0,     le=60)
-    # overlap_minutes: extend the lower bound back by this many minutes
-    # to catch rows that arrive late in the source due to clock skew.
+    # overlap_minutes: extend the lower bound back by this many minutes.
+    # This is a bounded-lateness assumption, not a lossless change cursor.
 
     # ── Checkpoint / DLQ / Observability ──────────────────────────────────────
     checkpoint_dir:     Path = Field(default=Path('/data/checkpoints'))
@@ -258,11 +270,11 @@ class PipelineConfig(BaseSettings):
     @field_validator('source_db_url')
     @classmethod
     def must_not_be_primary(cls, v: str) -> str:
-        # Guard against accidentally connecting to the primary
+        # A naming heuristic only; it cannot prove which server this URL reaches.
         if 'primary' in v.lower() and 'replica' not in v.lower():
             raise ValueError(
-                'source_db_url appears to point to a primary. '
-                'Connect to a read replica to protect production performance.'
+                'source_db_url appears to point to a primary. Verify the endpoint '
+                'and use a database role that is read-only.'
             )
         return v
 
@@ -272,14 +284,40 @@ class PipelineConfig(BaseSettings):
         v.mkdir(parents=True, exist_ok=True)
         return v
 
-    class Config:
-        env_prefix = 'ORDERS_PIPELINE_'
-        # ORDERS_PIPELINE_SOURCE_DB_URL=postgresql://...
-        # ORDERS_PIPELINE_DEST_DB_URL=snowflake://...
-        # ORDERS_PIPELINE_BATCH_SIZE=100000
+    @field_validator('source_schema', 'source_table', 'dest_schema', 'dest_table')
+    @classmethod
+    def require_simple_identifier(cls, v: str) -> str:
+        # These values are interpolated into SQL, not passed as bind parameters.
+        if not IDENTIFIER_RE.fullmatch(v):
+            raise ValueError('Use a simple unquoted SQL identifier')
+        return v
+
+    @field_validator('pipeline_run_table')
+    @classmethod
+    def require_qualified_run_table(cls, v: str) -> str:
+        parts = v.split('.')
+        if len(parts) != 2 or any(not IDENTIFIER_RE.fullmatch(p) for p in parts):
+            raise ValueError('Use schema.table with simple unquoted identifiers')
+        return v
+
+    model_config = SettingsConfigDict(env_prefix='ORDERS_PIPELINE_')
+    # Examples: ORDERS_PIPELINE_SOURCE_DB_URL=postgresql://...
+    #           ORDERS_PIPELINE_DEST_CONNECTION_NAME=orders_pipeline
+    #           ORDERS_PIPELINE_BATCH_SIZE=100000
 
 
 config = PipelineConfig()   # singleton — imported by every pipeline module`}</CodeBox>
+
+        <Callout type="info">
+          The source URL check above is only a typo-catching heuristic; names such
+          as <code>primary</code> or <code>replica</code> do not establish server
+          identity or permissions. Verify the endpoint and enforce read-only access
+          with the database role. For Snowflake, define the named connection profile
+          (for example, <code>orders_pipeline</code>) in the deployment&rsquo;s
+          <code>connections.toml</code>; keep credentials outside source control.
+          This Pydantic example uses the Pydantic Settings v2
+          <code>SettingsConfigDict</code> API.
+        </Callout>
 
         <Output>{`$ python -m pipeline.main --date 2026-08-20
 pydantic_core._pydantic_core.ValidationError: 1 validation error for PipelineConfig
@@ -303,7 +341,7 @@ source_db_url
       {/* ── Part 03 — Checkpoint ─────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 03 — Checkpoint" />
-        <SectionTitle>Checkpoint — Atomic, Crash-Safe Watermark Persistence</SectionTitle>
+        <SectionTitle>Checkpoint — Atomic Watermark Replacement and Recovery</SectionTitle>
 
         <Para>
           The checkpoint is the pipeline&rsquo;s memory of where it left off. It must
@@ -312,6 +350,14 @@ source_db_url
           It must be read defensively. A new deployment needs an approved bootstrap
           boundary. A corrupt checkpoint should fail visibly for controlled recovery,
           rather than silently triggering an unbounded historical reload.
+          This local file is not transactionally coupled to Snowflake: destination
+          writes must be replay-safe, and the checkpoint directory must be persistent
+          across worker restarts. Atomic replacement protects the file from a partial
+          write on the same filesystem; it does not make the remote load and file
+          update one distributed transaction. The example flushes and syncs the
+          temporary file before replacement; deployments that require guarantees
+          across sudden power loss must also validate directory-sync and filesystem
+          semantics for their operating system and storage.
         </Para>
 
         <SubSubTitle>Loading the watermark — defensively</SubSubTitle>
@@ -319,6 +365,7 @@ source_db_url
         <CodeBox label="pipeline/checkpoint.py — reading the watermark">{`import json
 import os
 import logging
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -332,9 +379,11 @@ def load_watermark() -> datetime:
     """Load the watermark from the last successful run.
     A missing file requires explicit bootstrap; corruption fails visibly."""
     if not CHECKPOINT_FILE.exists():
-        bootstrap = os.environ.get("PIPELINE_BOOTSTRAP_FROM")
+        bootstrap = os.environ.get("ORDERS_PIPELINE_BOOTSTRAP_FROM")
         if not bootstrap:
-            raise RuntimeError("Approve a bootstrap boundary via PIPELINE_BOOTSTRAP_FROM")
+            raise RuntimeError(
+                "Approve a bootstrap boundary via ORDERS_PIPELINE_BOOTSTRAP_FROM"
+            )
         default = datetime.fromisoformat(bootstrap.replace("Z", "+00:00"))
         if default.tzinfo is None:
             raise ValueError("Bootstrap boundary requires a timezone")
@@ -349,14 +398,22 @@ def load_watermark() -> datetime:
         log.info('Loaded watermark: %s', wm.isoformat())
         return wm
     except (json.JSONDecodeError, KeyError, ValueError) as e:
-        # Preserve the file as evidence; do not silently reset progress.
         log.error('Invalid checkpoint: %s', str(e))
-        raise RuntimeError("Checkpoint recovery requires review") from e`}</CodeBox>
+        try:
+            _archive_corrupt_checkpoint()
+        except OSError as archive_error:
+            raise RuntimeError(
+                "Corrupt checkpoint could not be archived; recovery requires review"
+            ) from archive_error
+        raise RuntimeError(
+            "Corrupt checkpoint archived; recovery requires review"
+        ) from e`}</CodeBox>
 
         <Output>{`INFO Loaded watermark: 2026-08-20T02:45:00+00:00
 # on a fresh deploy with no checkpoint file yet:
 INFO No checkpoint found — approved bootstrap: 2020-01-01T00:00:00+00:00
-# Set PIPELINE_BOOTSTRAP_FROM only after verifying source history and source-load limits.`}</Output>
+# Set ORDERS_PIPELINE_BOOTSTRAP_FROM only after verifying source history,
+# replica lag, and source-load limits.`}</Output>
 
         <SubSubTitle>Saving the watermark — atomically, and archiving corruption</SubSubTitle>
 
@@ -368,23 +425,40 @@ INFO No checkpoint found — approved bootstrap: 2020-01-01T00:00:00+00:00
         'saved_at':  datetime.now(timezone.utc).isoformat(),
         'pipeline':  'orders_incremental',
     }
-    tmp = CHECKPOINT_FILE.with_suffix('.tmp')
-    tmp.write_text(json.dumps(payload, indent=2))
-    tmp.rename(CHECKPOINT_FILE)   # atomic on POSIX; near-atomic on Windows
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=CHECKPOINT_FILE.parent,
+            prefix=f'{CHECKPOINT_FILE.name}.',
+            suffix='.tmp',
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            json.dump(payload, tmp_file, indent=2)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        # The temp file is in the same directory/filesystem; replace is
+        # supported when the destination already exists on POSIX and Windows.
+        os.replace(tmp_path, CHECKPOINT_FILE)
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
     log.info('Checkpoint saved: %s', watermark.isoformat())
 
 
 def _archive_corrupt_checkpoint() -> None:
     """Move a corrupt checkpoint to a dated archive rather than deleting it."""
-    stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')
     archive_path = CHECKPOINT_FILE.with_suffix(f'.corrupt.{stamp}')
     CHECKPOINT_FILE.rename(archive_path)
     log.warning('Archived corrupt checkpoint to: %s', str(archive_path))`}</CodeBox>
 
         <Output>{`INFO Checkpoint saved: 2026-08-20T03:00:12+00:00
-# if the process is killed between tmp.write_text() and tmp.rename():
-# CHECKPOINT_FILE still contains the PREVIOUS valid watermark —
-# the half-written .tmp file is simply ignored on the next run`}</Output>
+# if the process is killed before os.replace():
+# CHECKPOINT_FILE still contains the PREVIOUS valid watermark.
+# A uniquely named temp file may remain and can be cleaned up after review.`}</Output>
       </section>
 
       <Divider />
@@ -401,6 +475,21 @@ def _archive_corrupt_checkpoint() -> None:
           a single run might need to process 40,000 rows. The extraction layer
           must handle both cases without blowing memory or holding long-lived
           database connections.
+        </Para>
+
+        <Para>
+          Those row counts are illustrative. Because this example reads a replica
+          and filters on an application-maintained <code>updated_at</code>, a
+          five-minute overlap is safe only if replica visibility delay and source
+          timestamp lateness stay within that bound. Monitor replica replay lag and
+          validate the bound from source behavior; a timestamp watermark cannot
+          guarantee capture of arbitrarily late or backdated updates. Use a source
+          change log/CDC or periodic reconciliation when the bound is not reliable.
+          This example leaves the checkpoint unchanged after an empty extraction;
+          that preserves a wider catch-up window but means long idle periods can
+          make later queries scan more history. Advancing on an empty result can
+          reduce rescans only when the same lateness and replica-lag bound is
+          trustworthy.
         </Para>
 
         <SubSubTitle>Reading the clock from the source, never the pipeline server</SubSubTitle>
@@ -431,6 +520,8 @@ EXTRACT_SQL = f"""
     WHERE updated_at > %s AND updated_at <= %s
     ORDER BY updated_at ASC, order_id ASC
 """
+# Schema/table identifiers are validated deployment settings above; placeholders
+# are used for values. Never build identifiers from request or row data.
 
 
 def get_source_now(conn) -> datetime:
@@ -514,14 +605,17 @@ INFO Extraction complete: 1 batches, 1,842 rows`}</Output>
           Validation runs on every row before transformation. Invalid rows go
           to the Dead Letter Queue — a file where they can be inspected, fixed,
           and reprocessed — rather than crashing the pipeline or silently
-          corrupting the destination. The validation logic is a pure function
-          with no I/O: easy to unit test exhaustively.
+          corrupting the destination. The row-level validation function is pure
+          and easy to unit test; the batch adapter performs the DLQ I/O. Expected
+          rule failures are quarantined, while unexpected exceptions or DLQ write
+          failures stop the run before checkpoint advancement.
         </Para>
 
         <SubSubTitle>The row-level validation function</SubSubTitle>
 
         <CodeBox label="pipeline/validate.py — validate_row()">{`import json
 import logging
+import os
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
@@ -557,15 +651,30 @@ def validate_row(raw: dict) -> ValidationResult:
         return ValidationResult(False, None, f'null_order_amount for order {raw["order_id"]}')
     try:
         amount = Decimal(str(raw_amount))
-    except InvalidOperation:
+    except (InvalidOperation, ValueError, TypeError):
         return ValidationResult(False, None,
             f'non_numeric_order_amount: {raw_amount!r} for order {raw["order_id"]}')
+    if not amount.is_finite():
+        return ValidationResult(False, None,
+            f'non_finite_order_amount for order {raw["order_id"]}')
     if amount < 0:
         return ValidationResult(False, None,
             f'negative_order_amount: {amount} for order {raw["order_id"]}')
     if amount > Decimal('500000'):
         return ValidationResult(False, None,
             f'suspiciously_large_amount: {amount} for order {raw["order_id"]}')
+
+    raw_fee = raw.get('delivery_fee')
+    raw_discount = raw.get('discount_amount')
+    try:
+        delivery_fee = Decimal(str(0 if raw_fee is None else raw_fee))
+        discount_amount = Decimal(str(0 if raw_discount is None else raw_discount))
+    except (InvalidOperation, ValueError, TypeError):
+        return ValidationResult(False, None,
+            f'invalid_delivery_or_discount_amount for order {raw["order_id"]}')
+    if not delivery_fee.is_finite() or not discount_amount.is_finite():
+        return ValidationResult(False, None,
+            f'non_finite_delivery_or_discount_amount for order {raw["order_id"]}')
 
     raw_status = raw.get('status', '')
     status = str(raw_status).lower().strip() if raw_status else ''
@@ -603,8 +712,8 @@ def validate_row(raw: dict) -> ValidationResult:
         # (See Part 07: the destination column is NUMBER(10,2), not FLOAT,
         # specifically so this precision survives into Snowflake.)
         'order_amount':        amount,
-        'delivery_fee':        Decimal(str(raw.get('delivery_fee') or 0)),
-        'discount_amount':     Decimal(str(raw.get('discount_amount') or 0)),
+        'delivery_fee':        delivery_fee,
+        'discount_amount':     discount_amount,
         'status':              status,
         'payment_method':      norm_method,
         'payment_status':      (raw.get('payment_status') or '').lower() or None,
@@ -638,13 +747,22 @@ class DLQWriter:
         self._count = 0
 
     def write(self, raw_row: dict, error: str) -> None:
-        with open(self.path, 'a') as f:
-            f.write(json.dumps({
-                'error':       error,
-                'row':         {k: str(v) for k, v in raw_row.items()},
-                'rejected_at': datetime.now(timezone.utc).isoformat(),
-            }) + '\\n')
-        self._count += 1
+        self.write_many([(raw_row, error)])
+
+    def write_many(self, rejected_rows: list[tuple[dict, str]]) -> None:
+        """Append and sync one batch before its checkpoint can advance."""
+        if not rejected_rows:
+            return
+        with open(self.path, 'a', encoding='utf-8') as f:
+            for raw_row, error in rejected_rows:
+                f.write(json.dumps({
+                    'error':       error,
+                    'row':         {k: str(v) for k, v in raw_row.items()},
+                    'rejected_at': datetime.now(timezone.utc).isoformat(),
+                }) + '\\n')
+            f.flush()
+            os.fsync(f.fileno())
+        self._count += len(rejected_rows)
 
     @property
     def count(self) -> int:
@@ -652,20 +770,24 @@ class DLQWriter:
 
 
 def validate_batch(raw_rows: list[dict], dlq: DLQWriter) -> list[dict]:
-    """Validate a batch. Returns only valid rows. Writes invalid rows to the DLQ.
-    Never raises — every error is handled per-row."""
+    """Return valid rows and append rejected rows before returning.
+    Validation failures are row-level; DLQ I/O failures propagate to stop the run."""
     valid_rows = []
+    rejected_rows = []
     for raw in raw_rows:
         result = validate_row(raw)
         if result.is_valid:
             valid_rows.append(result.row)
         else:
-            dlq.write(raw, result.error)
+            rejected_rows.append((raw, result.error))
 
-    rejection_rate = 1 - len(valid_rows) / max(len(raw_rows), 1)
+    dlq.write_many(rejected_rows)
+
+    rejected_in_batch = len(raw_rows) - len(valid_rows)
+    rejection_rate = rejected_in_batch / max(len(raw_rows), 1)
     if rejection_rate > 0.05:
         log.warning('High rejection rate: %.1f%% (%d of %d rows rejected)',
-                     rejection_rate * 100, dlq.count, len(raw_rows))
+                     rejection_rate * 100, rejected_in_batch, len(raw_rows))
 
     return valid_rows`}</CodeBox>
 
@@ -787,6 +909,7 @@ def project_to_dest_schema(row: dict) -> dict:
         <SubSubTitle>Staging and merging</SubSubTitle>
 
         <CodeBox label="pipeline/load.py — the MERGE and the upsert function">{`import logging
+import re
 import snowflake.connector
 from snowflake.connector.pandas_tools import write_pandas
 import pandas as pd
@@ -796,55 +919,85 @@ from .transform import DEST_COLUMNS
 
 log = logging.getLogger(__name__)
 
-MERGE_SQL = f"""
-MERGE INTO {config.dest_schema}.{config.dest_table} AS target
-USING (SELECT * FROM {config.dest_schema}.orders_staging) AS source
-ON target.order_id = source.order_id
-WHEN MATCHED AND target.updated_at < source.updated_at THEN UPDATE SET
-    {', '.join(f'{col} = source.{col}' for col in DEST_COLUMNS if col != 'order_id')}
-WHEN NOT MATCHED THEN
-    INSERT ({', '.join(DEST_COLUMNS)})
-    VALUES ({', '.join(f'source.{col}' for col in DEST_COLUMNS)});
-"""
-
-
-def upsert_batch(rows: list[dict], conn) -> int:
-    """Upsert via staging table merge — 10-100× faster than row-by-row upserts."""
+def upsert_batch(rows: list[dict], conn, run_id: str) -> int:
+    """Upsert one batch; return target rows actually inserted or updated."""
     if not rows:
         return 0
 
     df = pd.DataFrame(rows, columns=DEST_COLUMNS)
+    if df['order_id'].duplicated().any():
+        raise ValueError('MERGE input must contain at most one row per order_id')
 
-    success, nchunks, nrows, output = write_pandas(
-        conn=conn, df=df, table_name='orders_staging', schema=config.dest_schema,
-        overwrite=True, auto_create_table=True,
-        quote_identifiers=False,  # unquoted Snowflake SQL resolves these names as uppercase
-        use_logical_type=True,   # required for the Decimal money columns to land as NUMBER, not FLOAT
-    )
-    if not success:
-        raise RuntimeError(f'write_pandas failed: {output}')
-    log.info('Staged %d rows in %d chunks', nrows, nchunks)
+    # A per-run name prevents concurrent invocations from overwriting one
+    # shared staging table. run_id is generated from uuid.uuid4() by PipelineRun.
+    if not re.fullmatch(r'[0-9a-fA-F-]{36}', run_id):
+        raise ValueError('run_id must be a UUID')
+    stage_table = f'orders_staging_{run_id.replace("-", "_")}'
+    merge_sql = f"""
+    MERGE INTO {config.dest_schema}.{config.dest_table} AS target
+    USING (SELECT * FROM {config.dest_schema}.{stage_table}) AS source
+    ON target.order_id = source.order_id
+    WHEN MATCHED AND target.updated_at < source.updated_at THEN UPDATE SET
+        {', '.join(f'{col} = source.{col}' for col in DEST_COLUMNS if col != 'order_id')}
+    WHEN NOT MATCHED THEN
+        INSERT ({', '.join(DEST_COLUMNS)})
+        VALUES ({', '.join(f'source.{col}' for col in DEST_COLUMNS)});
+    """
 
+    try:
+        success, nchunks, nrows, output = write_pandas(
+            conn=conn, df=df, table_name=stage_table, schema=config.dest_schema,
+            overwrite=True, auto_create_table=True,
+            quote_identifiers=False,  # unquoted Snowflake SQL resolves names as uppercase
+            use_logical_type=True,   # interpret Parquet logical types; verify the staged schema
+        )
+        if not success:
+            raise RuntimeError(f'write_pandas failed: {output}')
+        log.info('Staged %d rows in %d chunks', nrows, nchunks)
+
+        with conn.cursor() as cur:
+            cur.execute(merge_sql)
+            result = cur.fetchone()
+            rows_inserted = result[0] if result else 0
+            rows_updated = result[1] if result and len(result) > 1 else 0
+        log.info('Merge complete: %d inserted, %d updated', rows_inserted, rows_updated)
+    except Exception:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f'DROP TABLE IF EXISTS {config.dest_schema}.{stage_table}')
+        except Exception:
+            log.exception('Could not clean up staging table %s after load failure', stage_table)
+        raise
     with conn.cursor() as cur:
-        cur.execute(MERGE_SQL)
-        result        = cur.fetchone()
-        rows_inserted = result[0] if result else 0
-        rows_updated  = result[1] if result and len(result) > 1 else 0
-    log.info('Merge complete: %d inserted, %d updated', rows_inserted, rows_updated)
-
-    with conn.cursor() as cur:
-        cur.execute(f'DROP TABLE IF EXISTS {config.dest_schema}.orders_staging')
-
-    return nrows`}</CodeBox>
+        cur.execute(f'DROP TABLE IF EXISTS {config.dest_schema}.{stage_table}')
+    return rows_inserted + rows_updated`}</CodeBox>
 
         <Output>{`INFO Staged 1,842 rows in 1 chunks
 INFO Merge complete: 1,690 inserted, 152 updated`}</Output>
+
+        <Para>
+          The newer-timestamp predicate prevents an older replay from overwriting
+          a newer destination row only when the source advances <code>updated_at</code>
+          for every payload change. If two different payloads can share a timestamp,
+          use a source version or CDC sequence instead. The source-batch duplicate
+          check also does not prove the target is unique: Snowflake standard-table
+          primary-key constraints are informational, so audit existing keys and
+          define a repair procedure before relying on MERGE for uniqueness.
+        </Para>
+        <CodeBox label="Snowflake — find duplicate destination keys before relying on uniqueness">{`SELECT order_id, COUNT(*) AS copies
+FROM silver.orders
+GROUP BY order_id
+HAVING COUNT(*) > 1
+ORDER BY copies DESC, order_id;`}</CodeBox>
 
         <SubSubTitle>Creating the destination table — idempotently</SubSubTitle>
 
         <CodeBox label="pipeline/load.py — ensure_dest_table_exists()">{`def get_dest_connection():
     return snowflake.connector.connect(
-        connection_string=config.dest_db_url, network_timeout=120, login_timeout=60)
+                connection_name=config.dest_connection_name,
+                network_timeout=120,
+                login_timeout=60,
+            )
 
 
 def ensure_dest_table_exists(conn) -> None:
@@ -865,6 +1018,8 @@ def ensure_dest_table_exists(conn) -> None:
         has_promo BOOLEAN DEFAULT FALSE, promo_code VARCHAR(100),
         created_at TIMESTAMP_TZ NOT NULL, updated_at TIMESTAMP_TZ NOT NULL,
         delivered_at TIMESTAMP_TZ, cancelled_at TIMESTAMP_TZ, ingested_at TIMESTAMP_TZ NOT NULL,
+        -- Standard-table PKs are metadata, not uniqueness enforcement in Snowflake.
+        -- The loader validates source keys; production also needs a target duplicate check.
         CONSTRAINT pk_orders PRIMARY KEY (order_id)
     )
     CLUSTER BY (order_date, store_id);
@@ -1007,8 +1162,11 @@ ERROR Pipeline run FAILED after 301.2s: QueryCanceled: canceling statement due t
         <Para>
           The main module is the orchestration layer. It calls the other modules
           in order, handles the inter-step handoff, manages the checkpoint (saving
-          only after a successful write), and handles failures by recording them
-          in the monitoring table without swallowing exceptions.
+          only after successful destination writes and completed quarantine
+          writes), and handles failures by recording them in the monitoring table
+          without swallowing exceptions. If a process fails after a DLQ append but
+          before checkpoint replacement, replay can append the same rejected event
+          again; quarantine consumers should deduplicate by a stable source key.
         </Para>
 
         <CodeBox label="pipeline/main.py — run_pipeline()">{`import logging, sys
@@ -1044,15 +1202,18 @@ def run_pipeline(run_date_str: str) -> PipelineRun:
             valid_rows = validate_batch(raw_batch, dlq)
             run.rows_rejected += len(raw_batch) - len(valid_rows)
             if not valid_rows:
-                log.warning('Batch %d: all %d rows rejected — skipping load', run.batches, len(raw_batch))
+                # validate_batch returns only after all rejected rows were appended.
+                # The DLQ path must be persistent; a replay may duplicate these entries.
+                log.warning('Batch %d: all %d rows quarantined', run.batches, len(raw_batch))
+                last_successful_until = until
                 continue
 
             enriched  = transform_batch(valid_rows)
             projected = [project_to_dest_schema(row) for row in enriched]
-            run.rows_written += upsert_batch(projected, dest_conn)
+            run.rows_written += upsert_batch(projected, dest_conn, run.run_id)
             last_successful_until = until
 
-        # Advance checkpoint ONLY after all batches successfully wrote
+        # Every extracted row was either merged or written to the configured DLQ.
         if last_successful_until is not None:
             save_watermark(last_successful_until)
         else:
@@ -1181,6 +1342,15 @@ def test_negative_amount_fails():
     result = validate_row(valid_order(order_amount=-1.00))
     assert 'negative_order_amount' in result.error
 
+@pytest.mark.parametrize('field,value', [
+    ('delivery_fee', 'not-money'),
+    ('discount_amount', float('nan')),
+])
+def test_malformed_or_non_finite_optional_money_fails(field, value):
+    result = validate_row(valid_order(**{field: value}))
+    assert result.is_valid is False
+    assert 'delivery_or_discount_amount' in result.error
+
 def test_zero_amount_passes():
     # Zero-amount orders are valid — free promo orders
     assert validate_row(valid_order(order_amount=0.00)).is_valid is True
@@ -1259,13 +1429,22 @@ tests/test_transform.py::test_system_cancellation_classified PASSED
           The pipeline runs every 15 minutes via an Airflow DAG. The DAG is
           intentionally minimal — Airflow&rsquo;s job is scheduling and monitoring,
           not business logic. All pipeline logic stays in the pipeline package;
-          the DAG just invokes it.
+          the DAG just invokes it. The example uses Airflow 3.2+ imports for
+          standard operators and synchronous callbacks. Deadline Alerts are
+          experimental in Airflow 3.4.1; verify the feature and deploy the custom
+          callback so it is importable on the worker for your Airflow release.
         </Para>
 
-        <CodeBox label="dags/orders_pipeline_dag.py — DAG shell and default args">{`from datetime import datetime, timedelta
-from airflow import DAG
-from airflow.operators.python import PythonOperator
-from airflow.operators.empty  import EmptyOperator
+        <CodeBox label="dags/orders_pipeline_dag.py — DAG shell and default args">{`from datetime import timedelta
+import logging
+import pendulum
+from airflow.sdk import (
+    DAG, DeadlineAlert, DeadlineReference, SyncCallback,
+)
+from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
+
+dag_log = logging.getLogger('orders_pipeline_dag')
 
 default_args = {
     'owner': 'data-team', 'depends_on_past': False,
@@ -1273,54 +1452,91 @@ default_args = {
     'email': ['data-team@freshcart.com'],
     'retries': 2, 'retry_delay': timedelta(minutes=2),
     'retry_exponential_backoff': True,
-    'execution_timeout': timedelta(minutes=10),   # kill if it exceeds 10 min
+    'execution_timeout': timedelta(minutes=30),   # hard cap; deadline alert is separate
 }
+
+def notify_deadline(dag_id: str) -> None:
+    dag_log.error(
+        'DAG deadline exceeded: %s; notify the on-call channel here',
+        dag_id,
+    )
 
 with DAG(
     dag_id='orders_pipeline_incremental', default_args=default_args,
     description='FreshCart orders incremental ingestion (every 15 min)',
-    schedule='*/15 * * * *', start_date=datetime(2026, 3, 1),
+    schedule='*/15 * * * *',
+    start_date=pendulum.datetime(2026, 3, 1, tz='UTC'),
     catchup=False, max_active_runs=1,
+    deadline=DeadlineAlert(
+        reference=DeadlineReference.DAGRUN_LOGICAL_DATE,
+        interval=timedelta(minutes=8),
+        callback=SyncCallback(
+            notify_deadline,
+            kwargs={'dag_id': 'orders_pipeline_incremental'},
+        ),
+    ),
     tags=['orders', 'ingestion', 'incremental', 'silver'],
 ) as dag:
     start = EmptyOperator(task_id='start')`}</CodeBox>
 
         <CodeBox label="dags/orders_pipeline_dag.py — the two task functions">{`def run_pipeline(**context):
     from pipeline.main import run_pipeline as _run
-    run_date = context['logical_date'].strftime('%Y-%m-%d')
+    # This date is run metadata; the source watermark defines extracted rows.
+    run_date = context['data_interval_start'].strftime('%Y-%m-%d')
     result   = _run(run_date)
 
     context['ti'].xcom_push(key='rows_written',   value=result.rows_written)
+    context['ti'].xcom_push(key='rows_extracted', value=result.rows_extracted)
     context['ti'].xcom_push(key='rows_rejected',  value=result.rows_rejected)
 
     if result.status != 'success':
         raise RuntimeError(f'Pipeline run failed: {result.error_message}')
 
-ingest = PythonOperator(task_id='ingest_orders', python_callable=run_pipeline,
-                         sla=timedelta(minutes=8))
+ingest = PythonOperator(task_id='ingest_orders', python_callable=run_pipeline)
 
 
 def check_row_count(**context):
     """Alert if the rejection rate is anomalous."""
     ti = context['ti']
-    written  = ti.xcom_pull(task_ids='ingest_orders', key='rows_written')
+    extracted = ti.xcom_pull(task_ids='ingest_orders', key='rows_extracted')
     rejected = ti.xcom_pull(task_ids='ingest_orders', key='rows_rejected')
-    if rejected and written:
-        rate = rejected / (written + rejected)
-        if rate > 0.05:
-            raise ValueError(f'Rejection rate {rate:.1%} exceeds 5% threshold. Check DLQ: /data/dlq/')
+    if extracted is None or rejected is None:
+        raise ValueError('Missing pipeline row-count metrics from ingest task')
+    rate = rejected / extracted if extracted else 0.0
+    if rate > 0.05:
+        raise ValueError(f'Rejection rate {rate:.1%} exceeds 5% threshold. Check DLQ: /data/dlq/')
 
 quality_check = PythonOperator(task_id='quality_check', python_callable=check_row_count)
 end = EmptyOperator(task_id='end')
 
 start >> ingest >> quality_check >> end`}</CodeBox>
 
+        <Para>
+          <code>max_active_runs=1</code> limits active runs of this DAG; it does
+          not serialize a second DAG or a process launched directly from the CLI.
+          Global Airflow limits can further reduce concurrency. If every execution
+          path must share one lock, use a database advisory lock or a distributed
+          lease with ownership and expiry rather than a host-local temporary file.
+        </Para>
+        <Para>
+          This deadline is a schedule-completion proxy, not a direct data-age
+          measurement. For a freshness objective, also publish the consumed source
+          watermark and source/replica replay lag (or a heartbeat for low-activity
+          tables); a DAG can finish on time while its source or replica is already
+          stale.
+        </Para>
+        <Para>
+          The callback above only logs a deadline miss. Replace that body with
+          the production notifier, and test the alert path in the target Airflow
+          deployment; the callback must be importable by its worker.
+        </Para>
+
         <Output>{`Airflow UI — orders_pipeline_incremental — run 2026-08-20T03:00:00
 ✓ start            0.1s
 ✓ ingest_orders   12.4s
 ✓ quality_check    0.3s
 ✓ end              0.1s
-Total duration: 12.9s (SLA: 8 min — not breached)`}</Output>
+Total duration: 12.9s (DAG deadline: 8 min — not breached)`}</Output>
       </section>
 
       <Divider />
@@ -1401,7 +1617,7 @@ Total duration: 12.9s (SLA: 8 min — not breached)`}</Output>
           <CodeBox label="Diagnosis and fix — Issue 1">{`# Airflow alert: quality_check task failed with "Rejection rate 12.3%"
 
 # Diagnosis — check the DLQ file referenced in the alert:
-$ head -5 /data/dlq/orders_run-abc123.ndjson | python3 -m json.tool
+$ head -n1 /data/dlq/orders_run-abc123.ndjson | python3 -m json.tool
 # {"error": "invalid_status: 'test_payment' for order 9284891", "row": {...}}
 # {"error": "invalid_status: 'test_payment' for order 9284892", "row": {...}}
 # → a load test is running against the orders system, and 'test_payment'
@@ -1409,8 +1625,11 @@ $ head -5 /data/dlq/orders_run-abc123.ndjson | python3 -m json.tool
 
 # Fix — do NOT add 'test_payment' to VALID_STATUSES. Filter it at the source:
 #   In extract.py, add to EXTRACT_SQL:
-#   AND NOT (notes ILIKE '%test%' OR status LIKE 'test_%')
-#   Test orders do not belong in the silver layer at all.
+#   AND COALESCE(notes, '') NOT ILIKE '%test%'
+#   AND (status IS NULL OR LOWER(status) NOT LIKE 'test!_%' ESCAPE '!')
+# NULL notes otherwise make NOT (notes ILIKE ...) evaluate to NULL, and
+# '_' in LIKE is a wildcard unless escaped. NULL status remains available
+# for validation/DLQ rather than being silently filtered out.
 
 # Verification:
 $ python -m pipeline.main --date 2026-08-20
@@ -1423,7 +1642,7 @@ $ python -m pipeline.main --date 2026-08-20
             display: 'inline-block', margin: '28px 0 20px', letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Day 2, 06:15 — SLA breach, run took 14 minutes instead of 10
+            Day 2, 06:15 — DAG completion deadline missed, backlog run took 14 minutes instead of 8
           </div>
 
           <CodeBox label="Diagnosis and fix — Issue 2">{`-- Diagnosis — query the monitoring table:
@@ -1437,14 +1656,13 @@ ORDER BY started_at;
 -- → the 00:00–05:45 runs all failed silently (Snowflake maintenance window)
 --   06:00 processed 5.75 hours of backlog → expected to be slow
 
--- Fix — this was not a bug, the pipeline correctly recovered the backlog.
--- The SLA itself was wrong for a backfill run. Two changes:
---   1. execution_timeout=timedelta(minutes=30) for backfill scenarios
---   2. a consecutive-failure alert that catches the maintenance window EARLIER:
-SELECT COUNT(*) FROM monitoring.pipeline_runs
+-- The configured 8-minute deadline is a freshness objective, not a task kill:
+-- the 30-minute execution_timeout still lets this backlog finish. Route known
+-- backfills to a policy with an appropriate deadline, and alert on failures too.
+SELECT COUNT(*) AS failed_runs_in_window FROM monitoring.pipeline_runs
 WHERE pipeline_name = 'orders_incremental' AND status = 'failed'
   AND started_at > NOW() - INTERVAL '2 hours';
--- alert if > 3 consecutive failures`}</CodeBox>
+-- alert if > 3 failures in the window; this count is not a consecutive streak`}</CodeBox>
 
           <div style={{
             fontSize: 11, fontWeight: 700, color: 'var(--accent)',
@@ -1456,25 +1674,37 @@ WHERE pipeline_name = 'orders_incremental' AND status = 'failed'
             Day 3, 11:30 — Snowflake costs spike to 3× expected
           </div>
 
-          <CodeBox label="Diagnosis and fix — Issue 3">{`-- Diagnosis — check Snowflake query history:
-SELECT query_text, total_elapsed_time/1000 AS seconds, credits_used_cloud_services
+          <CodeBox label="Diagnosis and fix — Issue 3">{`-- Query history helps identify slow statements; it is not warehouse compute billing:
+-- ACCOUNT_USAGE data is delayed; use it for analysis, not immediate alerting.
+SELECT query_text, total_elapsed_time/1000 AS seconds, execution_status
 FROM snowflake.account_usage.query_history
-WHERE start_time > DATEADD('day', -1, CURRENT_TIMESTAMP) AND warehouse_name = 'PIPELINE_WH'
-ORDER BY credits_used_cloud_services DESC LIMIT 10;
+WHERE start_time > DATEADD('day', -1, CURRENT_TIMESTAMP()) AND warehouse_name = 'PIPELINE_WH'
+ORDER BY total_elapsed_time DESC LIMIT 10;
 
--- Top query: the MERGE, running 96 times/day (every 15 min).
--- Each MERGE's ON condition scans the entire silver.orders table (500M rows)
--- to find the matching order_id — 96 full scans a day is expensive.
+-- Separately inspect warehouse compute metering for the same time window:
+SELECT warehouse_name, SUM(credits_used_compute) AS compute_credits
+FROM snowflake.account_usage.warehouse_metering_history
+WHERE start_time > DATEADD('day', -1, CURRENT_TIMESTAMP())
+  AND warehouse_name = 'PIPELINE_WH'
+GROUP BY warehouse_name;
 
--- Fix — add a partition filter to the MERGE ON condition:
+-- Do not add an arbitrary target-side date bound to make MERGE appear cheaper:
+-- an older matching target row would no longer match and could be inserted again.
 MERGE INTO silver.orders AS target
 USING orders_staging AS source
 ON target.order_id = source.order_id
-   AND target.order_date >= DATEADD('day', -7, CURRENT_DATE)  -- ← added
-...
--- orders are almost never updated more than 7 days after creation, so this
--- restricts the scan to the last 7 days of partitions:
--- result — 96% micro-partition pruning, 25× reduction in compute cost`}</CodeBox>
+WHEN MATCHED AND target.updated_at < source.updated_at THEN UPDATE SET
+    status = source.status, updated_at = source.updated_at
+WHEN NOT MATCHED THEN
+    INSERT (order_id, status, updated_at)
+    VALUES (source.order_id, source.status, source.updated_at);
+
+-- Tune only after inspecting the query profile and partition scan. A target
+-- partition predicate is safe only when a verified immutable key invariant
+-- guarantees every matching order has the same partition value. The sample
+-- pipeline does not establish that invariant; use clustering/search optimization
+-- only when measured benefits justify their maintenance and service costs.
+-- The 96-runs/day schedule above is illustrative, not a measured cost result.`}</CodeBox>
         </div>
       </section>
 
@@ -1488,15 +1718,15 @@ ON target.order_id = source.order_id
         {[
           {
             q: 'Q1. Walk me through how you would design a production batch pipeline from scratch.',
-            a: `I start by understanding the requirements before writing any code. What is the source system and can I use a read replica? What is the extraction pattern — full load or incremental? What is the destination and what load pattern is required — append, upsert, or full replace? What is the latency SLA? What happens when individual rows are invalid?
+            a: `I start by understanding the requirements before writing any code. What is the source system and can I use a read replica? What is the extraction pattern — full load or incremental? What is the destination and what load pattern is required — append, upsert, or full replace? What is the freshness objective and how is it measured? What happens when individual rows are invalid?
 
-With those answers, I structure the pipeline into single-responsibility modules: config (validated from environment variables at startup), checkpoint (atomic read/write of watermark), extract (chunked server-side cursor, never SELECT *), validate (pure functions, no I/O), transform (pure functions, enrichment logic), load (batch upsert, staging table merge pattern), and observability (structured JSON logging, run metadata table).
+With those answers, I structure the pipeline into single-responsibility modules: config (validated from environment variables at startup), checkpoint (atomic read/write of watermark), extract (chunked server-side cursor, never SELECT *), validate_row (pure function, no I/O) plus a batch adapter that writes rejected rows to the DLQ, transform (pure functions, enrichment logic), load (batch upsert, per-run staging-table MERGE), and observability (structured JSON logging, run metadata table).
 
-The extract module uses a PostgreSQL server-side cursor so the result set is never fully loaded into memory — it streams in batches of 50k rows regardless of how many total rows matched. The validate module is a pure function that returns ValidationResult tuples — valid rows continue, invalid rows go to a DLQ file for inspection and reprocessing.
+The extract module uses a PostgreSQL server-side cursor so the result set is never fully loaded into memory — it streams in batches of 50k rows regardless of how many total rows matched. The row validator returns ValidationResult values — valid rows continue, invalid rows are written to a DLQ file for inspection and reprocessing. A DLQ write failure must fail the run rather than advance the checkpoint.
 
-The checkpoint is written atomically using write-then-rename and only after a successful write to the destination. If the pipeline crashes mid-run, the next run reprocesses from the last confirmed watermark. The overlap window (5 minutes) in the extraction query catches rows that arrived late due to application-side delays, with upsert semantics handling the re-processed duplicates.
+The checkpoint is written atomically using write-then-replace and only after every extracted row was either merged or quarantined. If the pipeline crashes mid-run, the next run reprocesses from the last confirmed watermark. The five-minute overlap can catch bounded late visibility only when replica lag and source timestamp lateness stay within that bound; it is not a lossless cursor. Upsert semantics handle reprocessed destination rows, while a crash after a DLQ append but before checkpoint replacement can duplicate quarantine entries.
 
-Finally I wrap this in an Airflow DAG with max_active_runs=1 to prevent concurrent executions, execution_timeout set to 2× the expected duration, and a quality check task that alerts on high rejection rates.`,
+Finally I wrap this in an Airflow DAG with max_active_runs=1 to limit concurrent runs of that DAG, an execution_timeout hard cap, a version-appropriate deadline alert for the freshness objective, and a quality-check task that alerts when rejected rows exceed 5% of extracted rows. Separate DAGs or CLI processes need their own shared serialization mechanism if they must not overlap.`,
           },
           {
             q: 'Q2. Why should the checkpoint be saved AFTER the destination write, not before it?',
@@ -1615,7 +1845,7 @@ The overall philosophy: write pure functions wherever possible (transformation, 
           {
             error: `psycopg2.errors.QueryCanceled: ERROR: canceling statement due to statement timeout — extraction query killed after 5 minutes`,
             cause: 'The pipeline connects with statement_timeout=300000 (5 minutes). The extraction query on the orders table took longer than 5 minutes — likely because the watermark gap was very large (long outage period creating a large backlog), table statistics are stale causing a bad query plan, or the read replica is under load from other queries.',
-            fix: 'For a large backlog: temporarily increase statement_timeout for the first run after a long outage, or split the backlog into hourly chunks with a loop. For bad query plan: run ANALYZE orders on the source to refresh statistics. Verify the extraction query uses the index on updated_at: EXPLAIN ANALYZE the query — it should show "Index Scan using idx_orders_updated_at" not "Seq Scan". If no index exists: CREATE INDEX CONCURRENTLY idx_orders_updated_at ON orders (updated_at) — CONCURRENTLY builds without locking the table.',
+            fix: 'For a large backlog: temporarily increase statement_timeout for the first run after a long outage, or process bounded time windows in a controlled backfill. For a suspected bad plan, refresh statistics when appropriate and compare estimated versus actual rows with EXPLAIN (ANALYZE, BUFFERS) on a safe workload. A sequential scan can be correct for a broad window; an index scan is not universally better. If a selective query needs an index, CREATE INDEX CONCURRENTLY idx_orders_updated_at ON orders (updated_at) allows normal writes during the build, but takes longer and has operational caveats; follow PostgreSQL guidance and monitor the result.',
           },
           {
             error: `Pydantic ValidationError: ORDERS_PIPELINE_SOURCE_DB_URL — field required — pipeline exits immediately at startup`,
@@ -1624,18 +1854,18 @@ The overall philosophy: write pure functions wherever possible (transformation, 
           },
           {
             error: `Snowflake ProgrammingError: 002003 (42S02): SQL compilation error: Table SILVER.ORDERS_STAGING does not exist — MERGE fails`,
-            cause: 'The write_pandas call that was supposed to create the staging table failed silently (returned success=False but the exception was not raised), and the MERGE SQL ran against a non-existent staging table. This can happen when the Snowflake warehouse is suspended and auto-resume takes longer than the write_pandas timeout.',
-            fix: 'Check the success, nchunks, nrows, output tuple returned by write_pandas — raise an explicit RuntimeError if success is False (Part 07 already does this). Add a retry: if the staging table does not exist after write_pandas, retry once with a fresh connection. Also configure the Snowflake warehouse with AUTO_RESUME = TRUE and AUTO_SUSPEND = 60 (1 minute idle) to ensure it is available for the pipeline runs.',
+            cause: 'The MERGE is running with a different database/schema/role context from the write_pandas call, or the stage name differs from the table that call created. In this lesson, success=False raises before MERGE; it does not silently continue.',
+            fix: 'Check write_pandas success, nchunks, nrows and output, then inspect CURRENT_DATABASE(), CURRENT_SCHEMA(), CURRENT_ROLE() and SHOW TABLES using the same connection. Confirm the configured role can use the database/schema and create the stage table. Retry only a classified transient failure with a bounded policy; a retry does not fix a persistent context or permission mismatch.',
           },
           {
-            error: `Pipeline runs complete successfully but Silver table row count grows unexpectedly — ~24k new rows per run instead of expected 2k`,
-            cause: 'The overlap_minutes configuration is set to 60 minutes instead of 5 minutes — a 12× larger extraction window (60 ÷ 5 = 12). Every 15-minute run is re-extracting the last 60 minutes of data instead of just the last 5 minutes plus a small overlap. The upsert semantics prevent duplicates, but the pipeline is now extracting roughly 24k rows per run (12× the expected ~2k), re-processing about 22k rows that were already correctly loaded on a previous run.',
-            fix: 'Set overlap_minutes=5 (or at most 10 for tables with high clock skew risk). Re-check the monitoring table: if rows_extracted is consistently ~12× higher than the historical baseline for that run cadence, the overlap window is larger than necessary. The correct size for overlap_minutes is the 99th percentile data lateness for the source table — typically 1–5 minutes for well-maintained application code.',
+            error: `Pipeline runs complete successfully but Silver table row count grows unexpectedly — about 7.5k rows per run instead of the expected 2k`,
+            cause: 'The overlap_minutes configuration is set to 60 minutes instead of 5 minutes. With a 15-minute schedule, the query window is then about 75 minutes rather than 20 minutes (the schedule interval plus overlap). Under a uniform arrival rate, that can extract roughly 3.75× as many rows, before accounting for retries, run duration, or uneven traffic.',
+            fix: 'Choose the overlap from measured source lateness and replica replay lag, with explicit headroom; do not assume a universal 1–5 minute value. Compare rows_extracted against the run-cadence baseline, and remember the 60-versus-5-minute example yields a 75-versus-20-minute window. If lateness is unbounded, use CDC or periodic reconciliation rather than an ever-larger overlap.',
           },
           {
             error: `Airflow DAG max_active_runs=1 is not preventing concurrent runs — two pipeline instances are running simultaneously`,
-            cause: 'The Airflow scheduler is configured with parallelism settings that override individual DAG max_active_runs limits, or the DAG was manually triggered while a scheduled run was already executing and the manual trigger bypassed the limit. In some Airflow versions, external triggers ignore max_active_runs.',
-            fix: 'Add an explicit lock file as a secondary guard within the pipeline itself: check for /tmp/orders_pipeline.lock at startup and write the current PID; remove it at exit using a finally block. If the lock file exists and the PID is still running, exit immediately. This prevents concurrent runs regardless of how the pipeline was triggered.',
+            cause: 'max_active_runs limits concurrent active runs for this DAG. It does not coordinate a second DAG or a separate process launched with python -m pipeline.main; those can still reach the same source and destination.',
+            fix: 'Check the run IDs, DAG IDs and launcher logs to find which path started each process. Route executions through one DAG when possible. If independent launchers must share serialization, use a database advisory lock or a distributed lease with expiry and ownership; a /tmp lock file is only host-local and can become stale after a crash.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1671,8 +1901,8 @@ The overall philosophy: write pure functions wherever possible (transformation, 
       <DEWorkshop title="Run a complete local pipeline twice"
         objective="Execute extraction, validation, merge, quarantine and checkpointing with reproducible end-to-end results."
         prerequisites="Python functions and exceptions, SQL keys/transactions and incremental extraction. Python 3 with SQLite is sufficient; no cloud account is required.">
-        <p>Before configuring a cloud platform, prove the recovery rules locally. The source below contains two orders, an update and one malformed amount. The destination stores current order state, an event audit and a checkpoint. All three change in the same database transaction.</p>
-        <WorkshopCode language="python" expectedOutput={"events=4 accepted=3 quarantined=1\norders=2 total_minor=350 checkpoint=4\nsecond_run_applied=0"}>{`import json
+        <p>Before configuring a cloud platform, prove the recovery rules locally. The source below contains two orders, an update and one malformed amount. The destination stores current order state, an event audit and a checkpoint. All three change in the same database transaction. The first attempt deliberately fails after writing an order; the assertions prove SQLite rolls back all three tables before the clean retry.</p>
+        <WorkshopCode language="python" expectedOutput={"injected_failure_rollback=verified\nevents=4 accepted=3 quarantined=1\norders=2 total_minor=350 checkpoint=4\nsecond_run_applied=0"}>{`import json
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1684,7 +1914,7 @@ source = [
     {"seq": 4, "id": 9, "amount": "bad", "status": "new"},
 ]
 
-def run(db):
+def run(db, *, inject_failure=False):
     checkpoint = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
     rows = [r for r in source if r["seq"] > checkpoint]
     with db:
@@ -1700,6 +1930,8 @@ def run(db):
                       amount=excluded.amount, status=excluded.status, seq=excluded.seq
                     WHERE excluded.seq > orders.seq
                 """, (row["id"], row["amount"], row["status"], row["seq"]))
+                if inject_failure and row["seq"] == 1:
+                    raise RuntimeError("injected failure after order write")
         if rows:
             db.execute("UPDATE checkpoint SET seq = ?", (max(r["seq"] for r in rows),))
     return len(rows)
@@ -1717,38 +1949,51 @@ with TemporaryDirectory() as directory:
         CREATE TABLE checkpoint (seq INTEGER NOT NULL);
         INSERT INTO checkpoint VALUES (0);
     """)
+    try:
+        run(db, inject_failure=True)
+    except RuntimeError as error:
+        assert str(error) == "injected failure after order write"
+    else:
+        raise AssertionError("injected failure did not occur")
+    assert db.execute("SELECT COUNT(*) FROM audit").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 0
+    assert db.execute("SELECT seq FROM checkpoint").fetchone()[0] == 0
+    print("injected_failure_rollback=verified")
+
     run(db)
     again = run(db)
-    events, accepted = db.execute("SELECT COUNT(*), SUM(accepted) FROM audit").fetchone()
+    events, accepted, quarantined = db.execute(
+        "SELECT COUNT(*), SUM(accepted = 1), SUM(accepted = 0) FROM audit"
+    ).fetchone()
     orders, total = db.execute("SELECT COUNT(*), SUM(amount) FROM orders").fetchone()
     checkpoint = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
-    assert events == accepted + (events - accepted)
+    assert (events, accepted, quarantined) == (4, 3, 1)
     assert (orders, total, checkpoint, again) == (2, 350, 4, 0)
-    print(f"events={events} accepted={accepted} quarantined={events - accepted}")
+    print(f"events={events} accepted={accepted} quarantined={quarantined}")
     print(f"orders={orders} total_minor={total} checkpoint={checkpoint}")
     print(f"second_run_applied={again}")
     db.close()`}</WorkshopCode>
-        <p>The audit has four events but current state has two orders: event grain and entity grain differ. The rejected row is durable and includes a reason, so advancing the checkpoint does not silently discard it. A single-writer assumption keeps the example short; concurrent workers need an explicit claim/lock or serialization policy.</p>
+        <p>The audit has four events but current state has two orders: event grain and entity grain differ. The rejected row is committed with a reason before the checkpoint advances, so it is not silently discarded. A single-writer assumption keeps the example short; concurrent workers need an explicit claim/lock or serialization policy.</p>
         <h3>Practice: inject a failure</h3>
         <p>Raise an exception immediately after the first order write inside the transaction. Verify the audit, orders and checkpoint all roll back. Remove the fault and retry. Then add a fifth event correcting order 9 and confirm that it is loaded without duplicating the earlier orders.</p>
         <WorkshopAnswer>
           <p>After the injected exception, all three tables must retain their prior committed state. The retry processes the same source events safely. Event 5 creates order 9 while audit event 4 remains a historical rejection. If an approved process repairs event 4 in place instead, implement a distinct quarantine-replay path: the normal high-watermark extractor will not reread older sequence numbers.</p>
           <p>Assessment: explain which guarantees come from the database transaction and which come from the source sequence and primary keys. A local test establishes these mechanics; it does not benchmark a distributed cloud system.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://docs.python.org/3/library/sqlite3.html">SQLite connections, transactions and parameter binding</a>.</p>
+        <p>Official references: <a href="https://docs.python.org/3/library/sqlite3.html">SQLite transactions and parameter binding</a>; <a href="https://docs.python.org/3/library/os.html#os.replace">Python os.replace</a>; <a href="https://docs.pydantic.dev/latest/concepts/pydantic_settings/">Pydantic Settings</a>; <a href="https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-api#write_pandas">Snowflake write_pandas</a>; <a href="https://docs.snowflake.com/en/sql-reference/sql/merge">Snowflake MERGE</a>; <a href="https://docs.snowflake.com/en/sql-reference/constraints-overview">Snowflake constraints</a>; <a href="https://docs.snowflake.com/en/sql-reference/account-usage/query_history">Snowflake query history</a>; <a href="https://docs.snowflake.com/en/sql-reference/account-usage/warehouse_metering_history">Snowflake warehouse metering</a>; <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/deadline-alerts.html">Airflow Deadline Alerts</a>; <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/faq.html">Airflow concurrency FAQ</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'Structure a pipeline into single-responsibility modules: config, checkpoint, extract, validate, transform, load, observability, main. Each module has one job. This makes every module independently testable, independently replaceable, and independently debuggable.',
         'Validate configuration with Pydantic BaseSettings at startup. Every missing required variable raises an error before any work starts — not mid-run with a cryptic attribute error. Use env_prefix to namespace variables. Add field validators for business constraints (no primary database URL).',
-        'Write checkpoints atomically using write-then-rename. Save the checkpoint only after the destination write succeeds. Never before. An atomic checkpoint that is saved after a successful write makes the pipeline safe to rerun at any time — re-processing with upsert semantics is always correct.',
-        'Extract with server-side cursors (PostgreSQL named cursors). The full result set is never loaded into memory — rows stream in batches of BATCH_SIZE. Total memory usage is O(BATCH_SIZE) regardless of how many rows changed. Apply an overlap window (5 minutes) and use upsert to handle the re-processed rows from the overlap.',
-        'Write validation and transformation logic as pure functions with no I/O. Pure functions are trivially unit-testable — no mocking, no infrastructure, no database. Bad rows go to a DLQ file, not the destination and not into a crash. Alert when the DLQ rejection rate exceeds 5%.',
-        'Use the staging-table MERGE pattern for Snowflake loads. Write rows to a temporary staging table via write_pandas (bulk upload), then MERGE staging into the destination in one atomic SQL statement. Add a partition filter to the MERGE ON condition to enable micro-partition pruning and avoid full table scans.',
+        'Write checkpoints with a same-filesystem temporary file and atomic replacement. Advance only after destination merges and quarantine appends complete. Reprocessing is safe only to the extent that destination keys and merge rules are idempotent; a DLQ append and checkpoint update are not one distributed transaction, so quarantine consumers should deduplicate stable source keys.',
+        'Extract with server-side cursors (PostgreSQL named cursors). The full result set is never loaded into memory — rows stream in batches of BATCH_SIZE. Total client memory is O(BATCH_SIZE) regardless of how many rows changed. An overlap window handles only lateness within a measured bound; use CDC or reconciliation when the source can backdate or expose updates later than that bound.',
+        'Keep row validation and transformation as pure functions, and put DLQ file I/O in a batch adapter. A DLQ write failure must stop the run before checkpoint advancement. Alert when rejected rows exceed 5% of all extracted rows, including when every row is rejected.',
+        'Use the staging-table MERGE pattern for Snowflake loads. Write rows to a per-run staging table via write_pandas, reject duplicate source keys, and MERGE into the destination. Do not add an arbitrary target-side partition date to the ON condition: it can turn an existing match into a duplicate insert. Tune only after inspecting query profiles and measuring the warehouse metering history.',
         'Write structured JSON logs from the start — not print statements. Structured logs are queryable by log aggregators (Datadog, CloudWatch, Loki). Include run_id, pipeline_name, environment, and row counts in every log line. Write a run record to a monitoring table on every run.',
-        'Set max_active_runs=1 on the Airflow DAG. Add an execution_timeout set to 2× the expected run duration. Add a quality_check task after the load that alerts on high rejection rates. Use SLA miss callbacks to detect runs that succeed but take too long.',
+        'Set max_active_runs=1 to limit concurrent runs of that Airflow DAG; it does not coordinate separate DAGs or CLI processes. Set a hard execution_timeout and a separate freshness deadline alert. In Airflow 3, SLA callbacks were removed; Deadline Alerts are experimental in 3.4.1, so verify version and callback deployment requirements.',
         'The Airflow DAG is a thin wrapper — all pipeline logic lives in the pipeline package. The DAG calls one function and pushes XCom metrics. This means the pipeline can be tested, run, and debugged independently of Airflow — python -m pipeline.main --date 2026-08-20.',
-        'The three most common first-week issues: (1) unexpected rejections from unknown status values — inspect the DLQ, add source filter or update valid set; (2) slow runs from large backlogs after outages — add consecutive-failure monitoring to catch outages early; (3) unexpected Snowflake compute costs from MERGE full-table scans — add partition filter to the MERGE ON condition.',
+        'The three common first-week issues: (1) unexpected rejections from unknown statuses — inspect the DLQ and decide whether the source filter or accepted domain should change; (2) slow recovery after outages — monitor consecutive failures and size backfill deadlines separately; (3) higher warehouse cost — compare query profiles with warehouse compute metering, then optimize without changing MERGE match semantics.',
       ]} />
 
 
