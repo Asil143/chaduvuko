@@ -1541,7 +1541,7 @@ print(f"gold_current_total={sum(r['amount'] for r in current.values())}")`}</Wor
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 34 covers data warehouse internals — how columnar storage makes analytical queries 10-100× faster, and how partitioning, clustering, and distribution affect both performance and cost.
+          Lesson 34 covers warehouse internals — how columnar projection, pruning, caching, clustering, and distribution can affect measured work and cost, and why the result depends on the data, engine, and workload.
         </p>
         <Link href="/learn/data-engineering/warehouse-concepts" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>
           Lesson 34 → Data Warehouse Concepts — Columnar Storage and Distribution

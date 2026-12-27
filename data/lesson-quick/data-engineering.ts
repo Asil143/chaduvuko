@@ -823,11 +823,11 @@ LIMIT 4;
   },
 
   [`${E}/warehouse-concepts`]: {
-    answer: 'Cloud warehouses are fast because they store data by column, compress it heavily, skip blocks using metadata, and separate storage from compute so you can size compute per workload. Snowflake, for example, has a services layer, virtual warehouses and micro-partitioned storage.',
+    answer: 'Columnar warehouses can reduce analytical scan work by reading referenced columns and pruning eligible storage units, but bytes, latency, and cost depend on the data, engine, and workload. Compare query profiles and billed metrics; distinguish persisted-result reuse from a running data cache.',
     points: [
-      'A query on 3 of 200 columns reads about 1.5% of the data.',
-      'Correct data types compress better than strings.',
-      'Clustering keys help skip micro-partitions on large tables.',
+      'Three of 200 equal-width columns is 1.5% of modeled logical payload, not a measured I/O, latency, or billing guarantee.',
+      'Snowflake pruning, clustering, persisted-result reuse, and a running warehouse data cache are distinct; measure before tuning.',
+      'BigQuery supports bytes-processed or capacity/slot pricing; Redshift AUTO distribution and automatic maintenance are defaults, not universal tuning prescriptions.',
     ],
     example: {
       label: 'An analytic query that touches only two columns',
@@ -841,7 +841,7 @@ ORDER BY revenue DESC;`,
       question: 'Why does columnar storage compress well?',
       options: ['It deletes old data', 'Values in one column share a type and repeat often', 'It stores less precision', 'It only keeps indexes'],
       answer: 1,
-      explanation: 'Similar values stored together suit run-length, dictionary and delta encoding.',
+      explanation: 'Grouping values by column can help some encodings, but the file format, data distribution, codec, and engine determine the actual result.',
     },
   },
 
