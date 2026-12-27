@@ -615,7 +615,7 @@
  },
  "/learn/data-engineering/error-handling-retries": {
   "kind": "text",
-  "text": "attempt 1: wait up to 1s\nattempt 2: wait up to 2s\nattempt 3: wait up to 4s\nattempt 4: wait up to 8s\nattempt 5: wait up to 16s\nattempt 6: wait up to 30s\nattempt 7: wait up to 30s"
+  "text": "[1.0, 2.0, 4.0, 8.0, 16.0]"
  },
  "/learn/data-engineering/etl-vs-elt": {
   "kind": "table",

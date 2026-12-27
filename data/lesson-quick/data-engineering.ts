@@ -698,25 +698,25 @@ SELECT * FROM daily_revenue;`,
   },
 
   [`${E}/error-handling-retries`]: {
-    answer: 'Robust pipelines classify errors first: retry transient ones (timeouts, 5xx, 429, deadlocks) with exponential backoff and jitter, fail fast on permanent ones (bad credentials, schema mismatch), and send records that cannot be processed to a dead letter queue instead of blocking the pipeline.',
+    answer: 'Reliable pipelines classify failures using the operation and data contract, then retry only safe, transient work within an attempt and deadline budget. They honor HTTP Retry-After, restart whole PostgreSQL transactions for serialization failures/deadlocks, quarantine explicit row-contract violations, and block publication when required cohorts are incomplete.',
     points: [
-      'Backoff: delay = min(base × 2^attempt, cap), with random jitter.',
-      'On 429, wait for the Retry-After header.',
-      'A circuit breaker stops calling a dependency that keeps failing.',
+      'Retry only classified, repeatable work within attempt, time, per-call timeout, and load budgets; reconcile ambiguous writes or use stable idempotency.',
+      'Use capped backoff with jitter, honor Retry-After delay-seconds/HTTP-date, and restart the entire transaction for PostgreSQL 40001/40P01.',
+      'Persist explicit row-contract failures to a governed DLQ; redrive idempotently and block publication when a required cohort is incomplete.',
     ],
     example: {
-      label: 'Exponential backoff delays with a cap',
+      label: 'Capped exponential retry windows; full jitter samples within each cap',
       lang: 'python',
       code: `base, cap = 1.0, 30.0
-for attempt in range(7):
-    delay = min(base * 2 ** attempt, cap)
-    print(f"attempt {attempt + 1}: wait up to {delay:.0f}s")`,
+retry_caps = [min(base * 2 ** (retry - 1), cap) for retry in range(1, 6)]
+print(retry_caps)  # [1, 2, 4, 8, 16]
+# Each retry delay is randomized within its cap; stop when the deadline is reached.`,
     },
     check: {
-      question: 'Why add random jitter to retry delays?',
-      options: ['To make retries faster', 'So many clients do not retry at the same instant and overload the service again', 'To satisfy the API', 'It is only for logging'],
+      question: 'A write request times out after it may have committed. What should happen before replay?',
+      options: ['Retry immediately with a new request ID', 'Use a stable idempotency key or reconcile the write outcome', 'Treat the timeout as a bad row', 'Return an empty successful result'],
       answer: 1,
-      explanation: 'Without jitter, clients that failed together retry together, causing synchronised spikes.',
+      explanation: 'A timeout does not prove that the remote write failed. A stable idempotency contract or reconciliation prevents duplicate side effects.',
     },
   },
 
