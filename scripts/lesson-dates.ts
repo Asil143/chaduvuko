@@ -4,8 +4,8 @@
  * of lessons) do not count as an update.
  *
  *   npx tsx scripts/lesson-dates.ts          rewrite the file
- *   npx tsx scripts/lesson-dates.ts --check  fail if the file is out of date (skipped on a
- *                                            shallow clone, where git history is incomplete)
+ *   npx tsx scripts/lesson-dates.ts --check  fail if the file is out of date (skipped when Git
+ *                                            metadata is unavailable or history is incomplete)
  *
  * The dates are committed rather than computed at build time because hosted builds clone
  * shallowly, and a shallow clone reports the wrong date for files untouched in recent commits.
@@ -61,7 +61,9 @@ function build(): Record<string, string> {
 const json = (dates: Record<string, string>) => JSON.stringify(dates, null, 2) + '\n'
 
 if (require.main === module && process.argv.includes('--check')) {
-  if (git('rev-parse', '--is-shallow-repository') === 'true') {
+  if (!existsSync('.git')) {
+    console.log('lesson dates: Git metadata unavailable, check skipped')
+  } else if (git('rev-parse', '--is-shallow-repository') === 'true') {
     console.log('lesson dates: shallow clone, check skipped')
   } else if (!existsSync(OUT) || readFileSync(OUT, 'utf8') !== json(build())) {
     console.error(`lesson dates: ${OUT} is out of date. Run: npx tsx scripts/lesson-dates.ts`)
