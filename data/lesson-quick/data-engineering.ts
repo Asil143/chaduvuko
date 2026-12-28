@@ -528,11 +528,11 @@ ORDER BY order_date;`,
   },
 
   [`${E}/batch-vs-streaming`]: {
-    answer: 'Batch processing runs on a schedule over a bounded set of data and stops; streaming processes each event continuously as it arrives; micro-batch runs small batches every few seconds or minutes. Batch is simpler and cheaper, so choose streaming only when the business needs low latency.',
+    answer: 'Batch processing runs to completion on bounded input; stream processing keeps a computation active over unbounded input and can process records continuously or in micro-batches. Micro-batching trades trigger interval for latency. Batch is often simpler, so choose a streaming design only when its latency or event-time behavior is needed.',
     points: [
       'Batch is the right default for most workloads.',
       'Streaming suits fraud detection, live tracking and alerting.',
-      'Spark Structured Streaming is micro-batch under the hood.',
+      'Spark Structured Streaming defaults to micro-batch; its separate Continuous Processing mode is constrained and at-least-once.',
     ],
     example: {
       label: 'Matching latency needs to a processing model',
@@ -1193,6 +1193,31 @@ print("offsets  ", offsets)`,
       options: ['Edit the event in place', 'Append a new correcting event', 'Delete the partition', 'Restart the producer'],
       answer: 1,
       explanation: 'Events are immutable, which is what makes replay and audit possible; fixes are new events.',
+    },
+  },
+
+  [`${E}/stream-processing-spark-flink`]: {
+    answer: 'A stream processor incrementally computes results over unbounded input. Event-time windows use the time carried by each event; watermarks let the engine advance event-time state, but do not prove later arrivals are impossible. Spark and Flink expose different lateness, execution, recovery and sink contracts.',
+    points: [
+      'Spark Structured Streaming defaults to micro-batch; its separate Continuous Processing mode has restricted support and at-least-once guarantees.',
+      'Flink DataStream window allowed lateness defaults to zero; configure late firings or a side output when the product needs them.',
+      'A checkpoint is not automatically exactly-once delivery to an arbitrary external sink.',
+    ],
+    example: {
+      label: 'Assign synthetic delivery events to five-minute event-time windows',
+      lang: 'python',
+      code: `events = [("order-a", 305), ("order-b", 301), ("late-order", 200)]
+window_seconds = 300
+
+for event_id, event_time in events:
+    start = (event_time // window_seconds) * window_seconds
+    print(f"{event_id}: [{start}, {start + window_seconds})")`,
+    },
+    check: {
+      question: 'What is the default allowed lateness for a Flink DataStream window?',
+      options: ['Zero; late records after the window watermark are dropped', 'The window duration', 'Unlimited', 'It automatically writes late records to a side output'],
+      answer: 0,
+      explanation: 'Flink window operators default allowed lateness to zero. A positive value retains state for late firings; a side output for late records must be configured separately.',
     },
   },
 

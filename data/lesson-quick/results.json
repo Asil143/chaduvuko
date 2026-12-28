@@ -851,6 +851,10 @@
    ]
   ]
  },
+ "/learn/data-engineering/stream-processing-spark-flink": {
+  "kind": "text",
+  "text": "order-a: [300, 600)\norder-b: [300, 600)\nlate-order: [0, 300)"
+ },
  "/learn/data-engineering/streaming-data": {
   "kind": "text",
   "text": "billing   ['order_created:1001', 'order_paid:1001', 'order_created:1002']\nanalytics ['order_created:1001']\noffsets   {'billing': 3, 'analytics': 1}"
