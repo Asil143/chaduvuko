@@ -93,6 +93,38 @@ export default function PerformanceTuningModule() {
           via partitioning and predicate pushdown.
         </Para>
 
+        <SubTitle>Benchmark, critical path and correctness first</SubTitle>
+        <Para>
+          Before changing code, record a representative baseline: repeated end-to-end
+          wall-clock time, input and output bytes, cluster/warehouse cost, failed or
+          retried work, and a correctness snapshot. Do not compare a cold exploratory
+          run with a warm cache or use only one row count as evidence. Repeat the same
+          workload enough times to report the median and variability for the target
+          environment.
+        </Para>
+        <Para>
+          Amdahl&rsquo;s law limits fixed-workload speedup by the non-parallel or
+          non-optimizable fraction. If extracting is 60 minutes, transforming 30
+          minutes, and publishing 10 minutes, making transformation ten times faster
+          can save only 27 minutes of that 100-minute run. For a DAG, measure the
+          actual critical path rather than summing independent parallel task durations.
+        </Para>
+        <HighlightBox>
+          <Para>
+            <strong>One optimization report should include:</strong> baseline and
+            result, repeated-run range, correctness checks, peak/representative
+            memory and spill, bytes or partitions read, shuffle bytes, cluster or
+            query cost, and the operational work introduced. Report
+            <code> cost / validated result</code> as well as latency.
+          </Para>
+          <Para>
+            An optimization has no meaning until the result is valid. Preserve row
+            counts, keys, duplicates, NULL and join behavior, exact totals, data
+            currency, late-arriving records, and recovery/retry semantics. A faster
+            result that changes the business answer is not an improvement.
+          </Para>
+        </HighlightBox>
+
         <HighlightBox>
           <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text)', fontFamily: 'var(--font-display)', marginBottom: 14 }}>
             The four bottleneck types and their primary fixes
@@ -197,8 +229,9 @@ EXAMPLE EXECUTION PLAN:
   (up to available cores). Too few: executor cores idle. Too many: shuffle
   and task-scheduling overhead.
 
-  RECOMMENDED PARTITION SIZE: 100-200 MB after reading/filtering
-  Total cores in cluster × 2-4 = good default partition count
+  STARTING HEURISTIC: aim for 100-200 MB after reading/filtering
+  Benchmark partition counts against task duration, scheduling overhead and
+  available cores. A formula or default is not a universal optimum.
 
   Default shuffle partitions: spark.sql.shuffle.partitions = 200
   200 is too low for large datasets, too high for small ones. Tune per job:
@@ -207,7 +240,10 @@ EXAMPLE EXECUTION PLAN:
 ADAPTIVE QUERY EXECUTION (AQE — Spark 3.0+):
   spark.conf.set('spark.sql.adaptive.enabled', 'true')
   AQE automatically adjusts partition count after each shuffle based on
-  actual data sizes. Reduces need for manual tuning. ALWAYS enable in production.`}</CodeBox>
+  actual data sizes. Spark 3.2+ enables AQE by default, but managed
+  platforms or older runtimes may differ; verify the effective configuration.
+  Test whether coalescing, join conversion and skew handling help this workload
+  rather than assuming an automatic setting is universally beneficial.`}</CodeBox>
 
         <Para>
           Partition counts and AQE settings describe how Spark plans to run a
@@ -284,10 +320,10 @@ Total: 2 stages, 1 shuffle, 1 broadcast. Clean plan.`}</Output>
         <SectionTitle>Partitioning — The Most Impactful Optimisation in Spark</SectionTitle>
 
         <Para>
-          Partitioning is the single most impactful performance lever in Spark.
-          The right partition strategy reduces the amount of data read, eliminates
-          full-table scans, and aligns data for joins and aggregations without
-          shuffles. There are two distinct partitioning concepts in Spark that
+          Partitioning can be highly impactful, but it is not automatically the
+          largest bottleneck. The right strategy may reduce data read, eliminate
+          full-table scans, or align data for joins and aggregations. There are
+          two distinct partitioning concepts in Spark that
           are frequently confused: file system partitioning (how data is organised
           on disk) and in-memory partitioning (how data is distributed across
           executors during computation).
@@ -334,12 +370,12 @@ df.rdd.getNumPartitions()   # might be 2,000 (one per file)
 # Too many small partitions → too much overhead:
 df = df.coalesce(200)       # reduce without shuffle (downstream only)
 
-# Repartition by join key — align for co-located joins:
+# Repartition by join key — measure whether planning/co-location avoids another shuffle:
 df = df.repartition(400, col('store_id'))
 dim = dim.repartition(400, col('store_id'))
 result = df.join(dim, on='store_id', how='left')
-# Spark detects both DataFrames are partitioned by store_id
-# → uses SortMergeJoin without re-shuffling either side`}</CodeBox>
+# Explain and profile the actual plan. Compatible partitioning can help,
+# but repartitioning itself costs work and does not guarantee a shuffle-free join.`}</CodeBox>
 
         <SubSubTitle>Partition skew — the silent performance killer</SubSubTitle>
 
@@ -396,11 +432,12 @@ result = df_salted.join(dim_exploded, on='store_id_salted', how='left')
         <SubSubTitle>Broadcast hash join — the fastest option</SubSubTitle>
 
         <CodeBox label="Mechanism, when to use it, and forcing it">{`Used when: one table fits in executor memory
-Threshold: spark.sql.autoBroadcastJoinThreshold = 10 MB (default)
+Threshold: spark.sql.autoBroadcastJoinThreshold = 10 MB in Spark 3.5 defaults
+           (verify the runtime's effective setting)
 Mechanism: small table broadcast to ALL executors → hash table in memory
            large table stays in place → each partition queries the hash table
-No shuffle needed → fastest join type. Limitation: small table must fit
-in memory × number of executors.
+No shuffle is needed in this join strategy. The build side must fit
+in memory on each relevant executor; assess runtime and cost before calling it fastest.
 
 WHEN TO USE:
   fact_orders (500M rows) JOIN dim_store (10 stores) → BROADCAST dim_store
@@ -412,23 +449,22 @@ FORCING BROADCAST (when Spark doesn't auto-detect):
 
 TUNING THRESHOLD:
   spark.conf.set('spark.sql.autoBroadcastJoinThreshold', str(100 * 1024 * 1024))
-  # 100 MB — broadcast tables up to 100 MB automatically`}</CodeBox>
+  # Example only: raising this threshold is a memory-and-cost trade-off,
+  # not a guarantee that every 100 MB table fits on every executor.`}</CodeBox>
 
         <SubSubTitle>Sort-merge join — for large × large</SubSubTitle>
 
-        <CodeBox label="Mechanism and the pre-sort optimisation">{`Used when: both tables are large, cannot broadcast either
+        <CodeBox label="Mechanism and partitioning considerations">{`Used when: both tables are large, cannot broadcast either
 Mechanism: (1) shuffle both DataFrames by join key to same partitions,
            (2) sort both sides within each partition, (3) merge-join.
-Cost: 2 shuffles + 2 sorts → most expensive join type.
-Benefit: handles arbitrarily large tables.
+Cost: it can require both shuffles and sorting, depending on co-location and existing plans.
+Benefit: it handles large tables and is a supported fallback when broadcasting is not appropriate.
 
-OPTIMISATION: pre-sort both sides on the join key before the join
-  df_orders = df_orders.repartition(400, col('store_id')) \\
-                       .sortWithinPartitions('store_id')
-  df_events = df_events.repartition(400, col('store_id')) \\
-                       .sortWithinPartitions('store_id')
-  result = df_orders.join(df_events, on='store_id', how='inner')
-  # Spark can use SortMergeJoin without re-shuffling either side`}</CodeBox>
+        CONSIDERATION: repartitioning both sides on the join key may avoid a later shuffle,
+        but Spark still sorts or hashes according to the chosen physical plan.
+        Explain the plan and benchmark; repartitioning can add work and should not be
+        used as a reflex. SortMergeJoin chooses a partition and sort strategy from the plan.
+        `}</CodeBox>
 
         <SubSubTitle>Shuffle hash join, and the Cartesian join trap</SubSubTitle>
 
@@ -461,7 +497,8 @@ WHEN CARTESIAN IS INTENTIONAL (and safe):
 
 GOOD: filter orders to one day (500K rows) THEN join to payments
   df.filter(col('date') == '2026-03-17').join(payments, on='order_id')
-  # 500K rows join to payments instead of 500M rows → 1000× less shuffle data`}</CodeBox>
+  # If the filter is pushed and selective, it can reduce shuffle input.
+  # Verify measured shuffle bytes; Spark's 100x/1000x result is not guaranteed.`}</CodeBox>
       </section>
 
       <Divider />
@@ -491,7 +528,7 @@ WHERE DATE_TRUNC('day', created_at) = '2026-03-17';
 SELECT * FROM silver.orders
 WHERE created_at >= '2026-03-17'::TIMESTAMPTZ
   AND created_at <  '2026-03-18'::TIMESTAMPTZ;
--- Result: 14 micro-partitions scanned out of 10,000. 99.9% pruning.
+-- Verify the result in the warehouse query profile or pruning history.
 
 -- SAME PROBLEM IN BIGQUERY:
 -- SLOW: WHERE DATE(created_at) = '2026-03-17'
@@ -516,7 +553,8 @@ SELECT * FROM fct_orders_wide WHERE date = '2026-03-17';
 SELECT order_id, store_id, order_amount, customer_tier
 FROM fct_orders_wide
 WHERE date = '2026-03-17';
--- ~200× less I/O for a 200-column table.`}</CodeBox>
+-- The exact saving depends on file encoding, engine metadata and billing model.
+-- Compare bytes scanned or data read in the query profile.`}</CodeBox>
 
         <Para>
           Column and partition pruning both reduce how much data the
@@ -529,7 +567,7 @@ WHERE date = '2026-03-17';
 
         <SubSubTitle>Pattern 3 — DISTINCT vs. approximate counting</SubSubTitle>
 
-        <CodeBox label="APPROX_COUNT_DISTINCT trades 2% error for 100x speed">{`-- SLOW for large datasets — DISTINCT sorts/hashes all values:
+        <CodeBox label="Approximate counting trades exactness for engine-specific cost">{`-- SLOW for exact counts — DISTINCT sorts/hashes all values:
 SELECT DISTINCT customer_id FROM silver.orders WHERE date = '2026-03-17';
 
 -- FASTER for counting:
@@ -537,7 +575,8 @@ SELECT COUNT(DISTINCT customer_id) FROM silver.orders WHERE date = '2026-03-17';
 
 -- FASTEST — HyperLogLog approximation (fine for most dashboards):
 SELECT APPROX_COUNT_DISTINCT(customer_id) FROM silver.orders WHERE date = '2026-03-17';
--- ~2% error, 100× faster for large datasets.`}</CodeBox>
+-- Use the engine's documented approximation and error definition.
+-- Do not substitute an approximate count for exact reconciliation or financial totals.`}</CodeBox>
 
         <Para>
           DISTINCT is expensive because it has to sort or hash every value in
@@ -549,19 +588,20 @@ SELECT APPROX_COUNT_DISTINCT(customer_id) FROM silver.orders WHERE date = '2026-
 
         <SubSubTitle>Pattern 4 — correlated subqueries vs. window functions</SubSubTitle>
 
-        <CodeBox label="A correlated subquery re-executes per row; a window function scans once">{`-- SLOW: correlated subquery runs once per order row
+        <CodeBox label="Correlated subqueries and window functions; verify the physical plan">{`-- Potentially repeated work: correlated subquery
 SELECT o.order_id, o.order_amount,
     (SELECT AVG(order_amount) FROM silver.orders o2
      WHERE o2.store_id = o.store_id AND o2.date = o.date)
      AS store_daily_avg
 FROM silver.orders o;
--- For 500K orders: runs the subquery 500K times. Extremely slow.
+-- A mature optimizer may decorrelate or cache it; verify EXPLAIN ANALYZE.
 
 -- FAST: window function, computed once over all rows
 SELECT order_id, order_amount,
     AVG(order_amount) OVER (PARTITION BY store_id, date) AS store_daily_avg
 FROM silver.orders;
--- Window function scans data once. 1000× faster.`}</CodeBox>
+-- The optimizer may rewrite a query, and a window function can still sort or shuffle.
+-- Compare the actual plan, data movement and elapsed time.`}</CodeBox>
 
         <Para>
           A correlated subquery repeats work across rows within a single
@@ -712,13 +752,13 @@ DIAGNOSIS (Delta Lake):
   SELECT file_path, size FROM silver.orders.files ORDER BY size ASC LIMIT 20;
   -- Many files under 1 MB = small file problem`}</CodeBox>
 
-        <CodeBox label="Fix — Delta OPTIMIZE, Z-ORDER, and automation">{`-- Compact all small files in a partition into target size (256 MB default):
+        <CodeBox label="Fix — Delta OPTIMIZE, Z-ORDER, and automation">{`-- Compact small files; verify the table-engine target-size configuration:
 OPTIMIZE silver.orders WHERE order_date = '2026-03-17';
 
 -- Z-ORDER combines compaction with co-location by column:
 OPTIMIZE silver.orders ZORDER BY (store_id, order_date);
--- Files with similar store_id and order_date values are co-located.
--- Queries filtering by store_id skip ~90% of files after Z-ORDER.
+-- Files with similar chosen values are co-located.
+-- Actual pruning depends on query predicates and file-level metadata.
 
 -- AUTOMATING IN AIRFLOW — run after the daily dbt transformation:
 optimize_silver = BashOperator(
@@ -863,7 +903,7 @@ WHEN TO COALESCE: after an aggressive filter, or before writing to reduce
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 24 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'rgba(0,230,118,0.1)', border: '1px solid rgba(0,230,118,0.2)', borderRadius: 6, padding: '4px 10px', fontFamily: 'var(--font-mono)', display: 'inline-block', marginBottom: 20, letterSpacing: '.1em', textTransform: 'uppercase' }}>
-            Scenario — FreshCart · Silver orders pipeline misses its 08:00 ET SLA daily
+            Illustrative scenario — FreshCart · Silver orders pipeline misses its 08:00 ET SLA daily
           </div>
 
           <Para>
@@ -969,7 +1009,7 @@ SUMMARY OF FIXES APPLIED:
             q: 'Q1. What is a shuffle in Spark and why is it expensive?',
             a: `A shuffle is the redistribution of data across executor partitions. It is required when Spark needs to bring data with the same key together — for groupBy, join, distinct, or orderBy operations. Data that currently lives across 100 executor partitions must be moved so that all rows with the same key end up in the same partition.
 
-The expense has three components. First, disk I/O: the executor that sends data must write the output to local disk (the shuffle write), and the receiving executor must read it back from disk (the shuffle read). This disk write-then-read cycle is always present in a shuffle, even before any network transfer.
+The expense has three components. First, disk I/O: shuffle implementations may write intermediate output locally and read it back. The exact disk, memory and spill behavior depends on the engine configuration and runtime.
 
 Second, network transfer: the data moves from the sending executors to the receiving executors over the cluster network. A shuffle of 500 GB means 500 GB moves across the network. Network bandwidth is finite — a large shuffle saturates the network and slows all other traffic.
 
@@ -981,11 +1021,11 @@ AQE (Adaptive Query Execution in Spark 3.0+) can reduce shuffle output size by c
           },
           {
             q: 'Q2. When would you use a broadcast join vs a sort-merge join in Spark?',
-            a: `Broadcast join is used when one side of the join is small enough to fit in executor memory. The small table is sent (broadcast) to all executors as a hash table. When a row from the large table arrives at an executor for processing, it queries the local hash table directly — no shuffle needed. This is the fastest join type. The default threshold is 10 MB (spark.sql.autoBroadcastJoinThreshold), meaning Spark automatically broadcasts tables estimated to be under 10 MB.
+            a: `            Broadcast join is used when one side fits the build-side memory budget on every relevant executor. The small table is sent to executors as a hash table and the other side can then join locally. It can avoid a shuffle, but runtime and memory must be measured. A 10 MB default threshold (spark.sql.autoBroadcastJoinThreshold in supported Spark versions) is an estimate threshold, not proof that a table is safe to broadcast.
 
 Broadcast join is appropriate for: fact table joining a dimension table (10 stores, 365 dates, small lookup tables), any join where one side is a known-small reference table, and joins where Spark incorrectly estimates the table size and you want to force the strategy with a broadcast() hint. The risk is broadcasting a table that is actually large — if the broadcast table does not fit in executor memory, Spark gets an OOM error. Always verify the actual size before forcing a broadcast on a table with uncertain size.
 
-Sort-merge join is used when both sides are large. It shuffles both DataFrames by the join key, sorts within each partition, and then merges. It handles arbitrarily large tables but requires two shuffles and two sorts — the most expensive join type. Appropriate for: large-to-large fact table joins (orders joining to payments, both 100M+ rows), joins where neither side is small enough to broadcast.
+Sort-merge join is used when neither side is suitable for broadcasting or an adaptive engine chooses it. It can shuffle and sort both sides, so data movement and sort cost matter. It is appropriate for large-to-large joins, while pre-partitioning or co-location can alter the physical plan and should be benchmarked.
 
 The decision tree: if either side is clearly small (< 50-100 MB), broadcast it. If both sides are large but one is significantly smaller, try shuffle hash join (one shuffle + hash build). If both sides are large and similar, sort-merge join is the only option — optimise by pre-partitioning on the join key to eliminate one of the shuffles.
 
@@ -1055,7 +1095,7 @@ Fifth, check for architectural issues: is the same source data read multiple tim
           },
           {
             q: 'Leaving spark.sql.shuffle.partitions at its default of 200 regardless of data size',
-            a: 'Part 02 and Part 08\'s Real World diagnosis both show 200 partitions being far too few for a 180-million-row aggregation — under-parallelizing the stage by 4x. The right number scales with data volume (aim for 100-200MB per partition after filtering), not with a value that was never tuned for this specific job.',
+            a: 'Part 02 and Part 08\'s illustrative diagnosis show 200 partitions being far too few for that particular 180-million-row aggregation. The right number depends on runtime data volume, available cores, task overhead and partition distribution. A 100–200 MB target is only a starting heuristic.',
           },
           {
             q: 'Treating every dbt model change as safe to ship without checking whether merge vs insert_overwrite still fits the update pattern',
@@ -1140,19 +1180,20 @@ print(f"speedup={before / after:.2f}x")`}</WorkshopCode>
           <p>Use representative input versions and peak-size cases. Compare keyed results, row counts, exact financial totals and NULL handling. Inspect memory/spill, task distribution and end-to-end runtime. A forced broadcast must fit the relevant memory budget on each worker; if growth breaks that assumption, prefer a supported adaptive plan or revise the join strategy.</p>
           <p>Assessment: report cost per validated interval or million accepted records alongside latency. Include maintenance work, retries, requests and data movement; a faster query is not automatically a cheaper data product.</p>
         </WorkshopAnswer>
-        <p>Related tutorial: <a href="/learn/data-engineering/warehouse-concepts">warehouse query profiles and caching</a>.</p>
+        <p>Official references: <a href="https://spark.apache.org/docs/latest/sql-performance-tuning.html">Spark SQL performance tuning and AQE</a>, <a href="https://docs.getdbt.com/docs/build/incremental-strategy">dbt incremental strategies</a>, <a href="https://docs.delta.io/latest/optimizations-oss.html">Delta Lake optimizations</a>, <a href="https://www.postgresql.org/docs/current/sql-explain.html">PostgreSQL EXPLAIN</a>, <a href="https://cloud.google.com/bigquery/docs/partitioned-tables">BigQuery partition pruning</a>, and <a href="https://docs.snowflake.com/en/user-guide/ui-query-profile">Snowflake Query Profile</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'Diagnose before you optimise. The four bottleneck types — I/O bound (too much data read), CPU bound (expensive computation), memory bound (spill to disk), network bound (large shuffles) — have different fixes. Applying the wrong fix wastes time. Read the Spark UI Stages tab and Tasks histogram before touching any configuration.',
+        'Every tuning claim needs a repeated baseline and a correctness snapshot. Report end-to-end latency, variability, bytes scanned/moved, memory/spill, cluster or query cost, and cost per accepted record or interval.',
         'Spark execution: one action = one job. Jobs are split into stages at shuffle boundaries. Each stage has tasks, one per partition. Shuffles (groupBy, join, distinct, orderBy) are the most expensive operations — they write data to disk and move it across the network. Minimise shuffles, minimise the data that shuffles touch.',
         'File partitioning (partitionBy at write time) enables partition pruning — Spark reads only the directories matching the filter. In-memory partitioning (repartition, coalesce) controls parallelism during computation. The filter must use the partition column directly, without functions — DATE_TRUNC on a timestamp disables pruning.',
-        'Broadcast join is the fastest join: small table broadcast to all executors as a hash table, no shuffle. Threshold: 10 MB default (tunable). Sort-merge join handles large × large but requires two shuffles + two sorts. Force broadcast with broadcast() hint when Spark underestimates table size. Never broadcast a table that is actually large — OOM result.',
-        'Data skew: one key value has far more rows than others. One task takes 10× longer than all others. Fix in order: (1) enable AQE skew join handling (cheapest — just a config), (2) salting (add random suffix to join key, explode small side), (3) two-stage aggregation for groupBy skew. Always check AQE first.',
-        'AQE (Adaptive Query Execution, Spark 3.0+) — always enable in production: spark.sql.adaptive.enabled=true. It automatically coalesces small shuffle partitions, handles skewed join partitions, and can switch join strategies based on runtime data sizes. Reduces the need for manual tuning significantly.',
-        'Shuffle partitions default (200) is wrong for most production jobs. Tune to match data volume: aim for 100-200 MB per shuffle partition after filtering. Formula: (input_data_bytes / 150_MB). AQE with coalescePartitions.enabled also adjusts automatically. Too few: underutilised parallelism. Too many: excessive task overhead.',
-        'dbt incremental strategies: append (rows never change), merge (rows can update — row-level upsert), insert_overwrite (partition-level replacement — most efficient for time-partitioned data), delete+insert (fallback). Use merge_update_columns to limit columns updated on match — prevents unnecessary writes for unchanged columns.',
-        'The small file problem: many small files from incremental writes → slow S3 LIST + many S3 GETs. Fix with Delta OPTIMIZE to compact files into 256 MB target size. Z-ORDER combines compaction with data co-location by column. Run OPTIMIZE daily on recently-written partitions. VACUUM removes files beyond retention.',
+        'Broadcast joins can remove a shuffle, but they consume memory on every worker and are not automatically fastest. Verify the materialized build-side size and runtime. Spark join hints prioritize a strategy; they do not guarantee the build side fits or that end-to-end cost improves.',
+        'Data skew can be diagnosed with task duration and partition size distributions. Try only the fixes supported by the actual join/engine, such as AQE skew splitting, salting or two-stage aggregation, and verify both results and runtime.',
+        'Spark AQE can coalesce post-shuffle partitions, convert join strategies and split supported skewed partitions. Effective defaults depend on the Spark/runtime version. Measure AQE configurations rather than assuming “always on” means optimal for every workload.',
+        'Shuffle partition counts are workload-dependent; 100–200 MB per partition is a starting heuristic, not a guarantee. Test actual partition distributions and task overhead. AQE can coalesce partitions if enabled and supported.',
+        'dbt incremental strategies: append suits immutable sources, merge suits row-level updates, insert_overwrite suits complete partition replacement, and delete+insert is an adapter-dependent fallback. Verify adapter support and use merge_update_columns only where the target adapter supports it.',
+        'Small-file problems depend on file count, size, object-store/API behavior and query plans. Delta OPTIMIZE compacts files, Z-ORDER co-locates selected columns and VACUUM removes unreferenced files under configured retention. Verify table-engine support and retention/time-travel constraints before scheduling maintenance.',
         'Cache strategically: if the same DataFrame is read twice in one pipeline run, cache() after the first read, use for both downstream operations, then unpersist() after use. Each S3 read has real cost in time and money. Redundant reads of large DataFrames are the easiest pipeline performance wins to find and fix.',
       ]} />
 

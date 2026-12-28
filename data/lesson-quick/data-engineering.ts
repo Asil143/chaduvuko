@@ -1254,11 +1254,11 @@ print(dict(sorted(placement.items())))`,
   },
 
   [`${E}/performance-tuning`]: {
-    answer: 'Tune performance by first diagnosing the bottleneck: too much data read (I/O), heavy computation (CPU), spills to disk (memory) or large shuffles (network). Then apply the matching fix: partition pruning and column pruning, broadcast joins, fewer shuffles, or incremental processing.',
+    answer: 'Tune performance by benchmarking a representative workload and identifying the critical path: too much data read (I/O), heavy computation (CPU), spill (memory), or large movement (network). Apply and verify the smallest change that improves validated end-to-end latency or cost.',
     points: [
-      'Shuffles (joins, groupBy, distinct) are the most expensive Spark operations.',
-      'Broadcast a small table to avoid shuffling a large one.',
-      'Filter on partition columns so whole directories are skipped.',
+      'Preserve exact results and recovery behavior before treating an optimization as successful.',
+      'AQE and broadcast thresholds are runtime/version-dependent; verify the physical plan and measured memory.',
+      'Report cost per accepted record or interval, not only elapsed time.',
     ],
     example: {
       label: 'Broadcasting a small dimension in Spark',
