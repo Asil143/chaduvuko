@@ -1166,11 +1166,11 @@ WHERE customer_id = 20;`,
   },
 
   [`${E}/streaming-data`]: {
-    answer: 'A stream is an unbounded sequence of records. A durable partitioned log adds partition append order and replay within retention, while consumers track independent positions. Other streaming sources can provide different guarantees.',
+    answer: 'A stream is an unbounded sequence of records. A durable partitioned log adds partition append order and replay within retention or compaction, while consumers track independent positions. Ordering, delivery and replay guarantees depend on the source, configuration and sink.',
     points: [
-      'Streams are unbounded; there is no "end of the data".',
-      'Corrections are new events; nothing is updated in place.',
-      'Event time (when it happened) differs from processing time.',
+      'Broker append order is partition-scoped; consumer completion and business-event order need separate handling.',
+      'Retention/compaction and checkpoints bound replay; external sinks need idempotency or reconciliation.',
+      'Event time differs from ingestion and processing time; watermarks and allowed lateness are engine-specific.',
     ],
     example: {
       label: 'Two consumers reading the same log at their own offsets',

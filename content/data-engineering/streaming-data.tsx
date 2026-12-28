@@ -307,8 +307,9 @@ export default function StreamingDataModule() {
 
         <Para>
           Every field above has a specific job. <code>event_id</code> makes the
-          event deduplicate-able — if the same event is delivered twice (which will
-          happen), consumers can detect and discard the duplicate. <code>version</code>
+          event deduplicatable only when a consumer preserves or reconciles the ID
+          for the replay horizon. Delivery twice does not make a wrong effect
+          harmless. <code>version</code>
           allows the schema to evolve without breaking existing consumers.
           <code>partition_key</code> documents the intended routing key. The
           producer must actually set the broker record key or partition; a
@@ -718,6 +719,41 @@ export default function StreamingDataModule() {
           rebuild or reconcile the affected destination, make replay safe and
           verify corrections before publishing.
         </Para>
+        <SubTitle>Retention versus compaction — two different replay promises</SubTitle>
+        <Para>
+          Time or size retention removes old segments and limits how far a
+          partition can be replayed. It is not the same as compaction. A
+          delete-policy topic can fall back to the earliest retained position;
+          a compacted topic preserves at least the latest available value for
+          retained keys while removing earlier duplicate key/value records. Kafka
+          can still retain the head of the log and keep offsets as logical
+          positions even when a compacted tail has no record at every offset.
+        </Para>
+        <CodeBox label="choose replay coverage before choosing retention">
+{`DELETE RETENTION:
+  Old segments become unavailable after time/size policy.
+  Replay is possible only for retained offsets and source archives.
+  An archive or snapshot is required for reconstruction beyond the log horizon.
+
+COMPACTED STATE TOPIC:
+  A tombstone (null value) expresses a key removal for the compaction policy.
+  The latest retained value per key may support state rehydration.
+  It does not provide every historical event or every correction sequence.
+
+REPLAY ACCEPTANCE:
+  1. Record earliest available offset for every partition.
+  2. Verify topic cleanup policy and compaction lag.
+  3. Rebuild in an isolated destination.
+  4. Compare source coverage, key/value outcomes and exact totals.
+  5. Approve cutover only after the archive/source and sink are reconciled.
+  6. Retain rollback evidence; replay does not undo external effects.`}
+        </CodeBox>
+        <Callout type="warning">
+          A log offset that has been compacted away can remain a valid seek
+          position and resolve to the next available record. Do not assume every
+          offset has a record or that an empty gap means no changes occurred.
+          Test the exact broker version and topic configuration.
+        </Callout>
       </section>
 
       <Divider />
@@ -801,6 +837,37 @@ export default function StreamingDataModule() {
           partitions. Size partitions and consumers from measured load, resource
           limits and ordering requirements.
         </Para>
+        <SubTitle>Rebalance recovery is an application protocol, not only a broker event</SubTitle>
+        <Para>
+          A group member can lose an assignment before it finishes processing
+          or committing work for that partition. Eager and cooperative/classic
+          rebalances differ; Kafka 4.0 introduced a server-coordinated next
+          generation protocol with incremental assignment and a migration path.
+          The deployed Kafka and client versions determine which protocol is
+          active. Test joins, departures, crash callbacks and duplicate/late
+          work instead of assuming every rebalance pauses the whole group.
+        </Para>
+        <CodeBox label="rebalance-safe consumer invariants">
+{`BEFORE LOSS:
+  Stop assigning work for the revoked partition.
+  Drain or fence work that could write after loss.
+  Commit only offsets whose required effects are durable.
+
+DURING REASSIGNMENT:
+  A new owner may replay records after an uncommitted boundary.
+  Sink effects need stable IDs or a committed transaction boundary.
+  Do not run a second worker's non-idempotent effect on the same partition.
+
+AFTER ASSIGNMENT:
+  Resume at the committed position only if it is still available.
+  Verify source retention and the earliest available offset.
+  Reconcile in-flight effects; do not infer success from callback completion.
+
+DEPLOYMENT CHECK:
+  Pin broker and client versions.
+  Test eager/cooperative or classic/consumer protocol behavior.
+  Measure pause time and duplicate-effect risk before changing assignment.`}
+        </CodeBox>
       </section>
 
       <Divider />
@@ -921,6 +988,32 @@ def process_order(conn, event):
             transactional or idempotency design and reconciliation.
           </Para>
         </HighlightBox>
+
+        <SubTitle>Kafka transactions and external sinks are different boundaries</SubTitle>
+        <Para>
+          An idempotent Kafka producer deduplicates supported retry sequences
+          within a producer session. A transactional producer can atomically
+          fence old producer generations and commit a set of Kafka records. Kafka
+          transactions can also coordinate consumed offsets and output records
+          for read-process-write applications. They do not atomically include
+          an email API, object-store job, Redis update or relational database
+          write unless that external system participates in the same protocol.
+        </Para>
+        <Table
+          headers={['Boundary', 'What can be atomic', 'Replay challenge', 'Required verification']}
+          rows={[
+            { '0': 'Producer session', '1': 'Supported retries for records from one idempotent producer session', '2': 'Application resends or a new producer session', '3': 'Sequence/retry behavior and broker record uniqueness' },
+            { '0': 'Kafka read-process-write', '1': 'Consumed offsets plus Kafka output records in a transaction', '2': 'External callback or sink may happen separately', '3': 'Read-committed consumers and transaction isolation' },
+            { '0': 'Database effect', '1': 'Event claim and database write in one transaction when available', '2': 'Kafka offset and database commit are separate unless coordinated', '3': 'Unique claim/constraint, offset policy and crash injection' },
+            { '0': 'External API/object storage', '1': 'The effect in that service after its own protocol succeeds', '2': 'Timeouts, unknown success and provider retries', '3': 'Receiver idempotency key, status query and reconciliation' },
+          ]}
+        />
+        <Callout type="warning">
+          A payment or shipment consumer must define the exact deduplication key.
+          A payment ID can represent more than one legitimate event or business
+          action. Use the event ID or an explicit effect key, a durable unique
+          claim, and reconciliation against an authoritative system.
+        </Callout>
 
         <TryThis>
           Find a consumer function in a codebase you have access to and ask:
@@ -1555,6 +1648,7 @@ Sink: upsert window key + output version, not blind append of every update`}</Wo
             receiver-side idempotency strategy and reconcile failures.</p>
         </WorkshopAnswer>
         <p>Official references: <a href="https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html">Kafka producer idempotence and transactions</a>, <a href="https://kafka.apache.org/38/javadoc/org/apache/kafka/clients/consumer/KafkaConsumer.html">Kafka consumer offsets and group management</a>, and <a href="https://kafka.apache.org/documentation/#topicconfigs_min.insync.replicas">Kafka topic configuration</a>. Consult the version deployed in your environment.</p>
+        <p>Additional official references: <a href="https://kafka.apache.org/documentation/#design_logcompaction">Kafka log compaction</a>, <a href="https://kafka.apache.org/44/operations/consumer-rebalance-protocol/">Kafka next-generation consumer rebalance protocol</a>, <a href="https://nightlies.apache.org/flink/flink-docs-stable/docs/learn-flink/streaming_analytics/">Flink event-time and watermarks</a>, and <a href="https://spark.apache.org/docs/latest/structured-streaming-programming-guide.html">Spark Structured Streaming checkpoints and event-time processing</a>. Match feature names and defaults to the deployed broker, client and engine versions.</p>
         <p>Follow <a href="/learn/apache-kafka/consumer-groups-offsets">Kafka offsets</a> and <a href="/learn/apache-kafka/delivery-semantics">delivery semantics</a> for concrete broker/client behavior.</p>
       </DEWorkshop>
 
@@ -1568,6 +1662,8 @@ Sink: upsert window key + output version, not blind append of every update`}</Wo
         'Commit-after-processing can replay events. Atomically claim stable event IDs with database effects, preserve claims for the replay horizon, and separately handle external effects and reconciliation.',
         'Event time, ingestion time and processing time describe different clocks. Choose the clock for the metric and configure engine-specific watermark, output and correction policies.',
         'A partitioned topic provides ordering within each partition, not a total order across the topic. Use a stable key for per-entity ordering; a single sequencer or consensus design can provide broader ordering with explicit coordination and capacity trade-offs.',
+        'Retention deletion and log compaction are different replay policies. Verify the earliest available offset, tombstones, key history and archive coverage before resetting a live group.',
+        'A rebalance can revoke assignments before an effect is committed. Fence stale work and use stable sink IDs or transaction boundaries; resolve replay from the exact broker/client protocol version.',
         'Event notification (thin event + callback), event-carried state transfer (fat event, no callback), and event sourcing (log is the database) are three distinct patterns with different coupling, resilience, and complexity trade-offs.',
       ]} />
 
