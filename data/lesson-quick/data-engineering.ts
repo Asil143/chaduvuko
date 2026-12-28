@@ -551,11 +551,11 @@ Card fraud check per swipe     → streaming, milliseconds`,
   },
 
   [`${E}/etl-vs-elt`]: {
-    answer: 'ETL transforms data before loading it into the destination; ELT loads raw data first and transforms it inside the warehouse with SQL (often with dbt). Cheap cloud storage and compute made ELT the modern default because it keeps the raw data.',
+    answer: 'ETL transforms data before the target write. ELT loads an approved source-faithful representation into an analytical destination, then transforms it there. Neither pattern guarantees source retention or is universally cheaper; choose by data policy, recovery, workload, latency, and cost.',
     points: [
-      'ELT keeps raw data, so a transformation bug can be fixed and rebuilt.',
-      'ETL still fits when data must be cleaned or masked before it lands.',
-      'The letters say where the transformation happens.',
+      'ELT can support a rebuild only while required inputs and metadata remain retained and accessible.',
+      'ETL can minimize fields before a broad destination; ELT can use a separately governed landing layer.',
+      'Compare end-to-end movement, storage, compute, operations, and governance costs for the actual workload.',
     ],
     example: {
       label: 'ELT: raw rows are loaded, then transformed in SQL',
@@ -569,10 +569,10 @@ WHERE order_status <> 'Cancelled'
 LIMIT 4;`,
     },
     check: {
-      question: 'What is the main advantage of ELT?',
-      options: ['It needs no warehouse', 'Raw data is preserved, so transformations can be rerun', 'It avoids SQL', 'It is always real-time'],
+      question: 'What is needed to rebuild an ELT model from earlier inputs?',
+      options: ['A larger warehouse', 'The required inputs and metadata must remain retained and accessible', 'ELT must be real-time', 'The loader must discard source values'],
       answer: 1,
-      explanation: 'Because raw data lands untouched, fixing a model and rebuilding from raw is always possible.',
+      explanation: 'ELT can simplify reprocessing only when the necessary source-faithful inputs and metadata still exist and are accessible.',
     },
   },
 

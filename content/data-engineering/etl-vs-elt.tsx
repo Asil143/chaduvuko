@@ -218,7 +218,7 @@ export default function ETLvsELTModule() {
                 in a processing engine, then writes ready-to-use data to the destination.
               </div>
               <div style={{ fontSize: 12, color: 'var(--muted)', fontStyle: 'italic' }}>
-                The destination only ever sees clean, typed, validated data.
+                In this example, the final target receives clean, typed, validated rows; an archive or reject path may hold other data under separate controls.
               </div>
             </div>
             <div style={{ borderLeft: '3px solid #7b61ff', paddingLeft: 16 }}>
@@ -364,7 +364,9 @@ THE RESULT: the design space broadened
           In ETL, the transformation engine sits between the source and the destination.
           Data is extracted from the source, flows through a pipeline that applies
           all transformations, and the output — clean, typed, ready-to-use data —
-          is loaded into the destination. The destination never sees the raw data.
+          is loaded into the final target. In this example, raw inputs remain outside
+          that target; ETL does not prohibit a separate landing archive, staging area,
+          or reject store. Define those boundaries and controls explicitly.
         </Para>
 
         <SubTitle>ETL data flow</SubTitle>
@@ -716,7 +718,7 @@ HOW dbt FITS INTO ELT:
       {/* ── Part 06 — The Modern Hybrid ───────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 06 — The Modern Hybrid" />
-        <SectionTitle>The Modern Stack — ELT by Default, ETL Where Necessary</SectionTitle>
+        <SectionTitle>A Modern Hybrid — Choose ETL or ELT at Each Data Boundary</SectionTitle>
 
         <Para>
           The framing of "ETL vs ELT" implies a binary choice. In practice, mature
