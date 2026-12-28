@@ -192,11 +192,12 @@ ml_feature_store        feature_freshness    team-defined       complete by 06:0
         </Para>
 
         <CodeBox label="PostgreSQL: one row per expected delivery interval">{`CREATE TABLE monitoring.pipeline_slo_tracking (
-    run_id TEXT PRIMARY KEY, pipeline_name VARCHAR(100) NOT NULL,
+            pipeline_name VARCHAR(100) NOT NULL,
     scheduled_start TIMESTAMPTZ NOT NULL, expected_interval_end TIMESTAMPTZ NOT NULL,
     slo_deadline TIMESTAMPTZ NOT NULL, sla_deadline TIMESTAMPTZ,
     actual_start TIMESTAMPTZ, actual_end TIMESTAMPTZ, published_at TIMESTAMPTZ,
-    published_at TIMESTAMPTZ, published_interval_end TIMESTAMPTZ, coverage_status VARCHAR(20),
+            published_interval_end TIMESTAMPTZ, coverage_status VARCHAR(20),
+            run_id TEXT,
     status VARCHAR(20) NOT NULL, attempt_number INT NOT NULL DEFAULT 0,
     rows_processed BIGINT, rows_rejected BIGINT,
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -462,6 +463,55 @@ Runbook:   {runbook_url}
       example into a 3.x DAG as if it were equivalent. See the versioned
       official references below.
     </Callout>
+
+        <SubSubTitle>Deduplicate alerts by incident state, not by message text</SubSubTitle>
+        <Para>
+          Repeated retries should update one incident, not create a new page for
+          every task attempt. Model the alert identity as pipeline + expected
+          interval + error code or failure boundary; store acknowledgement,
+          current attempt and recovery state separately. Resolve only after the
+          expected interval is published and verified, not when the first retry
+          exits successfully.
+        </Para>
+        <CodeBox label="PostgreSQL: alert/incident state keyed by pipeline interval and fault boundary">{`CREATE TABLE monitoring.alert_state (
+    alert_key TEXT PRIMARY KEY,
+    pipeline_name VARCHAR(100) NOT NULL,
+    expected_interval_end TIMESTAMPTZ NOT NULL,
+    run_id TEXT,
+    error_code VARCHAR(100) NOT NULL,
+    status VARCHAR(20) NOT NULL
+      CHECK (status IN ('open', 'acknowledged', 'recovering', 'resolved')),
+    first_seen_at TIMESTAMPTZ NOT NULL,
+    acknowledged_at TIMESTAMPTZ,
+    last_attempt_at TIMESTAMPTZ,
+    resolved_at TIMESTAMPTZ,
+    resolution_evidence TEXT,
+    UNIQUE (pipeline_name, expected_interval_end, error_code)
+);
+
+-- Example key: 'freshcart:silver_orders:2026-03-17T08:00Z:VALIDATION_REJECT'
+-- A retry updates last_attempt_at and keeps one incident state.
+-- Resolution requires committed output and consumer/interval verification.`}</CodeBox>
+        <CodeBox label="Python: deduplicate and update an alert state record">{`def alert_key(pipeline: str, interval_end: str, error_code: str) -> str:
+    return f"{pipeline}:{interval_end}:{error_code}"
+
+def incident_update(db, pipeline: str, interval_end: str,
+                    error_code: str, run_id: str, attempt_at: str) -> str:
+    key = alert_key(pipeline, interval_end, error_code)
+    # UPSERT the alert state; do not compare free-form message text.
+    db.execute(
+        "INSERT INTO monitoring.alert_state "
+        "(alert_key,pipeline_name,expected_interval_end,run_id,error_code,"
+        " status,first_seen_at,last_attempt_at) "
+        "VALUES (:key,:pipeline,:interval,:run,:error,'open',:now,:now) "
+        "ON CONFLICT (alert_key) DO UPDATE SET "
+        "run_id=EXCLUDED.run_id, last_attempt_at=EXCLUDED.last_attempt_at,"
+        " status=CASE WHEN monitoring.alert_state.status='resolved'"
+        " THEN 'open' ELSE monitoring.alert_state.status END",
+        {"key": key, "pipeline": pipeline, "interval": interval_end,
+         "run": run_id, "error": error_code, "now": attempt_at},
+    )
+    return key`}</CodeBox>
       </section>
 
       <Divider />

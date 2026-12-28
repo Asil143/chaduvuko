@@ -1076,11 +1076,11 @@ FROM checks;`,
   },
 
   [`${E}/monitoring-observability`]: {
-    answer: 'Data observability monitors consumer-visible freshness and completeness using expected intervals, source progress, committed publication, and quality results. Structured logs, bounded metrics, and appropriately scoped traces support diagnosis. An SLI defines a measured outcome, population, and window; an SLO is the target, and an SLA is an agreement.',
+    answer: 'Data observability monitors consumer-visible freshness and completeness using expected intervals, source progress, committed publication and quality results. Missing intervals need run-aware identity, while retries and alerts need deduplicated incident state. Logs, bounded metrics and appropriately scoped traces support diagnosis.',
     points: [
-      'Persist expected intervals before execution so missed schedules remain detectable.',
+      'Persist expected intervals before execution so missed schedules remain detectable; run_id may remain null until a run starts.',
       'Correlate stable orchestration run IDs with task attempts; do not treat run IDs as trace IDs.',
-      'Monitor DLQ depth and age; reprocess idempotently with bounded, non-sensitive error details.',
+      'Deduplicate alerts by pipeline interval and fault boundary, and resolve after verified publication.',
     ],
     example: {
       label: 'Find expected pipeline intervals that were not published',
