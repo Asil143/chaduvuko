@@ -1226,11 +1226,11 @@ print("topic: billing sees", topic, "| analytics sees", topic)`,
   },
 
   [`${E}/distributed-systems`]: {
-    answer: 'Distributed data systems spread data and work across machines, which brings trade-offs: under a network partition you choose consistency or availability (CAP), replicas can lag, data must be partitioned (sharded) by a key, and failures mean messages may be delivered more than once.',
+    answer: 'Distributed data systems spread data and work across machines, so guarantees must be stated per operation and failure state. CAP, replica lag, quorum intersection, partition skew, and retry semantics create different trade-offs rather than one universal label.',
     points: [
-      'Consistency ranges from linearisable to eventual.',
-      'Reads from followers can be stale.',
-      'Design consumers to handle duplicate messages (at-least-once).',
+      'Consistency ranges from linearizable to eventual; the exact operation and failure state determine the guarantee.',
+      'Fixed quorums use W + R > N for overlap, but reconciliation and concurrent versions still matter.',
+      'Wall-clock skew, partition hot spots, and data skew affect ordering, load balance, and correctness differently.',
     ],
     example: {
       label: 'Hash partitioning spreads keys across shards',
