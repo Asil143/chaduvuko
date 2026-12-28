@@ -29,6 +29,148 @@ export default function DataContractsModule() {
       </section>
 
       <section style={{ marginBottom: 56 }}>
+        <SectionTag text="// Part 05A — Table Contracts and dbt" />
+        <SectionTitle>Database Contracts Need Adapter-Specific Enforcement</SectionTitle>
+        <Para>For a table or dbt model, a contract should declare each returned column, a warehouse-executable type, ordering where it is part of the producer/consumer interface, constraints where the adapter supports and enforces them, and the migration behavior for new, renamed or removed columns. dbt model contracts compare configured column names and types to the model result and can include supported constraints. Constraints such as primary, foreign and unique keys are adapter-dependent: a platform may store metadata but not reject violations. The contract proves only the properties it actually enforces.</Para>
+        <CodeBox language="yaml">{`models:
+  - name: payments_settled
+    config:
+      contract:
+        enforced: true
+    columns:
+      - name: payment_id
+        data_type: varchar
+        constraints:
+          - type: not_null
+      - name: amount_minor
+        data_type: bigint
+        constraints:
+          - type: not_null
+      - name: currency
+        data_type: varchar
+        constraints:
+          - type: not_null
+      - name: settled_at
+        data_type: timestamp
+        constraints:
+          - type: not_null`}</CodeBox>
+        <Para>Specify precision and scale for decimal types instead of relying on a warehouse or adapter default. In SQL, <code>numeric</code> without an explicit scale can silently behave differently across an adapter or platform. Contract enforcement can also order columns or require the returned result to match the YAML exactly. It does not make an enum closed, a currency scale accurate, or a ledger row complete. Add semantic tests, reconciliation, freshness and lineage separately.</Para>
+        <Callout label="Contract enforcement is not a database constraint claim" type="warning">Before promising uniqueness or referential integrity, verify the target adapter's support and enforcement matrix. dbt may define a constraint in metadata while the warehouse does not prevent an invalid row; a generic test or application-side boundary may still be the only executable check.</Callout>
+      </section>
+
+      <section style={{ marginBottom: 56 }}>
+        <SectionTag text="// Part 05B — Contract CI as a Mixed-Version Exercise" />
+        <SectionTitle>Test the Proposal, the Writer, and the Reader Together</SectionTitle>
+        <Para>A schema check in CI should use representative old, candidate, and newest writer/reader schemas. It should include the retained replay horizon, direct consumers, external JSON or Protobuf behavior, and the actual format serializer. A passing registry registration does not replace application fixtures, because a registry result is a structural policy result while a consumer test proves application behavior.</Para>
+        <CodeBox language="python">{`scenarios = [
+    ("v1 writer -> v2 reader", "pass"),
+    ("v2 writer -> v1 reader", "pass"),
+    ("archived v0 writer -> v2 reader", "pass"),
+    ("v2 writer -> external JSON v1 reader", "pending"),
+]
+
+blocked = [
+    name
+    for name, result in scenarios
+    if result != "pass"
+]
+
+print("blocked_deploys=", blocked)
+if blocked:
+    raise SystemExit("contract CI: execute the external-reader rollout before producer release")`}</CodeBox>
+        <Para>The CI gate should fail closed for a required compatibility pair, block only the affected producer/consumer release, preserve the evidence of the reader/writer pair, and publish a clear next action. “Blocked” is useful only if the runbook identifies the side that must deploy first and the rollback path if the rollout stalls. Add the contract version, schema subject or model name, serializer version, consumer version and replay fixture ID to the job result.</Para>
+      </section>
+
+      <section style={{ marginBottom: 56 }}>
+        <SectionTag text="// Part 06 — Interview and Incident Preparation" />
+        <SectionTitle>Five Schema Evolution Questions With Complete Answers</SectionTitle>
+        <div style={{ display: "grid", gap: 16 }}>
+          {[
+            {
+              q: "What is the difference between backward, forward, full, and transitive compatibility?",
+              a: "Backward means a new reader can read old retained data. Forward means an old reader can read new retained or live data. Full means the checked pairing supports both directions. Transitive modes check against the configured history of earlier versions instead of only the latest adjacent version. The exact result depends on the format and registry implementation.",
+            },
+            {
+              q: "When does a field addition break an application?",
+              a: "It can break a strict reader, a JSON/Protobuf mapping, a SQL named-column contract, or a report that assumes exact object shape even if the registry calls the addition backward compatible. Unknown fields, null/default semantics, and consumer code determine whether the structural result is usable.",
+            },
+            {
+              q: "How do you roll out a unit or type change?",
+              a: "Treat it as semantic and usually breaking. Add a named replacement field, retain the old field, prepare old/new readers, dual-write only if conversion is deterministic, reconcile exact values and keys, backfill with checkpoints, switch consumers, and remove the legacy field only after replay and rollback evidence.",
+            },
+            {
+              q: "How does dbt model-contract enforcement differ from data-quality tests?",
+              a: "An enforced dbt contract compares the model result with declared column names, types and supported warehouse constraints. Data-quality tests can check grain, relationships, freshness or business ranges that the contract does not encode. Both need to be selected and wired to the publication decision.",
+            },
+            {
+              q: "What must a schema rollback plan contain?",
+              a: "Stop rules, producer and consumer version pairs, the old/new representations, retry and replay checkpoints, conflict resolution, exact reconciliation evidence, data-repair or backfill work, and a retirement window. Rolling back code does not restore a lossy conversion or deleted source field.",
+            },
+          ].map((item, i) => (
+            <div key={i} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 12, padding: "18px 20px" }}>
+              <div style={{ fontSize: 14, fontWeight: 800, color: "var(--text)", marginBottom: 8 }}>{item.q}</div>
+              <Para>{item.a}</Para>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section style={{ marginBottom: 56 }}>
+        <SectionTag text="// Part 07 — Common Mistakes and Errors" />
+        <SectionTitle>Mistakes and Fixes That Show Up in Production</SectionTitle>
+        {[
+          {
+            mistake: "Assuming a passing registry compatibility check proves every consumer is safe.",
+            fix: "Run representative reader/writer fixtures, external serializer tests, SQL/report consumers and replay history. The registry result does not prove application semantics or a successful deployment.",
+          },
+          {
+            mistake: "Renaming a field and changing its unit in one release.",
+            fix: "Separate structural rename from semantic conversion. Add and reconcile the replacement, document currency and scale, and keep the old field until usage and replay evidence supports retirement.",
+          },
+          {
+            mistake: "Using a binary float to convert money or paise.",
+            fix: "Use integer minor units or an exact decimal representation. Compare exact totals and retain currency context; do not infer scale from a number alone.",
+          },
+          {
+            mistake: "Closing a JSON object with additionalProperties: false in a composed schema.",
+            fix: "Check the selected draft and composition keywords. In Draft 2020-12, understand additionalProperties versus unevaluatedProperties and validate the exact composed schema with the target validator.",
+          },
+          {
+            mistake: "Reusing a deleted Protobuf field number or name where JSON is serialized.",
+            fix: "Reserve deleted numeric field numbers and, where relevant, names. Test old binary and ProtoJSON readers and consumers before the reuse prohibition is retired.",
+          },
+          {
+            mistake: "Rewriting a table backfill and rerunning it without checkpoints or retry evidence.",
+            fix: "Partition work by a stable range/key, preserve source and code versions, make each update idempotent, reconcile missing/mismatched values, and resume from the last verified checkpoint.",
+          },
+        ].map((item, i) => (
+          <div key={i} style={{ background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 10, padding: "18px 20px", marginBottom: 14 }}>
+            <div style={{ fontSize: 13, fontWeight: 800, color: "var(--text)", marginBottom: 6 }}>✕ {item.mistake}</div>
+            <div style={{ fontSize: 14, color: "var(--muted)", lineHeight: 1.8 }}>✓ {item.fix}</div>
+          </div>
+        ))}
+        <CodeBox language="text">{`Avro missing-default error
+Cause: the reader requires a field that the old writer omits and no reader default or compatible union is supplied.
+Fix: add a semantics-appropriate default, test archived writer fixtures, and publish the new reader before the producer if using backward compatibility.
+
+Protobuf renamed JSON field
+Cause: binary field names and numbers have different compatibility behavior; JSON names can be external-facing.
+Fix: reserve or rename explicitly, test the ProtoJSON mapping, and update clients that name the field.
+
+JSON Schema composed-object rejection
+Cause: additionalProperties: false only sees properties in the same schema object in common drafts.
+Fix: use the appropriate unevaluatedProperties or scope-aware design and validate the exact composed schema draft.
+
+Backfill mismatch
+Cause: currency, scale, timezone, source version or correction timing is not defined in the migration.
+Fix: stop changing output, isolate source ranges, use exact arithmetic, and reconcile missing and mismatched rows before switching.
+
+dbt contract mismatch
+Cause: the adapter does not enforce every declared constraint or the query result has an implicit type/coercion.
+Fix: verify the installed adapter's contract support and constraints, pin explicit precision/scale, and add executable quality checks for business invariants.`}</CodeBox>
+      </section>
+
+      <section style={{ marginBottom: 56 }}>
         <SectionTag text="// Part 02 — Contract Surface" />
         <SectionTitle>Include Semantics, Quality, and Ownership</SectionTitle>
         <Para>Useful contract fields include stable identifiers, data types, required/optional status, units and currency, enumerations or ranges where meaningful, event-time meaning and timezone, allowed lateness, delivery cadence, duplicate and ordering behavior, privacy classification, producer and consumer owners, freshness objectives, retention or replay expectations, and change-notification rules. State the population and measurement window for a quality promise; “complete” or “fresh” is not operationally testable without an expected interval and a named clock.</Para>
@@ -38,12 +180,13 @@ export default function DataContractsModule() {
   "version": 1,
   "owner": "payments-platform",
   "consumers": ["analytics", "fraud"],
-  "event_time": {"field": "occurred_at", "timezone": "UTC", "meaning": "payment attempt time"},
+  "event_time": {"field": "settled_at", "timezone": "UTC", "meaning": "payment settlement time"},
   "fields": {
     "payment_id": {"type": "string", "required": true, "meaning": "stable business identifier"},
     "amount_minor": {"type": "integer", "required": true, "meaning": "amount in currency minor units"},
     "currency": {"type": "string", "required": true, "allowed_values": ["INR", "USD"]},
-    "customer_id": {"type": "string", "required": false, "classification": "restricted", "meaning": "omit when unknown; if present it must be non-empty"}
+    "customer_id": {"type": "string", "required": false, "classification": "restricted", "meaning": "omit when unknown; if present it must be non-empty"},
+    "settled_at": {"type": "string", "format": "date-time", "required": true, "meaning": "settlement time in UTC"}
   },
   "delivery": {
     "cadence": "event-driven",
@@ -100,6 +243,29 @@ Registry policies:
   subject settings and format-specific edge cases vary. Test the actual
   registry, serializer, deserializer and consumer versions you deploy.`}</CodeBox>
         <Para>These are examples of distinct format mechanics, not a complete compatibility matrix. For example, a registry's JSON Schema compatibility result depends on its configured policy and content model; do not infer registry behavior from the JSON Schema specification alone. Read the serializer and registry's exact rules and run the old/new reader-writer matrix in CI.</Para>
+        <Para>For an end-to-end rollout, name the deployed reader and writer versions, the retained writer versions, the serialization format, and the compatibility result for every pair. A registry check against a new schema and the immediately previous schema is not enough when an old worker or replay job can still emit or consume a much earlier version.</Para>
+        <Table rows={[
+          ['Old producer / old consumer', 'Baseline', 'Normal until all new deploys are accepted.'],
+          ['Old producer / new consumer', 'Backward reader-writer direction', 'Deploy/test the new consumer before requiring new producer output.'],
+          ['New producer / old consumer', 'Forward reader-writer direction', 'Deploy/test the old consumer first or keep output compatible.'],
+          ['New producer / new consumer', 'New baseline pair', 'Validate new fields, defaults, delivery, duplicates and loss of old semantics.'],
+          ['Old retained event / new consumer', 'Replay and history', 'Test actual archived writers, not just the latest fixture.'],
+          ['New event / old external consumer', 'External/indirect reader', 'Document unknown-field and JSON/Proto behavior; do not rely on registry ownership alone.'],
+        ]} />
+        <Callout label="Deployment order is a property of compatibility and operations" type="info">A backward-compatible Avro or JSON change may still require reader-first deployment for data already in the topic. A forward-compatible change may require producer-first deployment. FULL only removes a structural uncertainty when the product/rules and deployed versions satisfy both directions; it does not prove semantic meaning.</Callout>
+        <CodeBox language="python">{`# Illustrative compatibility evidence record
+writer_reader_pairs = [
+    ("v1", "v1", "pass", "baseline"),
+    ("v1", "v2", "pass", "new reader consumes retained old writer"),
+    ("v2", "v1", "pass", "old reader consumes new writer"),
+    ("v2", "v2", "pass", "new writer and reader"),
+    ("archived-v0", "v2", "pending", "old retained writer must be replay-tested"),
+]
+
+blocked = [pair for pair in writer_reader_pairs if pair[2] != "pass"]
+print("compatibility_pairs_blocked=", len(blocked))
+for pair in blocked:
+    print(*pair)`}</CodeBox>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -144,7 +310,7 @@ FROM analytics.payment_events
         <CodeBox language="python">{`from datetime import datetime, timedelta
 
 ALLOWED_FIELDS = {
-    "payment_id", "amount_minor", "currency", "customer_id", "occurred_at"
+    "payment_id", "amount_minor", "currency", "customer_id", "settled_at"
 }
 
 def validate_payment(row: dict[str, object]) -> list[str]:
@@ -170,19 +336,19 @@ def validate_payment(row: dict[str, object]) -> list[str]:
     if not isinstance(currency, str) or currency not in {"INR", "USD"}:
         errors.append("currency is not in the supported set")
 
-    occurred_at = row.get("occurred_at")
-    if not isinstance(occurred_at, str):
-        errors.append("occurred_at must be an ISO timestamp string")
+    settled_at = row.get("settled_at")
+    if not isinstance(settled_at, str):
+        errors.append("settled_at must be an ISO timestamp string")
     else:
         try:
-            parsed = datetime.fromisoformat(occurred_at.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(settled_at.replace("Z", "+00:00"))
         except ValueError:
-            errors.append("occurred_at is not parseable")
+            errors.append("settled_at is not parseable")
         else:
             if parsed.utcoffset() is None:
-                errors.append("occurred_at must include a timezone offset")
+                errors.append("settled_at must include a timezone offset")
             elif parsed.utcoffset() != timedelta(0):
-                errors.append("occurred_at must represent UTC")
+                errors.append("settled_at must represent UTC")
 
     unknown = sorted(set(row) - ALLOWED_FIELDS)
     if unknown:
@@ -194,7 +360,7 @@ record = {
     "amount_minor": 12500,
     "currency": "INR",
     "customer_id": "c-9",
-    "occurred_at": "2026-10-12T10:00:00Z",
+    "settled_at": "2026-10-12T10:00:00Z",
 }
 invalid_record = {**record, "amount_minor": True}
 print("valid" if not validate_payment(record) else "quarantine")
@@ -206,7 +372,7 @@ print("boolean_amount:", validate_payment(invalid_record))`}</CodeBox>
       </section>
 
       <section style={{ marginBottom: 56 }}>
-        <SectionTag text="// Part 06 — Governance and Lifecycle" />
+        <SectionTag text="// Part 08 — Governance and Lifecycle" />
         <SectionTitle>Contracts Need Owners and a Retirement Process</SectionTitle>
         <Para>Assign a producer owner accountable for publishing accurate meaning and a consumer contact for impact review. Name the person or team who owns the compatibility policy, schema registration, boundary validation, alert response, and exception approval; those roles may differ. Keep a compatibility test in CI for known consumers or representative schemas. Announce breaking changes through a durable channel and include a migration guide, deprecation milestone, sample records, and a way to ask questions. Record which consumers still depend on the old form; a deadline without dependency evidence is a guess.</Para>
         <Para>Track the immutable contract or schema version with each published record or dataset when versions can coexist. For immutable events, do not rewrite history to make old records appear to have the latest shape; use explicit version-aware readers or a normalization layer. For tables, a catalog entry, migration identifier, and source snapshot can provide context. In either case, replay and backfill workflows must be able to interpret older data for as long as the product promises to retain or reprocess it.</Para>
@@ -222,7 +388,7 @@ print("boolean_amount:", validate_payment(invalid_record))`}</CodeBox>
       </section>
 
       <section style={{ marginBottom: 56 }}>
-        <SectionTag text="// Part 07 — Guided Contract Review" />
+        <SectionTag text="// Part 09 — Guided Contract Review" />
         <DEWorkshop title="Migrate payment amounts without changing their meaning" objective="Design a format-aware, observable rollout for a payment-unit change while old readers and historical replay still exist." prerequisites="Know nullable fields, integer minor units, reader/writer direction, exact decimal arithmetic, and the expand-migrate-contract pattern.">
           <Para>A producer currently emits <code>amount</code> as an integer number of INR paise and proposes <code>amount_rupees</code> as a decimal. It also wants to add optional <code>settled_at</code>. Analytics, fraud, and a retained event archive consume the old shape on different schedules. One downstream reader treats unknown fields as errors. Decide what is structural, what is semantic, and what must be true before the old field can be removed.</Para>
           <WorkshopCode language="python" expectedOutput={'conversion_exact=True\nnew_reader_can_read_old=True\nold_reader_can_read_new=False\nretire_legacy=False'}>{`from decimal import Decimal
@@ -248,7 +414,7 @@ print(f"retire_legacy={not active_old_consumers and replay_horizon_verified}")`}
       </section>
 
       <section style={{ marginBottom: 48 }}>
-        <SectionTag text="// Part 08 — Key Takeaways" />
+        <SectionTag text="// Part 10 — Key Takeaways" />
         <KeyTakeaways items={[
           'A contract captures meaning, units, quality, timing, delivery/replay behavior, privacy, ownership, and change policy—not just field types.',
           'Backward, forward, and full compatibility describe configured reader/writer directions; format, registry, schema history, and deployed consumer behavior matter.',
@@ -263,7 +429,7 @@ print(f"retire_legacy={not active_old_consumers and replay_horizon_verified}")`}
       </section>
 
       <section style={{ marginBottom: 48 }}>
-        <SectionTag text="// Official References and Version Notes" />
+        <SectionTag text="// Part 11 — Official References and Version Notes" />
         <SectionTitle>Check the Format and Registry You Actually Deploy</SectionTitle>
         <Para>The compatibility examples below are scoped to the named specifications or product documentation. Registry defaults and policy names are not universal. Verify the schema draft, compatibility mode, transitivity, serializer/deserializer versions, and consumer rollout matrix in the target environment before relying on a check.</Para>
         <ul style={{ paddingLeft: 22, color: 'var(--muted)', fontSize: 13, lineHeight: 1.9 }}>

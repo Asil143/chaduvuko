@@ -1034,11 +1034,11 @@ WHERE order_status IS NULL
   },
 
   [`${E}/data-contracts-schema-evolution`]: {
-    answer: 'A data contract records semantic meaning, units, quality, delivery and replay behavior, ownership, and change policy. Backward, forward, and full compatibility are configured reader/writer checks; exact rules depend on the format, registry, and consumer versions.',
+    answer: 'A data contract records semantic meaning, units, quality, delivery, replay, ownership and change policy. Compatibility is a reader/writer and format-specific guarantee; dbt contracts, registry checks and application fixtures validate different parts of the rollout.',
     points: [
-      'Avro defaults, Protobuf field numbers, and JSON Schema unknown-property rules differ; there is no universal safe-change list.',
-      'A schema or registry check does not prove semantic correctness, runtime data quality, or every consumer behavior.',
-      'Expand, migrate, reconcile, and retire only after consumer adoption, retained-history, replay, and rollback requirements are verified.',
+      'Test old/new writer-reader pairs and retained replay data; registry compatibility alone does not prove every consumer is safe.',
+      'Avro defaults, Protobuf field numbers and JSON Schema closed-object rules are different format mechanics.',
+      'Expand, migrate, reconcile and retire only after dbt/warehouse constraints, backfill, mixed-version and rollback evidence are verified.',
     ],
     example: {
       label: 'Check exact INR paise-to-rupees backfill parity with decimal SQL',
