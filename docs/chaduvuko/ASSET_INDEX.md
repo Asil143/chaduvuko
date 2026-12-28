@@ -1,6 +1,6 @@
 # Chaduvuko — Asset Index
 
-_Last consolidated: October 13, 2026_
+_Last consolidated: December 5, 2026_
 
 ## Branding
 1. **Chaduvuko Learning Growth Logo.png**
@@ -37,6 +37,16 @@ _Last consolidated: October 13, 2026_
    - Approved master structure: AI-Era Core, six Schools, ten Career Paths, lesson anatomy, engagement system, phased rollout. Phase 1 (schools and career paths) implemented.
 9. **Schools and career paths** (`lib/catalog/schools.ts`, `data/career-paths.ts`, `lib/catalog/paths.ts`)
    - Source data for `/learn/schools` and `/learn/paths`. Career-path module names must match catalog sections; `validate-catalog` checks them.
+
+10. **User-provided learning and career infographic references** (December 5, 2026)
+    - The originals remain in `/Users/asil/Downloads/` and are indexed here by their supplied filenames. They are reference material, not approved website assets. Do not copy the screenshots or their third-party branding into the site; adapt useful ideas into original, accessible Chaduvuko content and visual design.
+    - `WhatsApp Image 2026-12-05 at 18.52.34 (1).jpeg` — SQL cheat sheet covering queries, joins, grouping, CTEs, transactions, window functions, indexes, and related topics. Relevant to the existing `/learn/sql/cheatsheet` reference page.
+    - `WhatsApp Image 2026-12-05 at 18.52.34 (2).jpeg` and `WhatsApp Image 2026-12-05 at 18.52.34 (3).jpeg` — two WhatsApp captures of the same AI Engineering roadmap graphic. Its broad progression can inform navigation across `/learn/python`, `/learn/ai-ml`, `/learn/generative-ai`, `/learn/agentic-ai`, and `/learn/devops-mlops`; derive order from Chaduvuko prerequisites rather than its fixed sequence.
+    - `WhatsApp Image 2026-12-05 at 18.52.34.jpeg` — Data Science roadmap graphic, from programming and math through SQL, analysis, modeling, deployment, projects, and interviews. Potential context for `/learn/ai-ml` and `/learn/analytics-engineering-data-analytics`.
+    - `WhatsApp Image 2026-12-05 at 18.52.35.jpeg` and `WhatsApp Image 2026-12-05 at 18.52.35 (1).jpeg` — broad “high-demand skills” career exploration graphics. Treat demand claims as time-sensitive and verify them before publishing; some listed fields sit outside Chaduvuko’s current learning scope.
+    - `WhatsApp Image 2026-12-05 at 18.52.35 (2).jpeg` — programming languages grouped by career area. May inform learner discovery in `/learn/paths` and `/learn/find-your-path`; avoid presenting one language as universally best for a career.
+    - `WhatsApp Image 2026-12-05 at 18.52.35 (3).jpeg` — SQL command-family diagram (DDL, DML, DCL, TCL, DQL). Treat command classification and syntax as database/dialect-dependent; check the relevant database documentation before teaching specifics.
+    - General use: the graphics suggest compact visual summaries and clear progression cues. Validate technical details and current claims independently, and apply Chaduvuko's existing navy, green, and teal identity. They do not by themselves authorize changes to course scope, curriculum order, or publication claims.
 
 ## Asset rule
 For all future Chaduvuko posters, presentations, thumbnails and hiring graphics, use the official original logo unless the user explicitly requests a new logo concept.

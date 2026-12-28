@@ -132,20 +132,24 @@ export default function CDCModule() {
         <Para>
           Lesson 26 introduced CDC as one of three ingestion patterns. This lesson
           goes much deeper — the internal mechanics of the WAL, how Debezium turns
-          binary log records into structured events, the Schema Registry contract
-          that prevents breaking changes, the Outbox Pattern that solves dual-write
-          consistency, event ordering guarantees and their limits, and what it
-          actually takes to operate CDC reliably in production.
+          logical changes into structured events, optional Schema Registry
+          compatibility contracts, the Outbox Pattern for the database/broker
+          dual-write gap, event ordering guarantees and their limits, and what it
+          takes to operate CDC reliably in production.
         </Para>
 
         <Para>
-          CDC is the most powerful and most complex ingestion pattern. It is powerful
-          because it captures <em>everything</em> the database does — with no
-          low polling delay and tracked deletes when the source/connector supports them.
+          CDC is a powerful and complex ingestion pattern. A configured connector can
+          capture committed row-level changes for selected tables, including deletes
+          when the source and connector support them. It does not capture every
+          database action: reads are not changes, DDL handling varies, and publications,
+          table filters, replica identity, and connector settings define what is emitted.
+          Log-based CDC can reduce polling delay, but it is asynchronous rather than
+          instantaneous.
           Before-image coverage depends on replica identity and source settings. It
-          introduces infrastructure (Kafka, Debezium, Schema Registry), operational
+          introduces infrastructure (Kafka, Debezium, and optionally Schema Registry), operational
           requirements (WAL configuration, replication slot monitoring), and
-          correctness challenges (event ordering, at-least-once delivery, schema
+          correctness challenges (event ordering, replay-safe delivery, schema
           evolution) that query-based ingestion patterns do not have.
         </Para>
 
@@ -160,7 +164,7 @@ export default function CDCModule() {
             {[
               { num: '01', name: 'WAL internals', desc: 'What the WAL is, how logical replication works, LSN tracking.' },
               { num: '02', name: 'Debezium architecture', desc: 'Connector lifecycle, snapshot modes, event structure.' },
-              { num: '03', name: 'Schema Registry', desc: 'Why it exists, Avro schemas, compatibility modes.' },
+              { num: '03', name: 'Schema contracts', desc: 'Optional Schema Registry, Avro schemas, compatibility modes.' },
               { num: '04', name: 'Outbox Pattern', desc: 'Solving dual-write with transactional outbox.' },
               { num: '05', name: 'Event ordering', desc: 'What CDC guarantees and where ordering breaks down.' },
               { num: '06', name: 'Schema evolution', desc: 'Coordinate source DDL, connector metadata, and consumer compatibility.' },
@@ -198,91 +202,104 @@ export default function CDCModule() {
         <SectionTitle>The Write-Ahead Log — What It Is and How CDC Reads It</SectionTitle>
 
         <Para>
-          The Write-Ahead Log is PostgreSQL&rsquo;s durability guarantee. Every change
-          to the database is recorded in the WAL <em>before</em> the actual data
-          pages are modified. On a crash, PostgreSQL replays the WAL from the last
-          checkpoint to recover all committed transactions. The WAL is an ordered,
-          append-only, sequential log of every database operation — it is the
-          authoritative record of everything the database has done.
+          The Write-Ahead Log (WAL) is central to PostgreSQL crash recovery. WAL
+          records are flushed before the corresponding data pages must be written;
+          after a crash, PostgreSQL replays the required records to recover a
+          transactionally consistent database. The WAL is an ordered stream of
+          physical and transaction records, not a ready-made table-change feed.
+          It can contain records for work that later aborts, and the server recycles
+          or removes old segments when they are no longer needed.
         </Para>
 
         <Para>
           CDC leverages the WAL not for crash recovery but for change streaming.
-          Because the WAL already records every INSERT, UPDATE, and DELETE in
-          precise order, it is the perfect source for a change stream. The challenge
-          is reading it: the WAL is in a binary format designed for internal database
-          use, not for external consumption. PostgreSQL&rsquo;s logical replication feature
-          solves this by decoding the WAL into a structured, readable format.
+          Logical decoding interprets relevant WAL records and exposes committed
+          changes through a logical replication protocol or SQL functions. A decoding
+          output plugin and connector turn those records into row events; configured
+          publications, table filters, and replica identity affect what can be
+          produced. The physical WAL representation is internal and is not a
+          guaranteed before/after row image for every operation.
         </Para>
 
         <SubSubTitle>The three WAL levels</SubSubTitle>
 
-        <CodeBox label="Only one WAL level is usable for CDC">{`MINIMAL:
+        <CodeBox label="WAL levels add decoding information; they do not promise full row images">{`MINIMAL:
   Records only what is needed for crash recovery.
-  Does NOT record enough information for logical decoding. Cannot be used for CDC.
-  This is the default in older PostgreSQL versions.
+  Does not include the information required for logical decoding.
 
 REPLICA:
-  Records enough for physical replication (exact byte-for-byte copy).
-  Still does NOT record enough for logical decoding. Used for standby
-  replicas, not CDC.
+  Adds information used for WAL archiving and physical replication.
+  Whether logical decoding can operate at this level depends on PostgreSQL
+  version and slot configuration; check the deployed server documentation.
 
 LOGICAL:
-  Records full before and after images of changed rows. Includes enough
-  information for logical decoding — exactly what CDC needs.
-  Required for Debezium and any WAL-based CDC tool.
-  Slight overhead: larger WAL files due to full row images.
-  Setting: wal_level = logical  (requires PostgreSQL restart)
+  Adds information needed for logical decoding. It does NOT automatically
+  record full before and after images of every changed row. Old-row data
+  depends on replica identity, table shape, and the decoding connector.
+  Explicitly changing wal_level requires a server restart; some newer
+  PostgreSQL releases can raise effective_wal_level when logical slots
+  exist. Verify both the release and managed-service behavior.
 
-ADDITIONAL SETTINGS REQUIRED FOR CDC:
-  max_replication_slots = 10  # how many logical replication consumers allowed
-  max_wal_senders = 10        # parallel WAL streaming connections
-  wal_sender_timeout = 60000  # ms — close idle WAL sender connections`}</CodeBox>
+RELATED SETTINGS TO SIZE AND VERIFY:
+  max_replication_slots  # capacity for the required logical slots
+  max_wal_senders        # capacity for replication connections
+  wal_sender_timeout     # connection timeout, not a CDC correctness switch
+  Choose values for the deployment and its other replication consumers;
+  the example values in configuration guides are not universal sizing advice.`}</CodeBox>
 
         <SubSubTitle>Logical decoding and the LSN</SubSubTitle>
 
-        <CodeBox label="How Debezium connects, and the LSN that orders everything">{`HOW LOGICAL DECODING WORKS:
+        <CodeBox label="Logical decoding interfaces and what an LSN does">{`HOW LOGICAL DECODING WORKS:
   PostgreSQL exposes two interfaces for logical decoding:
   1. pg_logical_slot_get_changes() — pull-based SQL function
   2. Streaming replication protocol — push-based (what Debezium uses)
 
-  Debezium connects as a logical replication client over the replication
-  protocol — exactly like a PostgreSQL standby would connect, but instead
-  of applying the WAL to a replica database, it decodes it into events.
+  Debezium connects as a logical replication client over PostgreSQL's
+  replication protocol, then decodes the supported logical changes into events
+  rather than applying WAL records to a physical standby database.
 
 LOG SEQUENCE NUMBER (LSN):
-  Every WAL record has an LSN — a monotonically increasing 64-bit integer
-  representing its position in the WAL stream. Format: 0/1A3F2B8 (hex).
-  Used for: tracking how far the consumer has read (confirmed_flush_lsn in
-  the replication slot), ordering events (lower LSN = happened earlier),
-  and resuming after failure (start reading from last confirmed LSN).
+  An LSN is a PostgreSQL WAL position, commonly displayed as two hexadecimal
+  components such as 0/1A3F2B8. It is useful source-position metadata, but an
+  LSN alone is not a globally unique event ID and should not be compared across
+  unrelated database timelines as if it were one universal clock.
 
-  Viewing current LSN and consumer lag:
-    SELECT pg_current_wal_lsn();         -- where we are now
-    SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS lag_bytes
+  confirmed_flush_lsn is the position the logical-slot client has acknowledged;
+  it does not prove that every downstream sink has durably applied the event.
+  restart_lsn is the oldest WAL position the slot might still need, so it is
+  useful for estimating slot-related WAL retention. Neither number is the same
+  as a Kafka consumer offset or end-to-end processing lag.
+
+  Inspect logical slots (NULL positions are possible):
+    SELECT slot_name, active, restart_lsn, confirmed_flush_lsn,
+           pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS retained_distance_bytes,
+           pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS unconfirmed_distance_bytes
     FROM pg_replication_slots
-    WHERE slot_name = 'debezium_slot';   -- how far behind the consumer is`}</CodeBox>
+    WHERE slot_type = 'logical';
+  These LSN distances are not exact disk-usage or consumer-lag measurements.
+  Correlate them with actual WAL-directory or managed-service disk metrics.`}</CodeBox>
 
         <SubSubTitle>What the WAL actually contains</SubSubTitle>
 
-        <CodeBox label="A SQL statement, and the raw WAL records it produces">{`APPLICATION EXECUTES:
+        <CodeBox label="A SQL update and a conceptual decoded row change">{`APPLICATION EXECUTES:
   BEGIN;
   UPDATE orders SET status = 'delivered', delivered_at = NOW()
   WHERE order_id = 9284751;
   COMMIT;
 
-WAL RECORDS WRITTEN (binary, simplified representation):
-  Record 1: XLOG_HEAP_UPDATE
-    relation:    16423 (orders table OID)
-    old_tuple:   [9284751, 'confirmed', NULL]
-    new_tuple:   [9284751, 'delivered', '2026-03-17 20:14:32 UTC']
-    lsn:         0/1A3F2B8
-    xid:         847291             -- transaction ID
+CONCEPTUAL LOGICAL CHANGE (not the physical WAL byte layout):
+  operation: UPDATE
+  relation:  orders
+  key:       [9284751]
+  before:    [9284751, 'confirmed', NULL]  -- if available under replica identity
+  after:     [9284751, 'delivered', '2026-03-17 20:14:32 UTC']
+  commit:    2026-03-17 20:14:32.847 UTC
 
-  Record 2: XLOG_XACT_COMMIT
-    xid:         847291
-    commit_time: 2026-03-17 20:14:32.847 UTC
-    lsn:         0/1A3F2C4`}</CodeBox>
+The physical WAL contains version-dependent records and may not contain this
+complete old row. Logical decoding emits committed row changes according to
+the table's replica identity and output-plugin behavior. A missing old image
+does not mean the update did not occur; it means the configured source
+information does not provide every previous column value.`}</CodeBox>
 
         <CodeBox label="How logical decoding turns that into a Debezium event">{`1. Debezium reads binary WAL records via the replication protocol
 2. Applies the 'pgoutput' logical replication plugin (built into PostgreSQL)
@@ -297,22 +314,26 @@ WAL RECORDS WRITTEN (binary, simplified representation):
     "source": {
       "connector": "postgresql", "name": "freshcart", "db": "freshcart_prod",
       "ts_ms": 1710706472847, "snapshot": "false",
-      "sequence": "[\\"0/1A3F2B4\\",\\"0/1A3F2B8\\"]",  -- [lastCommittedLsn, lsn]
-      "table": "orders", "txId": 847291, "lsn": 28434104
+      "sequence": "[...]",  -- connector/version-specific source coordinates
+      "table": "orders", "txId": 847291, "lsn": "connector-specific position"
     },
     "op": "u",             -- u=update, c=create, d=delete, r=read/snapshot
     "ts_ms": 1710706472901  -- when Debezium processed this event
   }
-}`}</CodeBox>
+  }
+
+  This envelope is illustrative, not a byte-for-byte or version-independent
+  Debezium schema. Timestamp units, field names, sequence coordinates, and
+  available before values must be checked against the deployed connector version.`}</CodeBox>
 
         <Output>{`KEY FIELDS FOR DATA ENGINEERS:
 op:           the operation type
-before:       row values BEFORE the change (null for inserts)
-after:        row values AFTER the change (null for deletes)
-source.lsn:   position in WAL — use for ordering and dedup
-source.txId:  transaction ID — group multi-table ops from same txn
-source.ts_ms: event time at source (commit time)
-ts_ms:        processing time (when Debezium emitted to Kafka)`}</Output>
+before:       prior values when available; not guaranteed to be a full row
+after:        resulting row values when present in this event shape
+source.lsn:   source position; interpret with connector/version context
+source.txId:  transaction metadata where provided and configured
+source.ts_ms: source-side timestamp where provided; check its semantics
+ts_ms:        Debezium processing timestamp in the event envelope`}</Output>
       </section>
 
       <Divider />
@@ -348,8 +369,8 @@ Slot                                      .public.customers
 KAFKA CONNECT:
   - Distributed worker framework that runs connector plugins
   - Scales horizontally — multiple workers share connector load
-  - Stores connector offsets (LSN position) in a Kafka topic
-    (not in the source database — offset is in _connect-offsets topic)
+  - Stores connector offsets in a worker-configured Kafka topic
+    (commonly named connect-offsets; the configured topic name can differ)
   - REST API: POST/GET/DELETE connectors, check status, restart
 
 DEBEZIUM POSTGRESQL CONNECTOR:
@@ -357,30 +378,36 @@ DEBEZIUM POSTGRESQL CONNECTOR:
   - Reads WAL events via streaming replication protocol
   - Decodes binary WAL records using the pgoutput plugin
   - Publishes one Kafka message per database row change
-  - Kafka message key: primary key of the changed row (for partition routing)`}</CodeBox>
+  - Kafka message key: normally the row key, subject to connector and
+    transformation configuration; Kafka uses the serialized key for routing
+  - Connector and worker versions/configuration determine supported
+    delivery guarantees and recovery behavior`}</CodeBox>
 
         <SubSubTitle>Offset storage and the delivery guarantee</SubSubTitle>
 
-        <CodeBox label="Where position is tracked, and why duplicates are possible">{`KAFKA TOPIC NAMING:
-  Default pattern: {server.name}.{schema}.{table}
-  Example: freshcart.public.orders
-  One topic per table (recommended) — allows independent consumer groups.
+        <CodeBox label="Where position is tracked, and why duplicates are possible">{`        KAFKA TOPIC NAMING:
+          Current Debezium PostgreSQL configuration uses topic.prefix.
+          Example prefix: freshcart.cdc
+          A table topic can be named freshcart.cdc.public.orders.
+          Topic naming and routing can be changed by connector/transform settings.
+          Separate table topics allow independent consumer groups, but do not
+          provide cross-topic ordering or atomic consumption.
 
 OFFSET STORAGE:
-  Debezium stores its WAL position (LSN) in a Kafka topic, NOT only in the
-  source PostgreSQL replication slot. Two records of position exist:
-  1. confirmed_flush_lsn in the PostgreSQL replication slot
-     (what PostgreSQL knows the consumer has processed)
-  2. Kafka Connect offset (internal __connect-offsets topic)
-     (what Kafka Connect tracks as the connector's position)
-  On restart: Debezium resumes from the Kafka Connect offset, then tells
-  the PostgreSQL slot to start streaming from that LSN.
+  Kafka Connect persists source offsets in its configured internal offset
+  storage; PostgreSQL separately tracks logical-slot positions such as
+  restart_lsn and confirmed_flush_lsn. These are related recovery state,
+  not interchangeable positions and not downstream-sink checkpoints.
+  On restart, the connector uses its stored source offset and reconciles
+  with the PostgreSQL slot according to the connector's recovery protocol.
 
 DELIVERY GUARANTEE:
-  At-least-once: Debezium commits to Kafka before advancing the replication
-  slot. On crash-restart, Debezium may re-emit the last batch of events
-  (since the Kafka offset was not yet confirmed). Consumers MUST handle
-  duplicates idempotently.`}</CodeBox>
+  Use at-least-once/replay-safe processing as the default design assumption.
+  A compatible Kafka Connect worker and connector may support source exactly-
+  once behavior under specific versions and configuration; verify that support
+  rather than assuming it. It does not make writes to an external warehouse
+  atomic with Kafka. Consumers should remain idempotent because retries,
+  sink failures, and replay can otherwise repeat effects.`}</CodeBox>
 
         <SubSubTitle>Connector configuration — the critical parameters</SubSubTitle>
 
@@ -395,17 +422,16 @@ DELIVERY GUARANTEE:
     "database.user":        "debezium",
     "database.password":    "\${file:/secrets/debezium.properties:db.password}",
     "database.dbname":      "freshcart_prod",
-    "database.server.name": "freshcart",    // prefix for Kafka topic names
+    "topic.prefix":         "freshcart.cdc", // current topic-name prefix
 
-    // Table selection (include/exclude):
+    // Choose an include list OR an exclude list for this connector:
     "table.include.list": "public.orders,public.customers,public.payments",
-    // OR exclude system tables:
-    "table.exclude.list": "public.schema_migrations,public.sessions",
 
-    // Column filtering (exclude PII from specific tables):
+    // Column filtering; verify the exact emitted schema with the connector:
     "column.exclude.list": "public.customers.raw_phone,public.customers.ssn"
-    // Excluded columns appear as null in CDC events — use for PII fields
-    // that should not flow through Kafka
+    // Excluded columns are filtered from event values; do not assume they
+    // appear as null. Key columns may still be included. This filter alone
+    // is not a complete privacy or deletion control.
   }
 }`}</CodeBox>
 
@@ -416,19 +442,22 @@ not a template bug. This is one of the few places in this lesson where
 
         <SubSubTitle>Snapshot mode, topic naming, and serialization</SubSubTitle>
 
-        <CodeBox label="Logical replication plugin, snapshot, and Schema Registry wiring">{`"plugin.name":        "pgoutput",    // built into PostgreSQL 10+
+        <CodeBox label="Logical replication plugin, initial snapshot, and Kafka Connect converters">{`"plugin.name":        "pgoutput",    // built into PostgreSQL 10+
 "slot.name":          "debezium_freshcart",
 "publication.name":   "dbz_freshcart_pub",
 
-"snapshot.mode":           "initial",       // initial | never | schema_only | always
-"snapshot.isolation.mode": "serializable",  // consistent snapshot
+"snapshot.mode":           "initial",       // initial snapshot, then stream changes
+// Other mode names and supported behavior vary by Debezium version.
+// Current versions use "no_data" for a no-data snapshot; do not copy
+// old "schema_only" examples without checking the deployed version.
 
 "topic.prefix": "freshcart.cdc",
 // Results in topics: freshcart.cdc.public.orders, freshcart.cdc.public.customers
 
-// Use Avro + Schema Registry in production, not raw JSON:
-"key.converter":   "io.confluent.kafka.serializers.KafkaAvroSerializer",
-"value.converter": "io.confluent.kafka.serializers.KafkaAvroSerializer",
+// Optional: use Confluent's Kafka Connect AvroConverter with Schema Registry.
+// KafkaAvroSerializer is a producer API, not a Kafka Connect converter.
+"key.converter":   "io.confluent.connect.avro.AvroConverter",
+"value.converter": "io.confluent.connect.avro.AvroConverter",
 "key.converter.schema.registry.url":   "http://schema-registry:8081",
 "value.converter.schema.registry.url": "http://schema-registry:8081"`}</CodeBox>
 
@@ -446,18 +475,22 @@ not a template bug. This is one of the few places in this lesson where
 // ExtractNewRecordState flattens the envelope:
 // BEFORE: {before: {...}, after: {...}, op: "u", source: {...}}
 // AFTER:  {order_id: 9284751, status: "delivered", __op: "u", __lsn: ...}
-// Simpler for consumers, but loses the before image`}</CodeBox>
+// Simpler for consumers, but loses the before image and some envelope
+// context. Verify delete/tombstone options for the deployed Debezium version.`}</CodeBox>
 
         <SubSubTitle>Tombstones and type handling</SubSubTitle>
 
         <CodeBox label="Delete tombstones, and safe decimal/interval serialization">{`"tombstones.on.delete": "true",
 // After a DELETE event, Debezium emits a tombstone (null-value message)
-// with the same key. Kafka uses tombstones to compact deleted records.
-// Consumers must handle null value messages without crashing.
+        // with the same key. On compacted topics, a tombstone can eventually remove
+        // the latest keyed value after compaction. It is not an immediate or universal
+        // purge of historical records, backups, or copies on other topics.
+        // Consumers must handle null-value messages without crashing.
 
 "decimal.handling.mode": "string",
-// Options: precise (Avro Decimal), double (lossy), string (safe for all consumers)
-// Use "string" unless consumers can handle the Avro Decimal type correctly
+// Options: precise (Avro Decimal), double (may lose precision), string
+// (decimal text; consumers must parse it with an appropriate decimal type).
+// Choose a representation supported by the complete producer/consumer contract.
 
 "interval.handling.mode": "string"`}</CodeBox>
       </section>
@@ -467,26 +500,28 @@ not a template bug. This is one of the few places in this lesson where
       {/* ── Part 04 — Schema Registry ────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 04 — Schema Registry" />
-        <SectionTitle>Schema Registry — Why It Is Non-Negotiable in Production</SectionTitle>
+        <SectionTitle>Schema Registry — Optional Contracts and Compatibility</SectionTitle>
 
         <Para>
-          Schema Registry solves the versioning problem that makes CDC brittle without
-          it. When the source table&rsquo;s schema changes — a column is added, a type
-          changes, a column is renamed — every Kafka message format changes with it.
-          Without Schema Registry, consumers that were written to parse the old
-          format crash on the new format. With Schema Registry, schema evolution
-          is managed through a central contract, and compatibility rules enforce
-          what changes are allowed.
+          Schema Registry is an optional service for managing serialized schemas,
+          not a requirement for CDC itself. When a deployment uses a compatible
+          Kafka Connect converter and registry, the registry can store schemas
+          and apply configured compatibility checks. It does not automatically
+          make every source DDL change safe, upgrade application code, or ensure
+          every consumer uses the expected schema. Without a registry, teams can
+          still version and validate a contract through other controls, but then
+          they must implement those checks and rollout practices themselves.
         </Para>
 
         <SubSubTitle>The producer–registry–consumer contract</SubSubTitle>
 
-        <CodeBox label="How a schema ID gets embedded in every message">{`PRODUCER (Debezium)                    SCHEMA REGISTRY         CONSUMER (Spark/Python)
+        <CodeBox label="How a schema ID gets embedded in every message">{`KAFKA CONNECT CONVERTER                SCHEMA REGISTRY         CONSUMER (Spark/Python)
 ──────────────────────────────────────────────────────────────────────────────────────
 Detects orders table has:
   order_id: INT8, status: VARCHAR, amount: DECIMAL
 
-Registers Avro schema → POST /subjects/freshcart.cdc.public.orders-value/versions
+When configured, the AvroConverter registers the schema
+→ POST /subjects/freshcart.cdc.public.orders-value/versions
 Receives schema_id: 42
 
 Serializes message:                    Stores schema:
@@ -510,8 +545,8 @@ PostgreSQL logical replication does not carry this DDL statement as an ordinary
 WAL change event. Connector metadata refresh and schema-change notifications
 depend on the connector version and configuration; verify the next row event.
 
-If the serializer registers a new Avro schema, a decimal field is represented
-with the Avro decimal logical type, for example:
+If the configured converter registers a new Avro schema, a decimal field can
+be represented with the Avro decimal logical type, for example:
   {"name":"delivery_fee","type":["null",{"type":"bytes","logicalType":"decimal","precision":6,"scale":2}],"default":null}
 
 BACKWARD checks whether the new reader can read data from the old writer.
@@ -525,51 +560,75 @@ will ignore or default a field in the same way.`}</CodeBox>
 
         <SubSubTitle>Consuming Avro CDC events in Python</SubSubTitle>
 
-        <CodeBox label="AvroConsumer setup and routing by operation type">{`from confluent_kafka.avro import AvroConsumer
-from confluent_kafka.avro.serializer import SerializerError
+        <CodeBox label="Use the current Consumer and AvroDeserializer APIs">{`from confluent_kafka import Consumer
+from confluent_kafka.schema_registry import SchemaRegistryClient
+from confluent_kafka.schema_registry.avro import AvroDeserializer
+from confluent_kafka.serialization import (
+    MessageField,
+    SerializationContext,
+    SerializationError,
+)
 
-# AvroConsumer handles schema fetching and Avro deserialization automatically:
-consumer = AvroConsumer({
+schema_registry = SchemaRegistryClient({
+    'url': 'http://schema-registry:8081',
+})
+key_deserializer = AvroDeserializer(schema_registry)
+value_deserializer = AvroDeserializer(schema_registry)
+
+consumer = Consumer({
     'bootstrap.servers':   'kafka:9092',
     'group.id':            'freshcart-cdc-silver-writer',
-    'schema.registry.url': 'http://schema-registry:8081',
     'auto.offset.reset':   'earliest',
     'enable.auto.commit':  False,   # manual commit for at-least-once
 })
 consumer.subscribe(['freshcart.cdc.public.orders', 'freshcart.cdc.public.payments'])
 
 def process_event(msg) -> None:
-    """Process one CDC event with schema-aware deserialization."""
+    """Deserialize and process one event; keep source key and operation."""
+    context = SerializationContext(msg.topic(), MessageField.KEY)
+    key = key_deserializer(msg.key(), context) if msg.key() is not None else None
+
     if msg.value() is None:
-        # Tombstone event (after a delete) — value is null, key has the primary key
-        key = msg.key()
-        handle_tombstone(key['order_id'] if key else None)
+        # Tombstone: null value with the same key, distinct from the delete event.
+        handle_tombstone(key)
         return
 
-    event = msg.value()   # AvroConsumer deserialized using Schema Registry
+    context.field = MessageField.VALUE
+    event = value_deserializer(msg.value(), context)
     op = event.get('__op') or event.get('op')
     if op in ('c', 'r', 'u'):
         upsert_to_silver(event)
     elif op == 'd':
-        mark_deleted_in_silver(event.get('order_id'))`}</CodeBox>
+        mark_deleted_in_silver(key, event)
+    else:
+        raise ValueError(f'Unhandled CDC operation: {op!r}')`}</CodeBox>
 
-        <CodeBox label="The consumer loop — commit only after a successful write">{`while True:
-    try:
+        <CodeBox label="Commit only after the idempotent sink write succeeds">{`try:
+    while True:
         msg = consumer.poll(1.0)
         if msg is None:
             continue
         if msg.error():
-            print(f'Consumer error: {msg.error()}')
-            continue
+            raise RuntimeError(f'Kafka consumer error: {msg.error()}')
 
         process_event(msg)
-        consumer.commit()   # commit AFTER successful processing
+        consumer.commit(message=msg, asynchronous=False)
+        # This commit is still not atomic with the external sink write.
 
-    except SerializerError as e:
-        # Schema deserialization failed — schema incompatibility
-        print(f'Schema error: {e}')
-        # Do NOT commit — message will be redelivered
-        # Alert: schema compatibility issue needs investigation`}</CodeBox>
+except SerializationError as e:
+    # Do not commit a record that could not be deserialized.
+    # Alert and quarantine/recover it; repeated retries can block a partition.
+    raise RuntimeError(f'CDC serialization failure: {e}') from e
+finally:
+    consumer.close()`}</CodeBox>
+        <Para>
+          A successful sink write and a Kafka offset commit are separate operations
+          unless the sink participates in a supported transaction protocol. A crash
+          after the write but before the commit can replay the event, so the sink
+          write itself must be idempotent or deduplicated using a suitable source
+          version and key. Committing only after the write prevents skipping that
+          event, but does not by itself make the two systems atomic.
+        </Para>
       </section>
 
       <Divider />
@@ -602,9 +661,13 @@ FAILURE MODES:
   B) Kafka publish succeeds, DB write fails (rolled back)
      → downstream services fulfill an order that was never paid for
 
-TWO-PHASE COMMIT (XA)? Theoretically solves this, but Kafka does not
-participate in XA transactions and XA is too slow for high-throughput
-production systems — not practical here.`}</CodeBox>
+KAFKA TRANSACTIONS AND XA:
+  Kafka supports transactions for Kafka records and, in supported processing
+  patterns, Kafka consumer offsets. That does not by itself create one atomic
+  transaction spanning PostgreSQL and Kafka. Cross-resource two-phase commit
+  requires compatible coordinators/resources and has operational trade-offs;
+  assess it for the actual system rather than assuming Kafka/PostgreSQL share
+  an XA transaction or declaring XA universally too slow.`}</CodeBox>
 
         <SubSubTitle>Step 1-2 — the outbox table and the atomic write</SubSubTitle>
 
@@ -619,19 +682,27 @@ CREATE TABLE outbox_events (
 );
 CREATE INDEX idx_outbox_created ON outbox_events(created_at);
 
--- STEP 2: Application writes to both payments AND outbox atomically:
+-- STEP 2: Application writes to both payments AND outbox atomically.
+-- Insert an event only when the business update actually changed a row:
 BEGIN;
-UPDATE payments SET status = 'captured', captured_at = NOW()
-WHERE payment_id = 'pay_xxx';
-
+WITH changed AS (
+    UPDATE payments
+    SET status = 'captured', captured_at = NOW()
+    WHERE payment_id = 'pay_xxx' AND status <> 'captured'
+    RETURNING payment_id, amount, currency, merchant_id, captured_at
+)
 INSERT INTO outbox_events (aggregate_type, aggregate_id, event_type, payload)
-VALUES (
-    'payment', 'pay_xxx', 'PaymentCaptured',
-    '{"payment_id": "pay_xxx", "amount": 38000, "currency": "USD",
-      "merchant_id": "merch_001", "captured_at": "2026-03-17T20:14:32Z"}'
-);
+SELECT
+    'payment', payment_id, 'PaymentCaptured',
+    jsonb_build_object(
+        'payment_id', payment_id, 'amount', amount, 'currency', currency,
+        'merchant_id', merchant_id, 'captured_at', captured_at
+    )
+FROM changed;
 COMMIT;
--- Both succeed or both fail — no inconsistency possible`}</CodeBox>
+-- The business update and event row commit together. Add request/idempotency
+-- rules for retries so a repeated business command does not create a second
+-- domain event unintentionally.`}</CodeBox>
 
         <SubSubTitle>Step 3 — Debezium reads the outbox via CDC</SubSubTitle>
 
@@ -654,10 +725,11 @@ COMMIT;
 
         <CodeBox label="Consuming, cleaning up, and the correctness argument">{`STEP 4: Consumers process events from outbox Kafka topics.
 
-STEP 5 (optional): Delete processed outbox rows periodically:
-  DELETE FROM outbox_events WHERE created_at < NOW() - INTERVAL '7 days';
-  -- Or use a separate cleanup job — the outbox is not an event store,
-  -- Kafka is. Outbox rows are only needed until CDC reads them.
+STEP 5 (optional): Retain and clean outbox rows by an explicit policy:
+  DELETE FROM outbox_events WHERE created_at < :approved_retention_cutoff;
+  -- Do not use a universal seven-day value. Choose retention from delivery,
+  -- recovery, replay, audit, and storage requirements. Ensure a durable relay
+  -- path before cleanup; the outbox and Kafka have different recovery roles.
 
 WHY THIS WORKS:
   The outbox INSERT is in the same transaction as the business logic update.
@@ -670,11 +742,11 @@ WHY THIS WORKS:
   downstream side effect exactly-once.`}</CodeBox>
 
         <Callout type="tip">
-          <strong>The Outbox Pattern is the recommended architecture</strong> for
-          any microservice that needs to both update state and publish events reliably.
-          It eliminates the dual-write problem entirely by making Kafka a downstream
-          consumer of the database rather than a co-equal participant in a distributed
-          transaction.
+          <strong>The Outbox Pattern is a common architecture</strong> when a
+          service must atomically persist business state and an event record.
+          It removes the database/broker dual-write gap by making the broker a
+          downstream relay of a committed database record. It does not make
+          delivery to every consumer or external side effect exactly-once.
         </Callout>
       </section>
 
@@ -687,19 +759,21 @@ WHY THIS WORKS:
 
         <Para>
           Event ordering is one of the most commonly misunderstood aspects of CDC.
-          Many engineers assume that because CDC reads the WAL sequentially, all
-          events arrive at consumers in the order they happened. This is true
-          within a single table partition, but breaks down in specific scenarios
-          that cause subtle bugs in CDC consumers.
+          Kafka preserves append order within each partition. A CDC source may
+          publish changes in source order, but that does not create one global
+          consumer order across partitions or topics. Partition routing, connector
+          configuration, topic changes, and consumer concurrency all matter.
         </Para>
 
         <SubSubTitle>What CDC does and does not guarantee</SubSubTitle>
 
-        <CodeBox label="Ordering within a partition, but not across tables or partitions">{`WHAT CDC GUARANTEES:
-  Within a single Kafka partition → events are strictly ordered by LSN.
-  For a given primary key → all events for that row go to the same partition
-  (because Kafka partition key = row's primary key by default).
-  Therefore: all changes to order_id = 9284751 are ordered correctly.
+        <CodeBox label="Ordering within a partition, but not across tables or partitions">{`        WHAT KAFKA GUARANTEES:
+          A consumer reads records from one partition in the order they were appended.
+          With a stable key and partition mapping, records for one key normally route
+          to one partition. Debezium emits source changes to Kafka in connector order,
+          but do not equate Kafka append order with a universal LSN-sorted event feed.
+          Partition-count changes or custom transforms/partitioners can change routing.
+          Verify the end-to-end ordering assumptions for the deployed configuration.
 
 WHAT CDC DOES NOT GUARANTEE:
 
@@ -725,21 +799,29 @@ WHAT CDC DOES NOT GUARANTEE:
    hours, and the source table is being modified during it — between
    snapshot completion and stream catchup, the consumer sees a mix of
    snapshot rows (as of snapshot start time) and stream changes (from
-   snapshot start LSN forward). Upsert semantics reconcile both correctly.
+   snapshot start LSN forward). Debezium coordinates the snapshot and stream
+   handoff so changes are not simply guessed from wall-clock times. Consumers
+   still need idempotent, source-version-aware application when replay or
+   parallel processing can reorder records; a blind upsert is not a universal
+   ordering guarantee.
 
 SAFE PATTERN — process one table at a time, in order:
-  consumer reads freshcart.cdc.public.orders one partition at a time
-  → events for the same order are ordered, downstream safe
+  consumer processes each partition's records in Kafka append order
+  → preserve that order in sink processing, or use source-version checks
+  → records are not automatically serialized across independent sink workers
 
 UNSAFE PATTERN — join across CDC streams in the consumer:
   consumer reads orders AND payments topics simultaneously, tries to join
   "when payment captured, also update order status" → ordering not
   guaranteed across topics → race condition possible
 
-CORRECT PATTERN for cross-table consistency:
-  Let each CDC stream write to its own Silver table independently. Let dbt
-  handle the join in a SQL model — SQL joins are order-independent. Never
-  implement cross-table joins in the CDC consumer layer.`}</CodeBox>
+ANALYTICS PATTERN:
+  Let each CDC stream land independently, then join in a SQL model where
+  appropriate. This avoids imperative arrival-order joins, but it does not
+  guarantee that independently updated Silver tables reflect one atomic
+  source snapshot. For transactionally consistent cross-table results, retain
+  transaction/source-version metadata and coordinate the model's input
+  watermarks or use a sink that can apply the source transaction atomically.`}</CodeBox>
 
         <SubSubTitle>Transaction boundaries — atomicity from source to consumer</SubSubTitle>
 
@@ -754,18 +836,20 @@ CDC EVENTS (Debezium emits, both sharing txId: 847292):
   {op: "c", table: "order_items", txId: 847292, ...}
   -- may be on different Kafka topics/partitions`}</CodeBox>
 
-        <CodeBox label="Transaction metadata, and the simpler analytics-friendly approach">{`SOLUTION: enable Debezium's transaction metadata support:
+        <CodeBox label="Transaction metadata, and the simpler analytics-friendly approach">{`SOLUTION: where supported, enable Debezium transaction metadata:
   {"provide.transaction.metadata": "true"}
   Debezium emits BEGIN {txId, event_count} and COMMIT {txId, event_count,
-  data_collections} events on a transaction metadata topic. A consumer can
-  buffer events until the full transaction is received, then process
-  atomically together.
+  data_collections} metadata on a transaction topic. A consumer can correlate
+  data records and transaction metadata and buffer until the expected records
+  arrive. Because records can span topics and partitions, this metadata does
+  not automatically make downstream writes atomic; handle missing, delayed,
+  replayed, and filtered events in the consumer design.
 
-SIMPLER APPROACH for analytics: don't try to preserve transaction
-boundaries at the consumer layer. Write each event to its own Silver table
-with upsert semantics, and run dbt models that JOIN across Silver tables —
-dbt sees a consistent snapshot of all Silver tables at query time. This is
-usually sufficient for analytical use cases.`}</CodeBox>
+SIMPLER APPROACH for analytics: land each table's changes independently,
+then join in downstream SQL when the business question tolerates independent
+table freshness. A query joining Silver tables is not automatically a
+transaction-consistent snapshot of the source; document freshness and
+consistency requirements explicitly.`}</CodeBox>
       </section>
 
       <Divider />
@@ -874,10 +958,15 @@ raw = spark.readStream \\
     .format("kafka") \\
     .option("kafka.bootstrap.servers", "kafka:9092") \\
     .option("subscribe", "freshcart.cdc.public.orders") \\
-    .option("startingOffsets", "latest") \\
+    .option("startingOffsets", "earliest") \\
     .option("maxOffsetsPerTrigger", 500_000) \\
     .load()
 
+# For a new query, earliest replays records still retained in Kafka; it cannot
+# recover data already expired. Existing checkpoints control recovery offsets,
+# and startingOffsets is ignored after a checkpoint has recorded progress.
+# Use latest only when intentionally skipping the topic's existing records and
+# when a separate baseline/reconciliation plan is in place.
 orders_schema = (StructType()
     .add("order_id", LongType())
     .add("status", StringType())
@@ -887,12 +976,15 @@ orders_schema = (StructType()
     .add("__lsn", LongType())
 )
 
-parsed = raw.select(from_json(col("value").cast("string"), orders_schema).alias("e")) \\
+# Debezium can emit a null-value tombstone after a delete event. Filter that
+# transport marker only after the delete event itself has been handled/landed.
+parsed = raw.filter(col("value").isNotNull()) \\
+    .select(from_json(col("value").cast("string"), orders_schema).alias("e")) \\
     .select("e.*").withColumn("ingested_at", current_timestamp())`}</CodeBox>
 
         <SubSubTitle>Upserting to Delta Lake and starting the stream</SubSubTitle>
 
-        <CodeBox label="foreachBatch merge, and the 5-minute trigger">{`# Requires compatible Spark/Kafka/Delta packages and configured object storage.
+        <CodeBox label="Idempotent Bronze append, and the 5-minute trigger">{`# Requires compatible Spark/Kafka/Delta packages and configured object storage.
 # This schema assumes flattened JSON events. Avro requires an Avro decoder.
 def append_to_bronze(batch_df, batch_id):
     (batch_df.write.format("delta").mode("append")
@@ -902,7 +994,9 @@ def append_to_bronze(batch_df, batch_id):
 
 # Stable txnAppId + batch_id absorbs a repeated micro-batch write.
 # A reset checkpoint requires a new application ID and an explicit replay plan.
-# Build current state in Silver, retaining deletes and source-version ordering.
+# This protects this Delta append from duplicate writes for the same batch;
+# it does not deduplicate repeated source events across different batches.
+# Build current state in Silver using per-key source versions and delete markers.
 
 query = parsed.writeStream \\
     .foreachBatch(append_to_bronze) \\
@@ -914,18 +1008,26 @@ query.awaitTermination()`}</CodeBox>
         <SubSubTitle>Handling deletes, and keeping files compacted</SubSubTitle>
 
         <CodeBox label="Three delete strategies, and the OPTIMIZE schedule">{`HANDLING DELETE EVENTS IN THE DATA LAKE:
-  Option A — soft-delete flag: store __op/__deleted in Delta Lake, dbt
-    Silver filters WHERE __op != 'd'. Preserves full history for audit.
-  Option B — hard delete via Delta MERGE DELETE clause:
-    .whenMatchedDelete(condition="source.__op = 'd'"). Cleaner, loses history.
-  Option C — separate deleted-records table: route deletes to
-    bronze.orders_deletes, dbt Silver EXCEPTs those IDs. Keeps both views.
+  Option A — retain event history and derive current state: keep the latest
+    source-versioned event per key, then exclude keys whose latest event is a
+    delete. Filtering every row with __op != 'd' is wrong for an append-only
+    change log: an older upsert would remain and could resurrect the row.
+  Option B — apply each micro-batch to a current-state table with Delta MERGE:
+    deduplicate each batch to the newest event per key, compare source versions,
+    then apply deletes and upserts. Replays must be idempotent.
+  Option C — retain deletion markers in a separate table and anti-join them
+    from current-state models. Define marker retention and restore/replay
+    behavior; an expired marker can allow stale data to reappear.
 
 COMPACTION SCHEDULE:
   CDC streams create many small Delta files per 5-minute trigger. Run
-  OPTIMIZE daily:
+  OPTIMIZE based on measured file count/size and query needs, not a universal
+  daily schedule. A targeted partition predicate is valid only when the table
+  and the deployed Delta platform support it, for example:
     OPTIMIZE delta.\`s3://freshcart-lake/bronze/orders\`
-    WHERE date >= current_date - 7;`}</CodeBox>
+    WHERE date >= current_date() - INTERVAL 7 DAYS;
+  If the table is not partitioned by date, omit that predicate and use the
+  table's supported optimization syntax.`}</CodeBox>
       </section>
 
       <Divider />
@@ -946,37 +1048,43 @@ COMPACTION SCHEDULE:
 
         <SubSubTitle>PostgreSQL monitoring queries</SubSubTitle>
 
-        <CodeBox label="Replication slot lag — the single most critical metric">{`-- Replication slot lag:
-SELECT slot_name, active,
-    pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS lag_bytes,
-    pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) / 1024 / 1024 AS lag_mb,
-    now() - pg_last_xact_replay_timestamp() AS replication_delay
-FROM pg_replication_slots;
+        <CodeBox label="Logical-slot WAL distance, with workload-sized alerts">{`-- LSN distance is a diagnostic, not an exact disk or end-to-end lag metric.
+-- restart_lsn estimates how far back the slot may still need WAL.
+-- confirmed_flush_lsn is client acknowledgement, not sink-application proof.
+SELECT slot_name, active, restart_lsn, confirmed_flush_lsn,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS retained_distance_bytes,
+    pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) AS unconfirmed_distance_bytes
+FROM pg_replication_slots
+WHERE slot_type = 'logical';
 
--- ALERT thresholds:
--- lag_mb > 1024 (1 GB): WARNING — consumer is falling behind
--- lag_mb > 10240 (10 GB): CRITICAL — risk of disk fill, investigate immediately
--- active = false: CRITICAL — slot exists but consumer is disconnected
+-- Set alert budgets from WAL generation rate, available disk, recovery time,
+-- and any max_slot_wal_keep_size policy. Do not copy a universal GB threshold.
+-- An inactive slot may be intentional; page on unexpected inactivity and
+-- projected capacity risk, not on active=false alone.
 
 -- WAL disk usage:
-SELECT pg_size_pretty(sum(size)) AS wal_disk_usage FROM pg_ls_waldir();`}</CodeBox>
+SELECT pg_size_pretty(sum(size)) AS wal_disk_usage FROM pg_ls_waldir();
+-- Requires suitable privileges and may be unavailable on managed services;
+-- use the provider's disk/WAL metrics where direct directory access is blocked.`}</CodeBox>
 
         <SubSubTitle>Debezium and Kafka Connect monitoring</SubSubTitle>
 
         <CodeBox label="Checking connector health via the REST API">{`import requests
 
 # Check connector status:
-response = requests.get('http://kafka-connect:8083/connectors/freshcart-orders-cdc/status')
+response = requests.get('http://kafka-connect:8083/connectors/freshcart-orders-cdc/status', timeout=10)
 status = response.json()
 # Expected: {"connector": {"state": "RUNNING"}, "tasks": [{"state": "RUNNING", ...}]}
-# Alert if state != "RUNNING"
+# Alert on a non-running connector/task; also check API status and task errors.
 
 # Pause/resume connector (for maintenance):
-requests.put('http://kafka-connect:8083/connectors/freshcart-orders-cdc/pause')
-requests.put('http://kafka-connect:8083/connectors/freshcart-orders-cdc/resume')
+requests.put('http://kafka-connect:8083/connectors/freshcart-orders-cdc/pause', timeout=10)
+requests.put('http://kafka-connect:8083/connectors/freshcart-orders-cdc/resume', timeout=10)
 
 # Restart a failed task:
-requests.post('http://kafka-connect:8083/connectors/freshcart-orders-cdc/tasks/0/restart')`}</CodeBox>
+requests.post('http://kafka-connect:8083/connectors/freshcart-orders-cdc/tasks/0/restart', timeout=10)
+# For real operational code, check HTTP status and response bodies; do not
+# restart or delete/recreate a connector without preserving its recovery state.`}</CodeBox>
 
         <SubSubTitle>Kafka consumer lag monitoring</SubSubTitle>
 
@@ -987,10 +1095,17 @@ requests.post('http://kafka-connect:8083/connectors/freshcart-orders-cdc/tasks/0
 # freshcart.cdc.public.orders    0          1847291         1847301         10
 # freshcart.cdc.public.orders    1          2039847         2039847         0
 
+from confluent_kafka import ConsumerGroupTopicPartitions
 from confluent_kafka.admin import AdminClient
 admin = AdminClient({'bootstrap.servers': 'kafka:9092'})
-offsets = admin.list_consumer_group_offsets(['freshcart-cdc-silver-writer'])
-# ALERT if any partition lag > 10,000 events or > 5 minutes of events`}</CodeBox>
+group_id = 'freshcart-cdc-silver-writer'
+futures = admin.list_consumer_group_offsets([
+    ConsumerGroupTopicPartitions(group_id)
+])
+committed = futures[group_id].result()
+# committed.topic_partitions contains the group's committed partition offsets.
+# Compare with each partition's log-end offset; size/age alert budgets must
+# come from the pipeline's freshness and recovery objectives.`}</CodeBox>
 
         <SubSubTitle>An automated health-check script</SubSubTitle>
 
@@ -1004,16 +1119,18 @@ def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
         with conn.cursor() as cur:
             cur.execute("""
                 SELECT slot_name, active,
-                       pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) / 1024 / 1024
+                       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) / 1024 / 1024
                 FROM pg_replication_slots
+                WHERE slot_type = 'logical' AND restart_lsn IS NOT NULL
             """)
-            for slot_name, active, lag_mb in cur.fetchall():
-                if not active:
-                    alerts.append(f'CRITICAL: Slot {slot_name} is INACTIVE')
-                elif lag_mb and lag_mb > 10240:
-                    alerts.append(f'CRITICAL: Slot {slot_name} lag = {lag_mb:.0f} MB')
-                elif lag_mb and lag_mb > 1024:
-                    alerts.append(f'WARNING: Slot {slot_name} lag = {lag_mb:.0f} MB')
+            for slot_name, active, retained_distance_mb in cur.fetchall():
+                # Example policy only: use configured thresholds based on
+                # measured WAL growth and available recovery headroom.
+                if retained_distance_mb is not None and retained_distance_mb > 1024:
+                    alerts.append(
+                        f'WARNING: Slot {slot_name} retained-WAL distance = '
+                        f'{retained_distance_mb:.0f} MB (active={active})'
+                    )
 
     resp = requests.get(f'{kafka_connect_url}/connectors?expand=status', timeout=10)
     for name, info in resp.json().items():
@@ -1030,40 +1147,56 @@ def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
 
         <CodeBox label="Failure 1-2 — connector FAILED, and replication lag growing">{`FAILURE 1: Connector FAILED state
   Likely cause: PostgreSQL connectivity issue, schema change, credential expiry
-  Recovery: (1) GET /connectors/{name}/status → error_trace shows the exact
-  exception. (2) Fix the root cause. (3) Restart the failed task:
-  POST /connectors/{name}/tasks/0/restart. (4) If it keeps failing: DELETE
-  and recreate the connector (may require re-snapshot).
+  Recovery: (1) GET /connectors/{name}/status → inspect the task error trace.
+  (2) Fix the root cause. (3) Restart the failed task:
+  POST /connectors/{name}/tasks/0/restart. (4) For repeated failures, preserve
+  connector configuration and recovery state, then follow the deployed
+  connector/version's recovery procedure. Recreate only with a documented
+  snapshot/backfill and downstream reconciliation plan; do not assume that
+  recreation resumes safely from the previous source position.
 
 FAILURE 2: Replication slot lag growing (consumer slow)
   Risk: if lag grows indefinitely, source disk fills.
   Recovery: (1) identify the bottleneck — consumer or broker slow? Check
   kafka-consumer-groups.sh --describe. (2) if consumer slow: scale up the
   consumer group. (3) if Kafka is the bottleneck: increase topic partitions.
-  (4) if unrecoverable and lag > 50 GB with no improvement in 30 min:
-  consider dropping the slot (accepts data loss) to protect the source DB.`}</CodeBox>
+  (4) If source disk is at imminent risk, involve the database incident lead.
+  Dropping a slot may release retained WAL, but loses the connector's safe
+  resume point and can create a data gap. Do not use a generic GB/time trigger:
+  first assess free disk, WAL growth, archives, connector recovery, and
+  snapshot/backfill capacity. If a slot must be invalidated, record the
+  approved data-loss/reconciliation plan before acting.`}</CodeBox>
 
         <SubSubTitle>Recovery runbook — offset, failover, and schema failures</SubSubTitle>
 
         <CodeBox label="Failures 3-5 — retention gap, primary failover, breaking schema change">{`FAILURE 3: Consumer offset behind Kafka retention
   Symptom: "Offset 0 is not available, earliest is 48000000" — consumer was
   paused longer than Kafka's retention period.
-  Recovery: reset consumer group offset to earliest available, then either
-  re-snapshot from current state or reprocess everything (upserts handle it).
+  Recovery: the earliest available offset can only replay records still in
+  Kafka. If the missing range has expired, resetting offsets does not recover
+  it; upserts cannot reconstruct missed deletes or every intermediate change.
+  Reconcile against the source with a consistent snapshot/backfill, preserve
+  delete markers, and document the gap before resuming.
 
 FAILURE 4: PostgreSQL primary failover
   Symptom: Debezium loses connection to the old primary.
-  Recovery: update database.hostname to the new primary (ideally via a DNS
-  alias), restart the connector — it resumes from the last confirmed LSN.
-  Note: WAL LSN sequence resets if the replica wasn't fully caught up —
-  some events may be replayed or lost; heartbeats help detect this.
+  Recovery: first determine whether the promoted server has a synchronized,
+  usable logical slot and whether required WAL/catalog state is present. Slot
+  failover/synchronization support and configuration are PostgreSQL-version-
+  dependent; do not assume a standby has the old primary's slot. After routing
+  to the new primary, validate connector offsets against the slot and source.
+  WAL timelines can branch at promotion, so an LSN alone is not proof that
+  there was no gap. If the safe resume point is unavailable, create a recovery
+  plan with a fresh snapshot or targeted backfill and reconcile downstream data.
 
 FAILURE 5: Schema change breaks the consumer
   Symptom: SerializerError or NullPointerException on new events.
-  Recovery: check GET /subjects/{topic}-value/versions/latest. If the
-  schema was accepted, update consumer code for the new field. If rejected
-  by the Registry (a genuine breaking change), work with the source team
-  on a safe staged migration instead.`}</CodeBox>
+  Recovery: inspect the connector task error, source schema metadata, converter,
+  registry subject, and consumer reader schema together. A registry check only
+  applies when configured and does not prove application compatibility. Deploy
+  a staged compatible schema change and verify it in a test environment; do not
+  reset offsets or use an old "schema_only" snapshot mode as a generic repair.
+  Follow the deployed Debezium version's supported schema-refresh procedure.`}</CodeBox>
       </section>
 
       <Divider />
@@ -1079,8 +1212,8 @@ FAILURE 5: Schema change breaks the consumer
             right: 'Part 06 draws the line precisely: ordering is guaranteed only within a single Kafka partition for a given primary key — never across tables, never across partitions. This lesson\'s Interview Prep Q3 walks through exactly this misconception causing an order-cancelled event to be processed before order-delivered.',
           },
           {
-            wrong: '"Schema Registry is optional infrastructure — you can add it later once CDC is stable"',
-            right: 'Part 04 is explicit that without it, any source schema change silently breaks whatever consumer code was written against the old message shape. This lesson\'s Error Library shows the version of this failure that happens without a Registry catching it first: consumers crash in production with a confusing deserialization error instead of the connector pausing safely.',
+            wrong: '"Schema Registry guarantees that source DDL changes cannot break CDC consumers"',
+            right: 'A configured converter and registry can store serialized schemas and enforce the selected compatibility checks. They do not guarantee that source DDL is detected, that application behavior remains compatible, or that every consumer uses the expected schema. Teams without a registry still need an explicit schema-versioning and rollout process.',
           },
           {
             wrong: '"The Outbox Pattern is over-engineering — just publish to Kafka right after the database write"',
@@ -1088,11 +1221,11 @@ FAILURE 5: Schema change breaks the consumer
           },
           {
             wrong: '"A replication slot is Debezium\'s internal bookkeeping, not something to actively monitor"',
-            right: 'Part 09\'s monitoring section and this lesson\'s Error Library agree: an unmonitored slot doesn\'t just fall behind quietly — the source database itself keeps accumulating WAL until disk fills, which can crash the production database, not merely the CDC pipeline.',
+            right: 'A logical slot can retain WAL and other resources while it is behind. Monitor its restart position, retention limits, disk headroom, and connector recovery state. Capacity limits can invalidate a slot and force resynchronization, so neither indefinite retention nor a universal fixed lag threshold should be assumed.',
           },
           {
             wrong: '"Since Debezium reads the WAL, before-images are always available for every table automatically"',
-            right: 'This lesson\'s Interview Prep Q2 and Q5 both flag the actual requirement — PostgreSQL only records full before-images when REPLICA IDENTITY FULL is explicitly set on the table; by default only primary-key columns appear in the before image, which is not enough for audit trails or GDPR erasure verification.',
+            right: 'PostgreSQL replica identity controls how old rows are identified and which old values are available to logical decoding. DEFAULT normally uses the primary key; it does not guarantee a full old row. A key may be enough to propagate a delete, while a full before image is needed only for workflows that require those additional old column values.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1114,7 +1247,7 @@ FAILURE 5: Schema change breaks the consumer
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>Implementing CDC for GDPR Compliance — The Right Way</SectionTitle>
+        <SectionTitle>Designing Reliable Delete Propagation for a Privacy Workflow</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1127,94 +1260,160 @@ FAILURE 5: Schema change breaks the consumer
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — FreshCart · GDPR Right to Erasure requirement
+            Scenario — FreshCart · a verified privacy-request workflow
           </div>
 
           <Para>
-            FreshCart&rsquo;s legal team informs the data engineering team that under GDPR
-            (applicable to users in the EU), customers can request deletion of their
-            personal data. When a deletion request is processed by the application
-            team, the customer row in PostgreSQL is hard-deleted. The data engineering
-            team follows the privacy team's verified scope, exceptions and response deadline,
-            covering the warehouse and relevant downstream copies.
+            FreshCart&rsquo;s privacy team has assessed a request and confirmed which
+            records and destinations are in scope for its policy. The application
+            hard-deletes a customer row in PostgreSQL. The data engineering team
+            must propagate the source change to the warehouse and other identified
+            copies, while following the organization&rsquo;s approved legal scope,
+            exceptions, retention rules, and response timeline. This is a technical
+            design example, not legal advice or a conclusion that every request
+            requires the same treatment.
           </Para>
 
           <Para>
             The incremental ingestion pipeline currently running on the customers table
             uses an <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>updated_at</code> watermark
-            and cannot detect hard deletes. Silver and Gold tables in Snowflake still
-            contain data for deleted customers. This is a compliance violation.
-            <strong> The solution: CDC on the customers table.</strong>
+            and cannot detect hard deletes by querying surviving rows alone. Silver
+            and Gold tables may therefore retain stale rows until another mechanism
+            reconciles them. This is a data-propagation gap to investigate against
+            the approved request scope; it is not, by itself, a legal conclusion.
+            <strong> CDC is one possible mechanism</strong> for propagating the
+            delete, alongside explicit deletion feeds or snapshot reconciliation.
           </Para>
 
           <SubSubTitle>Step 1-2 — switch to CDC, handle delete events</SubSubTitle>
 
-          <CodeBox label="Decommissioning incremental, and processing the delete">{`STEP 1: Switch customers table ingestion from incremental to CDC.
-  Configure Debezium to capture the customers table.
-  Create a consumer that writes to bronze.customers (Delta Lake).
-  Decommission the incremental Python pipeline.
+          <CodeBox label="Capture the delete and apply it to a current-state table">{`STEP 1: Define the source and destination scope before changing ingestion.
+  Inventory current-state tables, append-only event archives, derived models,
+  exports, caches, search indexes, downstream recipients, and restore paths.
+  Choose CDC only after checking source support, identity, retention, and
+  recovery behavior. A CDC delete event does not find every downstream copy.
 
-STEP 2: Handle DELETE events in the consumer:
+STEP 2: Configure the connector for the customers table.
+  Configure Debezium to capture the customers table.
+  Validate publication/table filters and the key fields emitted on a delete.
+  Maintain bronze.customers_current as a current-state table, distinct from
+  any retained append-only event archive.
+  Do not run two ingestion paths without a defined deduplication/cutover plan.
+
+STEP 3: Apply DELETE events idempotently to current state:
+  from datetime import datetime, timezone
+  from delta.tables import DeltaTable
+  from pyspark.sql.functions import col, lit
+
   def process_customer_event(event: dict) -> None:
       op = event.get('__op') or event.get('op')
       if op == 'd':
-          customer_id = event.get('customer_id') or \\
-                        (event.get('before') or {}).get('customer_id')
-          spark.sql(f"""
-              DELETE FROM delta.\`s3://freshcart-lake/bronze/customers\`
-              WHERE customer_id = {customer_id}
-          """)
-          log_erasure(customer_id, reason='gdpr_deletion',
-                      erased_at=datetime.now(timezone.utc))
-          publish_to_kafka('customer.erasure', {
-              'customer_id': customer_id,
-              'erased_at':   datetime.now(timezone.utc).isoformat(),
-          })
+          before = event.get('before') or {}
+          customer_id = event.get('customer_id')
+          if customer_id is None:
+              customer_id = before.get('customer_id')
+          if customer_id is None:
+              raise ValueError('Delete event has no customer key; quarantine and alert')
+
+          source_event_id = event_source_identity(event)
+          source_version = event_source_version(event)
+
+          # Persist an idempotent, access-restricted marker before deleting.
+          # A stale replay must consult this marker before applying an upsert.
+          record_restricted_erasure_marker(
+              customer_key=customer_id,
+              source_event_id=source_event_id,
+              source_version=source_version,
+              processed_at=datetime.now(timezone.utc),
+          )
+
+          # This is current state, not an append-only event archive.
+          # Never interpolate the key into SQL text.
+          customers = DeltaTable.forPath(
+              spark, 's3://freshcart-lake/bronze/customers_current'
+          )
+          customers.delete(col('customer_id') == lit(customer_id))
+          publish_erasure_signal_idempotently(
+              key=customer_id, event_id=source_event_id
+          )
       elif op in ('c', 'u', 'r'):
-          upsert_to_bronze(event)`}</CodeBox>
+          # Check marker/version and upsert atomically where the sink permits.
+          apply_versioned_upsert_unless_erased(event)
+      else:
+          raise ValueError(f'Unhandled CDC operation: {op!r}')`}</CodeBox>
 
-          <SubSubTitle>Step 3-4 — exclude erased customers, cascade to Gold</SubSubTitle>
+            <Para>
+              The helper names above stand for explicit sink operations: use a stable
+              source-event identity, compare source versions rather than arrival time,
+              and make retries safe. The marker is written before the current-state
+              delete so a crash can be repaired by replay; marker writes must be
+              idempotent, and every upsert path must consult the marker. Where the
+              sink supports it, combine marker/version state and the row mutation
+              transactionally. The customer key in a marker or Kafka key can itself
+              be personal data, even when pseudonymized, so restrict access and
+              retention under the approved policy. Deleting from this current-state
+              table does not erase earlier payloads in a separate raw event archive;
+              handle that copy under its own approved retention/deletion design.
+            </Para>
 
-          <CodeBox label="dbt Silver model respects the erasure log">{`-- models/silver/customers.sql
+            <SubSubTitle>Step 4-5 — preserve deletion markers and rebuild derived state</SubSubTitle>
+
+            <CodeBox label="A current-state model excludes durable deletion markers">{`-- models/silver/customers.sql
 WITH bronze AS (
-    SELECT * FROM {{ ref('bronze_customers') }}
+    SELECT * FROM {{ ref('bronze_customers_current') }}
 ),
 erased AS (
-    SELECT customer_id FROM {{ ref('erasure_log') }}
-    WHERE erased_at >= DATEADD('day', -30, CURRENT_DATE)
+    SELECT customer_key
+    FROM {{ source('privacy_control', 'erasure_markers') }}
 )
 SELECT b.*
 FROM bronze b
-LEFT JOIN erased e USING (customer_id)
-WHERE e.customer_id IS NULL   -- exclude erased customers
+LEFT JOIN erased e ON b.customer_id = e.customer_key
+WHERE e.customer_key IS NULL
 
--- STEP 4: cascade to Gold
--- dbt run --select +customers+  (rebuilds all downstream models)`}</CodeBox>
+-- Marker identity, access, and retention require privacy/security review.
+-- Do not expire markers on an arbitrary 30-day timer: replay, backfill, or
+-- restore can otherwise reintroduce the same subject's old data.
 
-          <SubSubTitle>Step 5-6 — purge Kafka PII, verify compliance</SubSubTitle>
+-- Select downstream models explicitly, then check materialization behavior.
+-- Incremental models may need deletion-aware MERGE logic or a planned rebuild;
+-- a graph selector alone does not guarantee that existing rows are removed.`}</CodeBox>
 
-          <CodeBox label="Tombstones for Kafka, and the final verification queries">{`STEP 5: Purge PII from Kafka.
-  Kafka retains messages for the configured retention period, and CDC
-  events for a deleted customer contain PII in the 'before' field.
-  Use Kafka's tombstone mechanism: a null-value message with the same key
-  (customer_id) triggers log compaction, removing all older messages with
-  that key once compaction runs.
+            <SubSubTitle>Step 6-7 — distinguish Kafka compaction from erasure</SubSubTitle>
 
-STEP 6: Verify compliance.
-  SELECT COUNT(*) FROM silver.customers WHERE customer_id = {deleted_id};
-  -- Must return 0
-  SELECT COUNT(*) FROM gold.customer_ltv WHERE customer_id = {deleted_id};
-  -- Must return 0`}</CodeBox>
+            <CodeBox label="Compaction is eventual; verify each destination separately">{`STEP 6: Review Kafka retention and personal-data exposure.
+  A tombstone with the same key can mark the latest value for removal on a
+  topic configured for log compaction. Compaction is asynchronous and does
+  not promise immediate physical removal of every earlier record. It does
+  not affect non-compacted topics, different keys, consumer-side copies,
+  backups, or data already written to the lake. Avoid placing unnecessary
+  personal data in event payloads and define the topic/backup retention plan.
 
-          <Output>{`Result: current-table delete propagation verified.
-Snapshots, retained files, exports and restore paths require separate checks.`}</Output>
+STEP 7: Verify the known current-state destinations and record evidence.
+  SELECT COUNT(*) FROM silver.customers WHERE customer_id = :subject_key;
+  -- Expected: 0 in this current-state destination
+  SELECT COUNT(*) FROM gold.customer_ltv WHERE customer_id = :subject_key;
+  -- Expected: 0 after the affected model has been refreshed
+
+Also verify archives, exports, caches, recipients, snapshots and restore
+procedures in the approved scope. Zero rows in two tables is not proof that
+every copy was erased or that a legal request is fully complete.`}</CodeBox>
+
+            <Output>{`Result: the named current-state tables no longer return the subject key.
+This is a technical check, not a complete legal-compliance certification.`}</Output>
 
           <Para>
-            This pattern — CDC enabling reliable hard-delete propagation — is one of
-            the most common business-driven reasons for adopting CDC beyond
-            analytics performance. A timestamp-only extractor cannot observe hard deletes.
-            CDC, tombstone feeds, explicit deletion events and snapshot reconciliation are
-            alternative mechanisms; choose one whose completeness can be verified.
+              CDC can make hard-delete propagation observable, but it is only one
+              component of a deletion workflow. Under GDPR, Article 17 describes
+              grounds and exceptions for erasure; Article 12(3) requires responses
+              without undue delay and generally within one month, with a possible
+              extension of up to two further months in qualifying cases and notice
+              within the first month. That is a request-response deadline, not a
+              universal promise that every physical copy must be purged in exactly
+              30 days. Article 19 addresses communication to recipients, subject to
+              its stated conditions. The controller/privacy team must determine how
+              those rules apply, including backups and retained copies, before the
+              engineering workflow is described as compliant.
           </Para>
         </div>
       </section>
@@ -1229,39 +1428,37 @@ Snapshots, retained files, exports and restore paths require separate checks.`}<
         {[
           {
             q: 'Q1. Explain the Outbox Pattern. What problem does it solve and how does CDC enable it?',
-            a: `The Outbox Pattern solves the dual-write problem in distributed systems: how do you atomically update a database and publish an event to a message broker (like Kafka) when these are two separate systems that cannot participate in a single transaction?
+            a: `The Outbox Pattern solves the database/broker dual-write problem: how do you atomically persist business state and an event record when a database and Kafka do not share one transaction?
 
-The naive approach — update the database, then publish to Kafka — fails because either step can succeed while the other fails. If the database write succeeds and the service crashes before the Kafka publish, the event is lost. If the Kafka publish succeeds but the database write is rolled back, downstream services act on a fictional event.
+The naive approach — update the database, then publish to Kafka — fails because either step can succeed while the other fails. If the database write succeeds and the service crashes before the Kafka publish, the event is lost. If the Kafka publish succeeds but the database write is rolled back, downstream services act on a fictional event. Kafka transactions can atomically commit Kafka records and offsets in supported patterns, but they do not automatically include a separate PostgreSQL transaction.
 
 The Outbox Pattern eliminates the dual-write by using the database as the single source of truth for both the business update and the event. Within the same database transaction, the application writes to the business table (updating order status to "delivered") AND inserts a row into an outbox table containing the event payload. Both writes happen atomically — either both commit or both roll back. No partial state is possible.
 
-CDC then reads the outbox table via the WAL. When Debezium sees a new row inserted into the outbox table, it publishes it to Kafka. This step is at-least-once delivery — on Debezium restart, the same row might be published twice. Consumers handle this with idempotency keys from the event_id column: if the event was already processed, the duplicate is discarded.
+CDC then reads the outbox table via the WAL. When Debezium sees a new row inserted into the outbox table, it publishes it to Kafka. Design for replay/at-least-once unless the exact connector and worker configuration provides a verified stronger source guarantee. Consumers use an idempotency key such as event_id, and still make their sink effect safe if it is repeated.
 
 The outbox makes the business update and event record atomic in the database, avoiding the dual-write gap. CDC can deliver an event more than once, so consumers still need idempotent handling; any external side effect must also be designed for retries. CDC is one way to relay the outbox, alongside polling or other relays.`,
           },
           {
             q: 'Q2. What is the difference between the before and after images in a CDC event? When would you use each?',
-            a: `In a CDC UPDATE event, the before image contains the row's column values before the change, and the after image contains the column values after the change. For INSERT events, there is no before image (the row did not exist). For DELETE events, there is no after image (the row no longer exists).
+            a: `In a CDC UPDATE event, the after image describes the row after the change; a before image may contain prior values, but its completeness depends on the source database, replica identity, connector, and event format. For INSERT events, there is no prior row. For DELETE events, the after image is absent; the key and any available before values identify the deleted row.
 
-The after image is what most CDC consumers use. When building an analytics pipeline that maintains a current-state view of a table, you upsert the after image into the destination: these are the new values for this row as of this moment. For deletes, the absence of an after image signals that the row should be removed from the destination.
+The after image is what many CDC consumers use. When building a current-state view, apply it as an upsert using the source key and an appropriate source version. For deletes, the delete operation and row key signal that the destination row should be removed or marked deleted; the absence of an after image alone is not enough to distinguish a delete from every other event shape.
 
-The before image is valuable in specific contexts. First, audit trails: by recording both before and after images for every update, you build an immutable history of every change — who changed what from what to what, and when. This is valuable for compliance, debugging, and regulatory requirements. Second, detecting what changed: by comparing before and after images, you can determine exactly which fields were modified in each update, enabling more precise downstream logic. Third, undo operations: if a bad update needs to be reversed, the before image contains the values to restore.
+The before image is valuable when the source provides it. First, an audit trail can record prior and resulting values for the columns actually available, along with source metadata. Do not call that a complete audit record unless actor identity, transaction context, and required columns are captured by the design. Second, comparing before and after values can identify changed fields when both values are present. Third, a prior value may help investigate or reverse an update, but restoring it safely also requires ordering, authorization, and transaction context.
 
-In Debezium, the before image is only populated when the table's PostgreSQL replica identity is set to FULL. By default (replica identity DEFAULT), PostgreSQL only records the old values for columns in the primary key. To get the full before image for all columns, run: ALTER TABLE orders REPLICA IDENTITY FULL. This increases WAL volume because every update records all column values twice (before and after), not just the primary key and changed columns. For high-write tables, this trade-off should be deliberate — enable FULL replica identity on tables where the before image is genuinely needed.`,
+For PostgreSQL, REPLICA IDENTITY DEFAULT normally uses the primary key to identify old rows; the old values available to logical decoding are not automatically a full copy of every column. If the workload genuinely needs the full old row, ALTER TABLE orders REPLICA IDENTITY FULL can provide it, at a WAL-volume and decoding cost that should be measured. A key-only before image may already be sufficient to propagate a delete by primary key; FULL is not a blanket requirement for every delete or privacy workflow. Check the Debezium event and table settings used in the deployment.`,
           },
           {
             q: 'Q3. A CDC pipeline has been running for six months. The team discovers that events for the same order are sometimes processed out of order — an "order cancelled" event is processed before the "order delivered" event even though the delivery happened first in the source. What is causing this?',
-            a: `This is a Kafka partition ordering problem combined with the characteristics of how Debezium routes events to partitions.
+            a: `Start by checking the actual keys, partition assignment, producer/connector ordering, and consumer processing path. Kafka preserves append order within one partition, but it does not provide one global order across partitions or topics.
 
-Within a single Kafka partition, events are strictly ordered by LSN — the WAL sequence number. Events within a partition always arrive in the exact order they were committed to the database. However, across partitions, there is no ordering guarantee.
+If the two records truly have the same Kafka key and remain in the same partition, Kafka's partition order alone does not explain their reversal. Check whether the consumer processes records concurrently, whether a retry/replay occurred, whether a transform changed the key, whether partition count or partitioner changed, and whether the events came from separate source tables/topics. Do not describe Kafka's append order as a guarantee that all consumers finish sink writes in that order.
 
-For events related to a single order to process out of order, they must have landed in different partitions. This can happen for two reasons.
+Records can land in different partitions when their routed keys/partition assignments differ, or when routing changes remap a key. Debezium normally uses a table's primary key as a record key, but transforms, custom partitioners, key-schema changes, and topic partition changes can alter that behavior. Verify the deployed connector and topic configuration instead of assuming every logical order always maps the same way.
 
-First, if the Kafka topic for orders has more than one partition and the partition key is not the order_id, then two updates to the same order may go to different partitions. By default Debezium uses the table's primary key as the Kafka message key, which Kafka uses for partition routing (consistent hashing). If order_id is the primary key, all events for the same order_id should always go to the same partition, preserving order for that order.
+If the records came from different tables, they may be in different topics, and there is no single topic-partition order to compare. Debezium transaction metadata can help correlate source transactions when supported and configured; consumers still need to buffer, detect incomplete transactions, and apply sink changes atomically if the business requirement needs that.
 
-Second, and more likely: the updates to the same logical order came from different source tables. For example, the order status table and the order_deliveries table are separate tables in Kafka — different topics with different partitions. A consumer that reads both topics can process events from different topics interleaved in any order.
-
-The fix is to ensure events for the same order that need to be processed in order are published to the same Kafka partition. If both events are in the same table, verify the partition key is order_id. If they are from different tables, use a transactional envelope — buffer events by transaction ID and only process when the complete transaction is received. For analytics use cases, the simpler fix is to stop trying to maintain order in the CDC consumer and instead let dbt handle the join across Silver tables using SQL, which is order-independent.`,
+For analytics, landing each table independently and joining in SQL often avoids imperative arrival-order coupling. It does not make independently updated tables a consistent source transaction snapshot; specify freshness/consistency needs and retain source versions where late or replayed records could overwrite newer state.`,
           },
           {
             q: 'Q4. How does Schema Registry prevent CDC consumers from breaking when the source table schema changes?',
@@ -1272,20 +1469,18 @@ Compatibility describes reader/writer directions. BACKWARD means a new reader sc
 Coordinate source migrations with connector, serializer, registry, and consumer owners. For a rename or incompatible type change, use an expand-and-contract rollout: add a new field, backfill or dual-write as appropriate, migrate and verify consumers, then remove the old field in a later change. Test the actual serialized schema pair, source metadata refresh, and rollback procedure before production.`,
           },
           {
-            q: 'Q5. You need to implement GDPR right-to-erasure for customer data. Customer rows are hard-deleted from the PostgreSQL source. How would you design a CDC-based pipeline to propagate these deletions to the analytics warehouse within the compliance window?',
-            a: `Hard-deletes are invisible to query-based incremental ingestion — a deleted row produces no result in a WHERE updated_at > checkpoint query. CDC is the correct solution because it reads DELETE operations directly from the WAL.
+            q: 'Q5. A privacy team has confirmed that a customer deletion request applies to several analytics destinations. How would you design and verify a CDC-based propagation workflow without overstating what CDC guarantees?',
+            a: `First, work from the privacy team's documented scope and decision. For GDPR, Article 17 sets grounds and exceptions for erasure; Article 12(3) requires a response without undue delay and generally within one month, with a possible extension of up to two further months in qualifying cases and notice within the first month. That response period is not a universal physical-deletion SLO. Article 19 addresses communication to recipients subject to its conditions. The controller/privacy team—not the CDC engineer alone—determines applicability, exceptions, recipients, retention, and the request response.
 
-The pipeline design has four components.
+Second, inventory every copy and operation that can recreate the row: source tables, current-state warehouse tables, append-only Bronze records, incremental models, aggregates, exports, caches, search indexes, backups, and restore workflows. Decide whether a delete feed, log-based CDC, or a source snapshot/reconciliation process provides complete and recoverable signals. A timestamp query over surviving rows cannot identify a hard delete by itself.
 
-First, the Debezium connector for the customers table captures DELETE events. Each DELETE event contains the before image — the full row values of the deleted customer — and op: "d". Critically, the PostgreSQL customers table must have REPLICA IDENTITY FULL set to ensure the before image contains all columns, not just the primary key.
+Third, validate the source event contract. Configure the connector for the right table and publication; confirm that the delete operation and primary key are present. PostgreSQL's default replica identity may provide enough key information for keyed deletion without returning every old column. Use REPLICA IDENTITY FULL only if the workflow needs the full old row and the WAL/storage cost is acceptable. Do not assume every delete event contains the full personal-data row.
 
-Second, the CDC consumer processes delete events explicitly. When it sees op: "d", it extracts the customer_id from the before image, writes a DELETE statement to the Bronze layer Delta table (DELETE FROM bronze.customers WHERE customer_id = deleted_id), and records the deletion in an erasure log table with the timestamp. The erasure log is the audit trail for compliance — it proves the deletion was processed.
+Fourth, apply each delete idempotently to every in-scope current-state destination. Where possible, persist a connector-appropriate source position and deletion marker atomically with each destination change; coordinate across separate destinations with replay-safe delivery and reconciliation so a delayed update, replay, backfill, or restore cannot resurrect stale state. Keep any erasure-control record minimal and access-restricted; a stable or pseudonymous identifier can still be personal data and needs an approved retention basis. Rebuild or update incremental Gold models with deletion-aware logic—dbt selection alone does not remove existing rows from every incremental model.
 
-Third, the dbt Silver model references the erasure log and excludes deleted customers using a LEFT JOIN or EXCEPT clause. Running dbt run --select +customers+ rebuilds all downstream models using the updated Silver model, removing the deleted customer from all Gold tables and aggregations.
+Fifth, treat Kafka tombstones as a compaction mechanism, not a complete erasure guarantee. A tombstone can eventually remove a latest keyed value on a compacted topic; it does not immediately erase every historical record, non-compacted topic, backup, or downstream copy. Minimize personal data in event payloads and apply the approved retention/deletion workflow to each store.
 
-Fourth, Kafka tombstones are published to remove the customer's CDC event history from Kafka. A null-value message with the customer_id as the key triggers log compaction, removing all earlier messages for that key from the topic. This ensures the deleted customer's PII does not persist in Kafka beyond its retention period.
-
-The entire pipeline from application deletion to warehouse erasure completes in minutes, well within the 30-day GDPR compliance window. The erasure log provides the audit evidence that the deletion was propagated.`,
+Finally, verify the named destinations, archives, restore behavior, and recipient notifications that are in scope, recording evidence and exceptions for the privacy team. A zero-row query in two warehouse tables is useful technical evidence, but it does not by itself prove that every copy was erased or certify legal compliance. Set engineering SLOs from the organization's approved policy and risk assessment rather than claiming a universal minutes- or 30-day deletion deadline.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1312,23 +1507,23 @@ The entire pipeline from application deletion to warehouse erasure completes in 
         {[
           {
             q: 'Joining across two CDC topics directly inside the consumer to enforce business logic ordering',
-            a: 'Part 06 is explicit that ordering is only guaranteed within a single Kafka partition for one primary key — never across topics. The correct pattern, used throughout this lesson, is to let each stream write to its own Silver table and let dbt do the cross-table join in SQL, which is naturally order-independent.',
+            a: 'Kafka has no global order across topic partitions. Transaction metadata can help correlate source changes when supported and configured, but it does not itself make sink writes atomic. For analytics, independent landing and a downstream SQL join can avoid imperative arrival-order coupling; still define freshness and transaction-consistency requirements.',
           },
           {
             q: 'Assuming the before image is always populated for every UPDATE and DELETE event',
-            a: 'Interview Prep Q2 and Q5 both flag the actual PostgreSQL default: without REPLICA IDENTITY FULL explicitly set on the table, only primary-key columns appear in the before image. Any audit trail or GDPR erasure verification that depends on the full before image needs this set deliberately, table by table.',
+            a: 'PostgreSQL replica identity and connector event shape determine which prior values are available. The default primary key may be enough for a keyed delete; workflows that need additional old columns must validate the emitted event and deliberately configure an appropriate identity, accounting for WAL and storage costs.',
           },
           {
             q: 'Writing plain INSERT statements in a CDC consumer instead of an upsert',
-            a: 'Part 03 is explicit that Debezium is at-least-once delivery — a connector restart can and will re-emit already-published events. This lesson\'s Error Library shows exactly what that produces with plain INSERT: duplicate rows with the same order_id and different statuses after a restart.',
+            a: 'Design for safe replay unless the deployed source connector and Kafka Connect configuration provide a verified stronger guarantee. Even then, an external sink and its offsets are not automatically one transaction. Use idempotent writes, keys, and source-version checks to tolerate retries without overwriting newer state.',
           },
           {
             q: 'Treating a growing replication slot lag as a Kafka-side problem only',
-            a: 'Part 09\'s monitoring section and this lesson\'s Error Library both make the same point: the WAL that an unconsumed slot retains lives on the SOURCE PostgreSQL server, not in Kafka — so unresolved lag risks filling the production database\'s own disk, not just delaying the pipeline.',
+            a: 'A logical slot can retain WAL on the source PostgreSQL server, so lag can consume source disk as well as delay the pipeline. Monitor actual disk/WAL capacity, slot positions, configured limits, and recovery headroom; a slot limit can invalidate the slot rather than make the data gap disappear.',
           },
           {
             q: 'Deploying a source schema change (renaming or dropping a column) without coordinating with the CDC team first',
-            a: 'Part 07\'s Scenario 2 and Interview Prep Q4 both show the same failure: an uncoordinated breaking change gets rejected by Schema Registry, and the connector pauses in production until someone intervenes. The staged migration (add new column, backfill, migrate consumers, then drop the old column) is what keeps that change from ever becoming an incident.',
+            a: 'Part 07 and Interview Prep Q4 explain why source DDL, connector metadata, converter/registry checks, and reader code must be coordinated. A registry may reject a schema only when the relevant converter and compatibility policy are configured; it does not guarantee that every source change is detected or that the connector always pauses. Use an expand-and-contract migration and test the deployed path.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1348,18 +1543,18 @@ The entire pipeline from application deletion to warehouse erasure completes in 
         {[
           {
             error: `Debezium connector FAILED: ERROR: logical replication slot "debezium_freshcart" does not exist — after PostgreSQL primary failover`,
-            cause: 'During a PostgreSQL primary failover, the promoted replica did not have the replication slot from the old primary. Replication slots are not automatically replicated to standbys in standard PostgreSQL — they exist only on the node where they were created. When the old primary failed and a replica was promoted, the slot was not on the new primary.',
-            fix: 'Configure the PostgreSQL cluster to use pg_failover_slots extension, which synchronises replication slots to standby servers before promotion. Alternatively, use a DNS alias (postgres-primary.internal) for Debezium to connect to, and after failover, create a new replication slot on the new primary and restart Debezium with a fresh snapshot. If some WAL events were lost during failover, determine the data loss window from the failover timestamp and backfill that window from an application backup or by running a targeted incremental extraction.',
+            cause: 'After promotion, the logical slot or its required WAL/catalog state might be absent or unusable. Slot synchronization/failover support depends on PostgreSQL release, configuration, and managed-service capabilities; a DNS alias only changes where the connector connects and does not preserve slot state.',
+            fix: 'Check the PostgreSQL version and cluster configuration for supported logical-slot synchronization/failover features, then verify the promoted server actually has a usable synchronized slot and the required retained WAL/catalog state. If not, do not assume the old LSN is safe: plan a new snapshot or targeted backfill and reconcile downstream tables. Use a stable endpoint for routing, but treat endpoint failover and replication-slot continuity as separate concerns.',
           },
           {
             error: `Kafka consumer error: org.apache.kafka.common.errors.SerializationException — Error deserializing key/value for partition freshcart.cdc.public.orders-0 — Schema not found`,
             cause: 'The consumer is attempting to deserialize a message using a schema ID that does not exist in the Schema Registry. Most common causes: the Schema Registry was reset or its data was deleted, the consumer is pointing to a different Schema Registry than the producer, or a message was published before the schema was properly registered in the Registry.',
-            fix: 'Verify the consumer and producer are configured with the same Schema Registry URL. Check if the schema ID referenced in the failing message exists: GET http://schema-registry:8081/schemas/ids/{schema_id}. If the schema does not exist, it was either deleted from the Registry or the consumer is reading from a different environment\'s topic. Re-register the schema by restarting the Debezium connector with snapshot.mode=schema_only — it will re-register all table schemas. If the schema was intentionally deleted, reset consumer offset to after the last message using the deleted schema.',
+            fix: 'Verify the producer/converter and consumer use the intended Schema Registry, then check whether the schema ID from the record exists: GET http://schema-registry:8081/schemas/ids/{schema_id}. If it is missing, determine whether registry state was deleted, the consumer is using the wrong environment, or the record came from another topic/registry. Restore the correct schema from the authoritative deployment record or follow the deployed converter/connector version procedure. Do not blindly restart with an old schema_only snapshot mode or skip offsets; both can hide or widen a data gap.',
           },
           {
             error: `Delta Lake pipeline: concurrent write conflict — TransactionConflictException when multiple CDC consumers write to the same Delta table`,
-            cause: 'Two Spark Streaming jobs or micro-batch triggers are writing to the same Delta table simultaneously. Delta Lake supports concurrent reads and writes but serialises write transactions — if two writers attempt to commit at the same time, one succeeds and the other fails with a TransactionConflictException and must retry.',
-            fix: 'Ensure only one streaming job writes to each Delta table at a time. Use a single Spark Structured Streaming job that reads from all relevant Kafka topics and writes to the corresponding Delta table. If multiple teams need to write to the same table, coordinate write schedules or use Delta Lake\'s optimistic concurrency — the retrying writer will re-read the current state and re-attempt. Also configure delta.dataSkippingNumIndexedCols appropriately to reduce conflict scope.',
+            cause: 'Concurrent Delta writers can conflict when their transactions read or modify overlapping table state/files; concurrency does not mean every pair of writers must fail. The exact conflict behavior depends on the Delta engine, isolation, table layout, and operations.',
+            fix: 'Identify overlapping writes and the conflicting transaction details. Prefer clear table ownership and idempotent retry logic; where concurrent writers are required, test the deployed Delta engine and design disjoint write scopes where supported. Retry only after recomputing from the latest committed state, and do not assume a retry is safe for non-idempotent side effects.',
           },
           {
             error: `PostgreSQL error: could not write to file "pg_wal/000000010000000100000000": No space left on device — source database disk full due to replication slot lag`,
@@ -1368,7 +1563,7 @@ The entire pipeline from application deletion to warehouse erasure completes in 
           },
           {
             error: `CDC consumer produces duplicate rows in Silver table — the same order_id appears twice with different statuses after a Debezium connector restart`,
-            cause: 'Debezium provides at-least-once delivery. On connector restart, it re-reads WAL events from the last confirmed replication slot LSN and re-publishes events that were already published to Kafka but whose Kafka offset was not yet confirmed before the restart. The consumer processed these duplicate events and inserted them with plain INSERT rather than upsert, creating duplicate rows.',
+            cause: 'The consumer applied a replayed event with plain INSERT rather than an idempotent operation. Replays can occur under common at-least-once configurations when connector offsets and Kafka publication progress are recovered; stronger source guarantees, when supported, are version/configuration-specific and do not make the external sink atomic with Kafka.',
             fix: 'Replace plain INSERT with an upsert and enforce a UNIQUE constraint on order_id. Apply the row update and the stored source version atomically, accepting an event only when its source position is newer for that key. Do not assume source.lsn alone uniquely identifies every row event; use connector-specific source coordinates plus a stable event/key identity, and verify ordering and replay behavior for the deployed connector.',
           },
         ].map((item, i) => (
@@ -1491,17 +1686,39 @@ ORDER BY updated_at, order_id;
         </Para>
       </section>
 
+      <section style={{ marginBottom: 48 }}>
+        <SectionTag text="// Primary References" />
+        <SectionTitle>Official Documentation and Legal Text</SectionTitle>
+        <Para>
+          Configuration names and behavior change across database, connector,
+          broker, converter, and table-format releases. Check the exact versions
+          deployed before copying an example. The privacy scenario is a technical
+          illustration, not a substitute for advice from the controller's legal
+          or privacy team.
+        </Para>
+        <ul style={{ color: 'var(--muted)', fontSize: 14, lineHeight: 1.9, paddingLeft: 24 }}>
+          <li><a href="https://www.postgresql.org/docs/current/logicaldecoding.html">PostgreSQL logical decoding</a>, <a href="https://www.postgresql.org/docs/current/runtime-config-wal.html">WAL configuration</a>, <a href="https://www.postgresql.org/docs/current/view-pg-replication-slots.html">replication-slot view</a>, and <a href="https://www.postgresql.org/docs/current/logical-replication-publication.html">publication/replica identity</a>.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/connectors/postgresql.html">Debezium PostgreSQL connector</a> and <a href="https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html">Outbox Event Router</a>.</li>
+          <li><a href="https://kafka.apache.org/documentation/">Apache Kafka documentation</a> for partition ordering, transactions, retention, and log compaction; also review <a href="https://docs.confluent.io/kafka/design/log_compaction.html">Kafka log compaction and tombstone semantics</a> and verify the deployed broker version and topic policy.</li>
+          <li><a href="https://docs.confluent.io/platform/current/schema-registry/connect.html">Confluent Kafka Connect converters and Schema Registry</a>.</li>
+          <li><a href="https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html">Confluent's Python Kafka client and Avro deserializer APIs</a>; the legacy AvroConsumer and experimental DeserializingConsumer are not used in the current example.</li>
+          <li><a href="https://docs.delta.io/delta-streaming/">Delta Lake streaming reads and writes</a> and <a href="https://docs.delta.io/delta-update/">Delta Lake updates and merges</a>.</li>
+          <li><a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR Regulation (EU) 2016/679</a>, especially Articles 12, 17, and 19; and the <a href="https://www.edpb.europa.eu/news/edpb-identifies-challenges-hindering-the-full-implementation-of-the-right-to-erasure_en">EDPB's 2026 findings on right-to-erasure implementation</a>, including challenges involving backups and retention.</li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'CDC reads the database WAL (Write-Ahead Log) — the database\'s own durability record. Every INSERT, UPDATE, and DELETE committed to PostgreSQL is recorded in the WAL before data pages are modified. Logical decoding converts binary WAL records into structured events with before/after images and operation type.',
-        'PostgreSQL requires wal_level=logical for CDC. This cannot be changed on a running database — it requires a restart. It also requires creating a replication slot (which retains WAL until the consumer advances its LSN), a dedicated replication user, and a publication for the tables to capture.',
-        'Debezium is a Kafka Connect plugin that connects to PostgreSQL as a logical replication client. It decodes WAL events and publishes them to Kafka with the schema embedded. The connector stores its position (LSN) in a Kafka offset topic. On restart, it resumes from the last confirmed offset.',
-        'Schema Registry can enforce compatibility for serialized schemas when configured. Compatibility mode and transitivity are deployment choices: BACKWARD means a new reader can read prior data; FORWARD means an old reader can read new data. PostgreSQL logical replication does not carry arbitrary DDL statements as ordinary WAL events, so test connector schema-metadata behavior and the actual reader/writer schema pair.',
-        'The Outbox Pattern writes the business change and outbox record in one database transaction, avoiding the database/broker dual-write gap. CDC can deliver duplicates; consumers still need idempotent, atomic handling, and external side effects need their own retry strategy.',
-        'Kafka preserves append order within one partition. Per-key event order depends on routing all changes for that key to the same partition and on the source/connector ordering contract. Do not assume order across partitions or tables; design cross-table consumers for transaction boundaries, buffering, and reconciliation.',
-        'The before image in an UPDATE event contains the row\'s previous values. PostgreSQL only records full before images when REPLICA IDENTITY FULL is set on the table. By default only primary key columns appear in the before image. Enable FULL replica identity for tables where you need audit trails or undo capabilities.',
-        'Monitor replication-slot lag and available disk headroom with thresholds sized for the workload and recovery time; there is no universal safe GB threshold. A retained WAL backlog can exhaust disk. Heartbeat behavior is connector- and configuration-dependent, so verify it rather than treating it as a substitute for slot monitoring.',
-        'CDC delivery can repeat records after failures. Use a destination uniqueness constraint and an atomic upsert that tracks an appropriate source version per key. A source LSN alone may not uniquely identify each row event; validate connector coordinates, ordering, and replay semantics before using them for deduplication.',
-        'CDC for data lakes: do not write each event directly to S3. Use a Spark Structured Streaming micro-batch consumer (5-minute trigger) that reads from Kafka and upserts to Delta Lake. Run Delta OPTIMIZE daily to compact the small files the micro-batch pattern creates. Handle DELETE events explicitly — mark as soft-deleted or use Delta MERGE DELETE clause.',
+        'CDC is not a raw dump of every database action. Logical decoding emits supported, configured committed row changes from the source log; reads are not changes, DDL handling varies, and old/new row values depend on source identity and connector settings.',
+        'PostgreSQL WAL levels control the information available for recovery, replication, and logical decoding; they do not guarantee full before/after row images. Logical-slot setup and wal_level behavior are release- and provider-specific. Explicitly changing wal_level requires a restart; verify current release behavior, slot settings, permissions, publication, and table identity.',
+        'A logical replication slot retains WAL/resources needed for its consumer subject to configured limits. restart_lsn, confirmed_flush_lsn, Kafka Connect source offsets, Kafka consumer offsets, and sink checkpoints are distinct progress markers. Monitor them with actual disk headroom and recovery objectives.',
+        'Debezium is a Kafka Connect source connector. It emits row-change records to Kafka in connector order; topic naming, keys, serialization, and recovery depend on connector/worker settings. A schema is embedded only when an appropriate serializer/converter is configured.',
+        'Schema Registry is optional. When integrated with Kafka Connect converters, it can store serialized schemas and enforce configured compatibility rules. It does not automatically apply source DDL, update consumers, or guarantee application-level compatibility.',
+        'The Outbox Pattern commits business state and an event row in one database transaction, addressing the database/broker dual-write gap. A relay can replay events; consumers and external side effects still need idempotency and recovery behavior.',
+        'Kafka preserves record append order within a partition. Per-key order depends on stable routing and source/consumer processing; there is no global order across partitions or topics. Transaction metadata can correlate source changes but does not alone make a multi-topic sink transaction atomic.',
+        'PostgreSQL REPLICA IDENTITY DEFAULT normally identifies old rows by primary key; it does not promise the full previous row. FULL can expose more old values with additional WAL/decoding cost, but a primary key may be enough for a keyed delete.',
+        'For CDC sinks, handle replay, late events, snapshots, deletes, and tombstones explicitly. Use a stable key, source-version-aware atomic upsert/delete logic, and durable deletion markers so stale replays do not resurrect removed state.',
+        'For Kafka-to-Delta bootstraps, choose starting offsets deliberately; latest skips existing topic records for a new query, while an existing checkpoint governs recovery. foreachBatch/Delta transaction identifiers protect repeated batch writes, not arbitrary duplicate source events across different batches.',
+        'Optimize Delta files based on observed file sizes, counts, query needs, and the deployed platform rather than a universal daily schedule. Delete propagation, append-only event retention, Kafka compaction, backups, and legal erasure are separate concerns that require explicit scope and verification.',
       ]} />
 
 

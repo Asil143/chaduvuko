@@ -6,9 +6,9 @@ import { KeyTakeaways } from '@/components/content/KeyTakeaways'
 import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/DEWorkshop'
 
 export const metadata: Metadata = {
-  title: 'Slowly Changing Dimensions (SCD) — Data Engineering | Chaduvuko',
+  title: 'Slowly Changing Dimensions — SCD Types 0–7 | Data Engineering | Chaduvuko',
   description:
-    'Every SCD type in depth — Type 0 through Type 7, when each is the right choice, full SQL implementations, dbt snapshot patterns, and the operational pitfalls nobody warns you about.',
+    'Learn SCD Types 0–7, point-in-time Type 2 modeling, dbt snapshot behavior, late corrections, implementation trade-offs, and operational tests.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -100,8 +100,8 @@ const CompareTable = ({ headers, rows, keys }: CompareTableProps) => (
 export default function SlowlyChangingDimensionsModule() {
   return (
     <LearnLayout
-      title="Slowly Changing Dimensions (SCD)"
-      description="Every SCD type in depth — when each is the right choice, full SQL implementations, dbt snapshot patterns, and the operational pitfalls."
+      title="Slowly Changing Dimensions — SCD Types 0–7"
+      description="Choose and implement SCD patterns with explicit time semantics, dbt snapshot limits, late-correction handling, and operational tests."
       section="Data Engineering — Lesson 38"
       readTime="60 min"
     >
@@ -130,17 +130,18 @@ export default function SlowlyChangingDimensionsModule() {
 
         <HighlightBox>
           <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text)', fontFamily: 'var(--font-display)', marginBottom: 16 }}>
-            The seven SCD types — one-line summary each
+            SCD type patterns 0–7 — one-line summary each
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             {[
-              { type: 'Type 0', color: '#888888', summary: 'Fixed — attribute never changes once set.' },
+              { type: 'Type 0', color: '#888888', summary: 'Retain original — keep the value designated as original.' },
               { type: 'Type 1', color: '#00e676', summary: 'Overwrite — update in place, no history kept.' },
               { type: 'Type 2', color: '#7b61ff', summary: 'Add row — full history preserved via multiple rows.' },
               { type: 'Type 3', color: '#f97316', summary: 'Add column — keep one level of history in a separate column.' },
-              { type: 'Type 4', color: '#4285f4', summary: 'Mini-dimension — rapidly-changing attributes split into their own small table.' },
+              { type: 'Type 4', color: '#4285f4', summary: 'Mini-dimension — profile attributes are split from the base dimension.' },
+              { type: 'Type 5', color: '#06b6d4', summary: 'Type 4 + Type 1 — expose the current mini-dimension profile through an outrigger.' },
               { type: 'Type 6', color: '#ffd700', summary: 'Hybrid (1+2+3) — current and historical in the same row.' },
-              { type: 'Type 7', color: '#ff4757', summary: 'Durable key — dual keys on the fact row, written once, never updated.' },
+              { type: 'Type 7', color: '#ff4757', summary: 'Dual keys — retain the Type 2 version key and a durable key for current-state lookup.' },
             ].map((item) => (
               <div key={item.type} style={{ background: 'var(--bg2)', border: `1px solid ${item.color}30`, borderLeft: `3px solid ${item.color}`, borderRadius: 8, padding: '12px 14px' }}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: item.color, fontFamily: 'var(--font-mono)', letterSpacing: '.1em', textTransform: 'uppercase', marginBottom: 4 }}>{item.type}</div>
@@ -151,11 +152,13 @@ export default function SlowlyChangingDimensionsModule() {
         </HighlightBox>
 
         <Callout type="tip">
-          Type 5 is not listed — it was defined in some Kimball texts as a
-          &ldquo;mini-dimension&rdquo; pattern but is rarely used in practice and not in
-          the standard Kimball curriculum. Types 0, 1, 2, 3, 4, 6, and 7 are
-          the canonical set. Types 1, 2, and 6 cover the vast majority of
-          real-world use cases.
+          Kimball&rsquo;s numbered techniques include Type 5: a Type 4
+          mini-dimension plus a Type 1 current-profile reference (an outrigger)
+          on the base dimension. Type numbers describe patterns, not a universal
+          maturity ladder or a claim that every warehouse must implement every
+          type. Choose according to the required historical and current-state
+          questions, the model&rsquo;s grain, and the cost of maintaining the
+          chosen representation.
         </Callout>
 
         <TryThis>
@@ -177,20 +180,25 @@ export default function SlowlyChangingDimensionsModule() {
         <SubTitle>SCD Type 0 — Fixed attributes</SubTitle>
 
         <Para>
-          Type 0 attributes never change after initial load. They represent
-          immutable facts about the entity. If a value arrives that differs
-          from what is already stored, it is ignored — the original value is
-          the correct one by definition.
+          Type 0 retains a value explicitly designated as original or durable;
+          later changes do not overwrite that retained value. This is a modeling
+          and governance policy, not proof that the source field can never be
+          corrected. If a correction is received, retain the original-value
+          record only when that is the agreed meaning, and preserve correction
+          evidence in an appropriate audit or source-history layer.
         </Para>
 
         <CodeBox label="Type 0 — examples and the load rule">{`TYPE 0 EXAMPLES:
-  customer.registration_date    ← when the customer first registered (never changes)
-  customer.original_city        ← city where the customer first signed up (immutable)
-  store.opening_date            ← when the store opened (historical fact, fixed)
-  product.sku                   ← product identifier (never reassigned)
-  employee.hire_date            ← when they joined the company
+  customer.original_registration_date  ← first-registration value, by contract
+  customer.original_city                ← city recorded at sign-up, if that is the
+                                           intended "original" business definition
+  store.opening_date                    ← opening date retained as originally recorded
+  product.sku_at_launch                 ← launch SKU, if the source may later reuse SKUs
+  employee.original_hire_date           ← original hire date, with corrections governed
 
-TYPE 0 RULE: On dimension load, INSERT new rows, NEVER update Type 0 columns.`}</CodeBox>
+TYPE 0 RULE: Do not overwrite the designated original value during routine loads.
+If the original value itself was erroneous, follow an explicit correction policy;
+Type 0 does not make a mistaken source value factually true.`}</CodeBox>
 
         <CodeBox label="Type 0 — the upsert that omits Type 0 columns, and a verification query">{`-- dbt Silver model for customers:
 INSERT INTO silver.customers (customer_id, registration_date, ...)
@@ -269,21 +277,27 @@ DO UPDATE SET
         <SectionTag text="// Part 03 — SCD Type 2 (the most important)" />
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
           <div style={{ background: 'rgba(123,97,255,0.12)', border: '2px solid #7b61ff', borderRadius: 10, padding: '6px 14px', fontSize: 13, fontWeight: 900, color: '#7b61ff', fontFamily: 'var(--font-mono)' }}>TYPE 2</div>
-          <h2 style={{ fontSize: 'clamp(20px,2.5vw,26px)', fontWeight: 900, letterSpacing: '-1px', color: 'var(--text)', margin: 0, fontFamily: 'var(--font-display)' }}>SCD Type 2 — Full History Preserved</h2>
+          <h2 style={{ fontSize: 'clamp(20px,2.5vw,26px)', fontWeight: 900, letterSpacing: '-1px', color: 'var(--text)', margin: 0, fontFamily: 'var(--font-display)' }}>SCD Type 2 — Version History by Captured State</h2>
         </div>
 
         <Para>
-          SCD Type 2 is the most important and most widely used SCD pattern.
-          When a tracked attribute changes, a new row is inserted for the new
-          version, and the old row is expired with a valid_to date. The dimension
-          table accumulates one row per version per entity. The surrogate key
-          uniquely identifies each version, enabling fact tables to join to the
-          exact version that was active at the time of the fact.
+          Type 2 is a common choice when reports must attribute each fact to the
+          dimension state effective at the event time. When a tracked business
+          change takes effect, a new version row is inserted and the previous
+          version is closed. A version-specific surrogate key can let a fact
+          store the selected version at load time; an effective-time lookup is
+          another option when that is the chosen model contract. Neither method
+          reconstructs history that the source never retained.
         </Para>
 
         <SubSubTitle>The change mechanics</SubSubTitle>
 
-        <CodeBox label="A customer moves — expiring the old row, inserting the new version">{`Initial state — customer 4201938 registered from Seattle:
+        <CodeBox label="A customer moves — use a shared, exclusive validity boundary">{`This date-grain example uses half-open intervals: [valid_from, valid_to).
+The new version starts on 2026-02-01, so the old version ends at that same
+exclusive boundary. Timestamp-grain models should retain timestamp precision
+and normalize time zones instead of converting event times to dates.
+
+Initial state — customer 4201938 registered from Seattle:
   customer_sk  customer_id  city      tier    valid_from   valid_to    is_current
   1            4201938      Seattle   silver  2024-01-15   NULL        TRUE
 
@@ -292,24 +306,45 @@ Customer places order 9284751 on 2024-06-10:
 
 Customer moves to Austin, updates profile on 2026-02-01:
 
--- Step 1: expire the current row
+BEGIN;
+
+-- Step 1: expire the current row at the new version's exclusive start boundary.
 UPDATE dim_customer
-SET valid_to = '2026-01-31', is_current = FALSE
+SET valid_to = DATE '2026-02-01', is_current = FALSE
 WHERE customer_id = 4201938 AND is_current = TRUE;
 
--- Step 2: insert the new version
+-- Step 2: insert the new version at that same boundary.
 INSERT INTO dim_customer
     (customer_sk, customer_id, city, tier, valid_from, valid_to, is_current)
 VALUES
-    (2, 4201938, 'Austin', 'silver', '2026-02-01', NULL, TRUE);`}</CodeBox>
+    (2, 4201938, 'Austin', 'silver', DATE '2026-02-01', NULL, TRUE);
+
+COMMIT;`}</CodeBox>
 
         <Output>{`RESULTING TABLE STATE:
 customer_sk  customer_id  city     tier    valid_from   valid_to    is_current
-1            4201938      Seattle  silver  2024-01-15   2026-01-31  FALSE  ← expired
+1            4201938      Seattle  silver  2024-01-15   2026-02-01  FALSE  ← exclusive end
 2            4201938      Austin   silver  2026-02-01   NULL        TRUE   ← current
 
 Customer places order 9284755 on 2026-03-01:
-fct_orders: order_sk=..., customer_sk=2, order_amount=460  ← joins to row 2`}</Output>
+fct_orders: order_sk=..., customer_sk=2, order_amount=460  ← joins to row 2
+
+An event on 2026-02-01 belongs only to the Austin version: the Seattle interval
+excludes its valid_to boundary, and the Austin interval includes its valid_from.`}</Output>
+
+        <CodeBox label="Event-time lookup when the fact does not already store the version key">{`-- Use this lookup while assigning the dimension version to a new fact.
+-- Once assigned, retaining customer_sk on the fact makes later joins explicit.
+-- :name is illustrative named-bind syntax; adapt it to your client.
+-- Psycopg 3 uses %(customer_id)s and %(event_date)s for named parameters.
+SELECT c.customer_sk
+FROM dim_customer AS c
+WHERE c.customer_id = :customer_id
+  AND :event_date >= c.valid_from
+  AND (c.valid_to IS NULL OR :event_date < c.valid_to);
+
+-- A correct interval model returns exactly one row for an in-scope event.
+-- Zero matches indicate missing history or an out-of-range event; multiple
+-- matches indicate overlapping versions. Do not silently pick one with LIMIT 1.`}</CodeBox>
 
         <SubSubTitle>Point-in-time queries — the payoff</SubSubTitle>
 
@@ -360,85 +395,130 @@ JOIN dim_customer c ON f.customer_id = c.customer_id AND c.is_current = TRUE
           <SubTitle>Handling multiple changes in one load</SubTitle>
         </div>
 
-        <CodeBox label="Production Type 2 load — new entities">{`# PRODUCTION TYPE 2 LOAD PROCEDURE (Python):
-# Handles: new entities, Type 2 tracked changes, Type 1 changes
-import hashlib
-from datetime import timedelta
+        <CodeBox label="Illustrative PostgreSQL loader — explicit source-time and transaction assumptions">{`# PostgreSQL + Psycopg 3; configure the connection with dict_row.
+# Inputs are deduplicated source changes, ordered by effective_at per customer.
+# Serialize writes per customer (or lock keys); route late corrections to a
+# history-repair path rather than pretending they are new current changes.
+# customer_sk is a database identity, not a hand-built hash.
+def load_dim_customer_scd2(source_rows, dest_conn):
+    stats = {
+        'new': 0,
+        'type2_change': 0,
+        'type1_change': 0,
+        'unchanged': 0,
+        'replayed': 0,
+    }
 
-def generate_surrogate_key(customer_id, updated_at) -> str:
-    """Deterministic surrogate key, unique per VERSION (not just per
-    customer) — hash the business key together with this version's
-    timestamp. Hashing customer_id alone would produce the same key for
-    every version of the same customer, which breaks the fact table's
-    ability to join to the exact version active at load time. Same
-    hashing pattern as the hub/link/satellite keys in data-vault.tsx."""
-    raw = f"{customer_id}||{updated_at.isoformat()}"
-    return hashlib.md5(raw.encode('utf-8')).hexdigest()
+    with dest_conn.transaction():
+        for row in source_rows:
+            seen = dest_conn.execute("""
+                SELECT 1 FROM processed_scd_events
+                WHERE source_system = %s AND source_change_id = %s
+            """, (row['source_system'], row['source_change_id'])).fetchone()
+            if seen is not None:
+                stats['replayed'] += 1
+                continue
 
-def load_dim_customer_scd2(
-    source_rows: list[dict],
-    dest_conn,
-    type2_columns: list[str],   # ['city', 'tier']
-    type1_columns: list[str],   # ['phone_masked', 'email_hashed']
-) -> dict:
-    """Type 2 columns: expire old row + insert new row on change.
-    Type 1 columns: update in-place on current row (no new row)."""
-    stats = {'new': 0, 'type2_change': 0, 'type1_change': 0, 'unchanged': 0}
+            customer_id = row['customer_id']
+            effective_at = row['effective_at']  # timezone-aware business time
+            existing = dest_conn.execute("""
+                SELECT customer_sk, city, tier, phone_masked, email_hashed,
+                       valid_from
+                FROM dim_customer
+                WHERE customer_id = %s AND is_current = TRUE
+                FOR UPDATE
+            """, (customer_id,)).fetchone()
 
-    for row in source_rows:
-        customer_id = row['customer_id']
-        existing = dest_conn.execute("""
-            SELECT * FROM dim_customer
-            WHERE customer_id = %s AND is_current = TRUE
-        """, (customer_id,)).fetchone()
-
-        if existing is None:
-            sk = generate_surrogate_key(customer_id, row['updated_at'])
-            dest_conn.execute("""
-                INSERT INTO dim_customer
-                    (customer_sk, customer_id, city, tier, phone_masked,
-                     valid_from, valid_to, is_current)
-                VALUES (%s, %s, %s, %s, %s, %s, NULL, TRUE)
-            """, (sk, customer_id, row['city'], row['tier'],
-                  row['phone_masked'], row['updated_at'].date()))
-            stats['new'] += 1
-            continue`}</CodeBox>
-
-        <CodeBox label="Production Type 2 load — Type 2 changes vs. Type 1 fallback">{`        # Check Type 2 columns for changes:
-        type2_changed = any(row[col] != existing[col] for col in type2_columns)
-
-        if type2_changed:
-            # Expire old row:
-            dest_conn.execute("""
-                UPDATE dim_customer SET valid_to = %s, is_current = FALSE
-                WHERE customer_sk = %s
-            """, (row['updated_at'].date() - timedelta(days=1), existing['customer_sk']))
-
-            # Insert new version:
-            sk = generate_surrogate_key(customer_id, row['updated_at'])
-            dest_conn.execute("""
-                INSERT INTO dim_customer
-                    (customer_sk, customer_id, city, tier, phone_masked,
-                     valid_from, valid_to, is_current)
-                VALUES (%s, %s, %s, %s, %s, %s, NULL, TRUE)
-            """, (sk, customer_id, row['city'], row['tier'],
-                  row['phone_masked'], row['updated_at'].date()))
-            stats['type2_change'] += 1
-
-        else:
-            # No Type 2 change — check Type 1:
-            type1_changed = any(row[col] != existing[col] for col in type1_columns)
-            if type1_changed:
+            if existing is None:
                 dest_conn.execute("""
-                    UPDATE dim_customer SET phone_masked = %s, dim_updated_at = NOW()
-                    WHERE customer_sk = %s
-                """, (row['phone_masked'], existing['customer_sk']))
-                stats['type1_change'] += 1
+                    INSERT INTO dim_customer
+                        (customer_id, city, tier, phone_masked, email_hashed,
+                         valid_from, valid_to, is_current)
+                    VALUES (%s, %s, %s, %s, %s, %s, NULL, TRUE)
+                """, (customer_id, row['city'], row['tier'],
+                      row['phone_masked'], row['email_hashed'], effective_at))
+                stats['new'] += 1
             else:
-                stats['unchanged'] += 1
+                if effective_at <= existing['valid_from']:
+                    raise ValueError(
+                        'Out-of-order or same-time event needs an explicit '
+                        'correction and tie-breaking policy'
+                    )
 
-    dest_conn.commit()
+                type2_changed = any(
+                    row[column] != existing[column]
+                    for column in ('city', 'tier')
+                )
+                type1_changed = any(
+                    row[column] != existing[column]
+                    for column in ('phone_masked', 'email_hashed')
+                )
+
+                if type1_changed:
+                    # Type 1 values apply across all retained versions.
+                    dest_conn.execute("""
+                        UPDATE dim_customer
+                        SET phone_masked = %s, email_hashed = %s
+                        WHERE customer_id = %s
+                    """, (row['phone_masked'], row['email_hashed'], customer_id))
+                    stats['type1_change'] += 1
+
+                if type2_changed:
+                    closed = dest_conn.execute("""
+                        UPDATE dim_customer
+                        SET valid_to = %s, is_current = FALSE
+                        WHERE customer_sk = %s AND is_current = TRUE
+                    """, (effective_at, existing['customer_sk']))
+                    if closed.rowcount != 1:
+                        raise RuntimeError('Expected exactly one current version')
+
+                    dest_conn.execute("""
+                        INSERT INTO dim_customer
+                            (customer_id, city, tier, phone_masked, email_hashed,
+                             valid_from, valid_to, is_current)
+                        VALUES (%s, %s, %s, %s, %s, %s, NULL, TRUE)
+                    """, (customer_id, row['city'], row['tier'],
+                          row['phone_masked'], row['email_hashed'], effective_at))
+                    stats['type2_change'] += 1
+                elif not type1_changed:
+                    stats['unchanged'] += 1
+
+            # This ledger insert shares the dimension transaction. A retry
+            # after commit is skipped; a failed batch rolls back both writes.
+            dest_conn.execute("""
+                INSERT INTO processed_scd_events (source_system, source_change_id)
+                VALUES (%s, %s)
+            """, (row['source_system'], row['source_change_id']))
+
     return stats`}</CodeBox>
+
+        <Para>
+          This is an illustrative PostgreSQL/Psycopg 3 batch, not a portable
+          warehouse procedure. Its contract requires a mapping row factory,
+          timezone-aware <code>effective_at</code>, a unique source change ID,
+          ordered changes per customer, a <code>processed_scd_events</code>
+          ledger with a unique key on <code>(source_system, source_change_id)</code>,
+          and one serialized writer per customer. A source <code>updated_at</code>
+          value is not automatically business-effective time. If the source
+          cannot provide event time, record observation time separately and do
+          not claim point-in-time business accuracy.
+        </Para>
+
+        <CodeBox label="PostgreSQL invariants — one current row and unique version starts">{`-- These constraints catch duplicate current versions and duplicate start times.
+CREATE UNIQUE INDEX uq_customer_current
+    ON dim_customer (customer_id)
+    WHERE is_current = TRUE;
+
+CREATE UNIQUE INDEX uq_customer_version_start
+    ON dim_customer (customer_id, valid_from);
+
+ALTER TABLE dim_customer
+    ADD CONSTRAINT ck_customer_interval
+    CHECK (valid_to IS NULL OR valid_to > valid_from);
+
+-- A partial unique index enforces at most one current row. A CHECK constraint
+-- cannot enforce a condition across multiple rows. Interval overlap and gap
+-- policy still need separate tests; these indexes do not prove full coverage.`}</CodeBox>
       </section>
 
       <Divider />
@@ -450,25 +530,34 @@ def load_dim_customer_scd2(
 
         <Para>
           dbt provides first-class support for SCD Type 2 through its snapshot
-          feature. A dbt snapshot monitors a source query for changes to specified
-          columns and maintains metadata such as dbt_valid_from, dbt_valid_to and dbt_scd_id.
-          Derive a current-row flag from the configured end-value policy; do not assume an
-          is_current column is automatically created. Snapshot options vary by dbt version.
+          feature. A snapshot compares one query result per unique key at each
+          run and records changed row states. It does not consume an event stream
+          or guarantee that every intermediate source change was observed.
+          Snapshot metadata includes <code>dbt_valid_from</code>,
+          <code>dbt_valid_to</code>, and <code>dbt_scd_id</code>; dbt does not
+          automatically add an <code>is_current</code> column. With the timestamp
+          strategy, the configured source <code>updated_at</code> drives version
+          timestamps. With the check strategy and no configured
+          <code>updated_at</code>, dbt uses the snapshot run time when a change is
+          detected. Verify dbt version, adapter, and metadata policy before
+          deriving a current-row flag.
         </Para>
 
         <SubSubTitle>Strategy 1 — timestamp</SubSubTitle>
 
-        <CodeBox label="Detecting changes via an updated_at column">{`-- Use when: source table has a reliable updated_at timestamp
+        <CodeBox label="Legacy SQL-file form using current snapshot config names">{`-- Use when: source table has a reliable updated_at timestamp.
+-- SQL-file config blocks are the legacy definition style in dbt v1.9+;
+-- new snapshots should use the properties YAML form shown below.
 
 -- snapshots/customers_snapshot.sql
 {% snapshot customers_snapshot %}
 {{ config(
-    target_database = 'freshcart_prod',
-    target_schema   = 'snapshots',
+    database        = 'freshcart_prod',
+    schema          = 'snapshots',
     unique_key      = 'customer_id',
     strategy        = 'timestamp',
-    updated_at      = 'updated_at',      -- column dbt monitors for changes
-    invalidate_hard_deletes = True,      -- expire rows when source row disappears
+    updated_at      = 'updated_at',
+    hard_deletes    = 'invalidate',      -- dbt v1.9+; adapter support varies
 ) }}
 SELECT customer_id, customer_name, email_hashed, city, state, tier,
        acquisition_channel, registration_date, updated_at
@@ -478,32 +567,57 @@ WHERE is_current = TRUE
 
 -- dbt adds these columns automatically:
 --   dbt_scd_id       VARCHAR   — unique ID per version (hash of key + dbt_valid_from)
---   dbt_updated_at   TIMESTAMP — when dbt last processed this row
---   dbt_valid_from   TIMESTAMP — when this version became active
---   dbt_valid_to     TIMESTAMP — when this version expired (NULL = current)`}</CodeBox>
+--   dbt_updated_at   TIMESTAMP — strategy/config-dependent update timestamp
+--   dbt_valid_from   TIMESTAMP — source updated_at for this timestamp strategy
+--   dbt_valid_to     TIMESTAMP — next version boundary; NULL = current by default`}</CodeBox>
+
+        <CodeBox label="Recommended properties YAML form for new dbt v1.9+ snapshots">{`# snapshots/customers_snapshot.yml
+snapshots:
+  - name: customers_snapshot
+    relation: source('silver', 'customers')
+    config:
+      database: freshcart_prod
+      schema: snapshots
+      unique_key: customer_id
+      strategy: timestamp
+      updated_at: updated_at
+      hard_deletes: invalidate
+
+# For check strategy, use a separate snapshot definition:
+# strategy: check
+# check_cols:
+#   - city
+#   - tier
+# If the source contains multiple rows per customer_id, deduplicate it in a
+# staging/ephemeral model before snapshotting; unique_key must identify one row.`}</CodeBox>
 
         <SubSubTitle>Strategy 2 — check</SubSubTitle>
 
         <CodeBox label="Comparing column values directly, when no reliable timestamp exists">{`{% snapshot customers_snapshot %}
 {{ config(
-    target_schema  = 'snapshots',
+    schema         = 'snapshots',
     unique_key     = 'customer_id',
     strategy       = 'check',
     check_cols     = ['city', 'tier'],   -- ONLY these columns trigger a new version
     -- Changing phone_masked does NOT create a new version (Type 1 for that column)
-    invalidate_hard_deletes = True,
+    hard_deletes   = 'invalidate',      -- dbt v1.9+; verify adapter support
 ) }}
 SELECT * FROM {{ source('silver', 'customers') }}
 {% endsnapshot %}`}</CodeBox>
 
         <Output>{`HOW dbt SNAPSHOT RUNS:
-- Reads the source query. For each row, checks if any check_cols (or
-  updated_at) changed since last run.
-- If changed: expires old row (dbt_valid_to = NOW()), inserts new row
-  (dbt_valid_from = NOW(), dbt_valid_to = NULL).
+- Reads one current result row per unique_key.
+- Timestamp strategy: compares source updated_at with the last snapshotted
+  version. That source timestamp supplies the version boundary.
+- Check strategy: compares check_cols. With no configured updated_at,
+  dbt uses the snapshot run time for dbt_updated_at and dbt_valid_from.
+- If a tracked state changed: expires the prior version and inserts the
+  observed state. Current dbt_valid_to is NULL by default; a configured
+  dbt_valid_to_current value changes that end marker.
 - If unchanged: no action.
-- If row disappeared from source AND invalidate_hard_deletes=True: expires
-  the current row (marks it as deleted).`}</Output>
+- hard_deletes='invalidate' closes a missing row when the adapter supports it.
+  hard_deletes='new_record' records a deletion state; a delete/reinsert cycle
+  between snapshot runs may still be invisible.`}</Output>
 
         <SubSubTitle>Building dim_customer from the snapshot</SubSubTitle>
 
@@ -523,68 +637,138 @@ SELECT
         ELSE 'Midwest'
     END AS region,
     tier, acquisition_channel, registration_date,
-    CAST(dbt_valid_from AS DATE) AS valid_from,
-    CAST(dbt_valid_to AS DATE)   AS valid_to,
+    dbt_valid_from AS valid_from,
+    dbt_valid_to   AS valid_to,
     CASE WHEN dbt_valid_to IS NULL THEN TRUE ELSE FALSE END AS is_current
-FROM snapshot`}</CodeBox>
+FROM snapshot
+-- This example uses the default NULL end marker. If dbt_valid_to_current is
+-- configured to a sentinel, derive is_current using that configured policy.
+-- Preserve timestamp precision when facts are timestamp-grain.`}</CodeBox>
 
         <Output>{`-- RUNNING SNAPSHOTS:
 dbt snapshot                          # run all snapshots
 dbt snapshot -s customers_snapshot    # run one snapshot
 
--- IMPORTANT: dbt snapshot should run MORE FREQUENTLY than dbt run. If a
--- customer changes city twice in one day and snapshot only runs nightly,
--- the intermediate city is never captured — only the final day-end state.
--- For high-change dimensions: run snapshot every 15-30 minutes.`}</Output>
+-- Schedule snapshots to meet the dimension's freshness and history-capture
+-- requirements, then order downstream models after a successful snapshot.
+-- Timestamp and check strategies both see only the state returned at each
+-- run. If two changes occur between runs, the intermediate state is missed;
+-- use source CDC/audit history when every transition must be retained.`}</Output>
 
-        <SubTitle>Backfilling history when deploying Type 2 for the first time</SubTitle>
+        <SubTitle>Bootstrapping and backfilling Type 2 history safely</SubTitle>
 
         <Para>
           You are deploying SCD Type 2 on the customers dimension for the first
-          time. The dimension currently exists as a Type 1 table (no history).
-          You need to populate the snapshot with the existing customer data.
+          time. The dimension currently exists as a Type 1 table with no retained
+          change history. Separate three cases: initializing a snapshot from
+          current state, building historical versions from a complete event
+          source, and migrating an already-managed snapshot table. They have
+          different guarantees. dbt snapshots ignore <code>--full-refresh</code>;
+          the command runs the snapshot normally and does not drop or recreate
+          its history table.
         </Para>
 
-        <CodeBox label="Option A — full refresh, and Option B — seeding historical versions">{`OPTION A: full-refresh (simplest, loses any history that existed)
-  dbt snapshot --full-refresh
-  Drops and recreates the snapshot table from scratch. All existing
-  customers get one row with dbt_valid_from=NOW(), dbt_valid_to=NULL,
-  is_current=TRUE. Going forward, all changes are captured. Past history
-  is lost. Acceptable when no meaningful historical changes existed before.
+        <CodeBox label="Case A — initialize from current state without inventing earlier history">{`dbt snapshot --select customers_snapshot
 
-OPTION B: seed historical versions from a separate data source
-  If you have an audit log, CDC history in Bronze, or source system history,
-  build a seed file with historical versions:
-    customer_id  city     tier    updated_at
-    4201938      Seattle  silver  2024-01-15  ← original registration
-    4201938      Austin   silver  2026-02-01  ← after move
-  Manually insert these into the snapshot table in the correct format
-  BEFORE running dbt snapshot for the first time — dbt manages all future
-  changes from there.`}</CodeBox>
+-- The first run creates one observed version per unique customer_id.
+-- Its start time is source updated_at for timestamp strategy, or the run
+-- time for check strategy when updated_at is not configured.
+-- This establishes history from the available baseline; it cannot infer
+-- changes that occurred before this first observation.
 
-        <CodeBox label="Option C — building the backfill from CDC history, and monitoring snapshot health">{`OPTION C: change history sourced from Bronze CDC
-  Create a staging model that produces one row per version:
-    SELECT customer_id, city, tier, change_timestamp AS updated_at
-    FROM silver.customers_cdc_history
-    ORDER BY customer_id, change_timestamp
-  Point the dbt snapshot at this staging model — it processes each row,
-  creating version rows as they appear, building a full historical SCD2
-  table from CDC history.
+-- Do not use this as a reset command:
+dbt snapshot --full-refresh
+-- dbt snapshots ignore --full-refresh. It will not drop/recreate the table
+-- or erase existing history. Snapshots are history-bearing data.`}</CodeBox>
 
-MONITORING SNAPSHOT HEALTH:
-  -- Version count per customer (investigate if any customer > 50):
-  SELECT customer_id, COUNT(*) AS version_count
-  FROM customers_snapshot GROUP BY customer_id
-  ORDER BY version_count DESC LIMIT 20;
+        <CodeBox label="Case B — build a separate Type 2 projection from complete CDC history">{`-- Illustrative SQL for after-image CDC with an effective timestamp,
+-- source sequence, and explicit INSERT/UPDATE/DELETE operations.
+-- Resolve duplicate deliveries by source_change_id before this step.
+WITH ranked_events AS (
+    SELECT source_system, customer_id, source_change_id, source_sequence,
+           operation, effective_at, city, tier,
+           ROW_NUMBER() OVER (
+               PARTITION BY source_system, customer_id, effective_at
+               ORDER BY source_sequence DESC, source_change_id DESC
+           ) AS same_time_rank
+    FROM bronze.customer_cdc
+),
+one_state_per_effective_time AS (
+    SELECT source_system, customer_id, source_change_id, operation,
+           effective_at, city, tier
+    FROM ranked_events
+    WHERE same_time_rank = 1
+),
+timeline AS (
+    SELECT *,
+           LEAD(effective_at) OVER (
+               PARTITION BY source_system, customer_id
+               ORDER BY effective_at
+           ) AS valid_to
+    FROM one_state_per_effective_time
+)
+SELECT source_system, customer_id, city, tier,
+       effective_at AS valid_from, valid_to,
+       (valid_to IS NULL) AS is_current
+FROM timeline
+WHERE operation IN ('INSERT', 'UPDATE');
 
-  -- Gaps in valid_from/valid_to continuity (an expired version with no successor):
-  SELECT customer_id FROM customers_snapshot
-  WHERE dbt_valid_to IS NOT NULL
-    AND NOT EXISTS (
-        SELECT 1 FROM customers_snapshot s2
-        WHERE s2.customer_id = customers_snapshot.customer_id
-          AND s2.dbt_valid_from = customers_snapshot.dbt_valid_to
-    )`}</CodeBox>
+-- A delete event closes the preceding interval but is not emitted as an
+-- active version. A later insert can begin a new interval. If multiple
+-- meaningful changes share one effective timestamp, define a business
+-- tie policy; a zero-duration version cannot be represented by this interval.
+-- This is a separate model over complete CDC history, not a snapshot query
+-- containing duplicate customer_id rows.`}</CodeBox>
+
+        <Para>
+          Before cutover, validate event identity, source ordering, effective
+          timestamp meaning, delete/reinsert behavior, duplicate timestamps,
+          interval boundaries, and fact-to-version coverage. A late correction
+          can change several later interval boundaries and may require
+          reattributing affected facts. Preserve the raw event ledger and record
+          the correction policy; do not manufacture past states from a
+          current-state-only table.
+        </Para>
+
+        <CodeBox label="Case C — migrate an existing dbt snapshot deliberately">{`# Current dbt v1.9+ snapshot properties use names such as schema,
+# database, hard_deletes, dbt_valid_to_current, and snapshot_meta_column_names.
+# Older SQL-file configs used target_schema / invalidate_hard_deletes.
+
+# Before adopting new config or changing delete semantics:
+# 1. Back up the existing snapshot table and record its current schema.
+# 2. Read the current snapshot configuration-migration guide.
+# 3. Apply required DDL/config changes in a staging environment.
+# 4. Run the snapshot, compare old/new history and deletion behavior,
+#    then promote only after downstream as-of tests pass.
+# 5. Never assume a config/strategy change migrates the existing table
+#    automatically; verify the exact dbt version and adapter.`}</CodeBox>
+
+        <CodeBox label="Monitoring version volume and interval quality">{`-- Inspect high version counts; choose alert limits from observed source
+-- behavior and business expectations, not a universal number like 50.
+SELECT source_system, customer_id, COUNT(*) AS version_count
+FROM dim_customer
+GROUP BY source_system, customer_id
+ORDER BY version_count DESC
+LIMIT 20;
+
+-- For entities whose contract requires continuous valid time, compare each
+-- interval's exclusive end with the next start. Intentional retirement/delete
+-- gaps need their own expected-state rule.
+WITH ordered_versions AS (
+    SELECT source_system, customer_id, valid_from, valid_to,
+           LEAD(valid_from) OVER (
+               PARTITION BY source_system, customer_id
+               ORDER BY valid_from
+           ) AS next_valid_from
+    FROM dim_customer
+)
+SELECT source_system, customer_id, valid_from, valid_to, next_valid_from
+FROM ordered_versions
+WHERE next_valid_from IS NOT NULL
+  AND (valid_to IS NULL OR valid_to <> next_valid_from);
+
+-- This test checks adjacency only where continuity is part of the contract.
+-- Separate tests should detect overlaps and more than one current row.`}</CodeBox>
       </section>
 
       <Divider />
@@ -665,16 +849,19 @@ Type 3: somewhere between — often superseded by Type 6 (hybrid).`}</CodeBox>
 
       <Divider />
 
-      {/* ── Part 06 — SCD Type 4 and 6 ───────────────────────────────── */}
+      {/* ── Part 06 — SCD Types 4, 5 and 6 ────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
-        <SectionTag text="// Part 06 — Type 4 and Type 6" />
-        <SectionTitle>Type 4 — The Mini-Dimension, and Type 6 — The Hybrid</SectionTitle>
+        <SectionTag text="// Part 06 — Types 4, 5 and 6" />
+        <SectionTitle>Mini-Dimensions, Current-Profile Outriggers, and the Type 6 Hybrid</SectionTitle>
 
         <SubTitle>SCD Type 4 — the mini-dimension</SubTitle>
 
         <Para>
-          Type 4 solves a different problem than Types 1&ndash;3: what to do when
-          one dimension mixes attributes that change at very different rates.
+          Type 4 solves a different problem than Types 1&ndash;3: how to separate
+          a selected group of attributes into a mini-dimension. The pattern is
+          useful when attributes change at very different rates, and can also
+          help when frequently queried attributes in a very large dimension
+          warrant a separate profile structure even if they change less often.
           customer.city and customer.tier change rarely — maybe once or twice
           a year. A behavioural attribute like a recalculated risk score or
           engagement tier can change daily. Tracking the fast-changing
@@ -688,16 +875,16 @@ Type 3: somewhere between — often superseded by Type 6 (hybrid).`}</CodeBox>
 
         <CodeBox label="Type 4 — a mini-dimension for fast-changing attributes, referenced directly by the fact table">{`dim_customer (main dimension — Type 2, changes rarely):
   customer_sk  customer_id  city     tier    valid_from   valid_to    is_current
-  1            4201938      Seattle  silver  2024-01-15   2026-01-31  FALSE
+  1            4201938      Seattle  silver  2024-01-15   2026-02-01  FALSE
   2            4201938      Austin   silver  2026-02-01   NULL        TRUE
 
-dim_customer_profile (MINI-DIMENSION — rapidly changing attributes only):
+dim_customer_profile (MINI-DIMENSION — selected profile attributes):
   profile_sk  risk_score_band  engagement_tier
   501         low              casual
   502         low              engaged
   503         medium           engaged
   504         high             at_risk
-  ...         (every realistic band combination, pre-populated once)
+  ...         (governed combinations, created or curated as needed)
 
 fct_orders (references BOTH the main dimension AND the mini-dimension):
   order_sk  customer_sk  profile_sk  order_amount  order_date
@@ -707,25 +894,84 @@ fct_orders (references BOTH the main dimension AND the mini-dimension):
 WHY BANDING MAKES THIS WORK:
   risk_score and engagement_tier are BANDED into a small number of buckets
   (low/medium/high, casual/engaged/at_risk) rather than stored as raw,
-  continuously changing values. Banding keeps dim_customer_profile small —
-  a few dozen rows covering every realistic combination — so it is built
-  once, not grown every time a score is recomputed. Each fact row simply
-  records whichever profile_sk was current when the order was placed; the
-  mini-dimension itself does not need valid_from/valid_to or a version
-  history, because the fact table's own grain is what captures the point
-  in time.
+  continuously changing values. Deliberate bands can keep the mini-dimension
+  manageable, but do not assume every possible combination is valid or must be
+  pre-populated; define and test the allowed profile domain. Each fact row
+  records the profile_sk selected under the agreed event-time policy. The
+  mini-dimension can be a stable lookup of profile combinations without its own
+  validity interval; if profile definitions themselves change and that history
+  matters, version or otherwise govern those definitions separately.
 
 WHEN TYPE 4 IS USEFUL:
   ✓ A dimension mixes slow-changing attributes (city, tier) with rapidly
     changing ones (behavioural scores, computed segments)
-  ✓ The rapidly changing attributes have low cardinality once banded
+  ✓ The selected profile attributes have a manageable, governed domain
   ✓ Tracking the fast attributes as Type 2 on the main dimension would
     bloat it with version rows that have nothing to do with city or tier
+  ✓ A frequently queried profile deserves an independent structure in a
+    very large base dimension, even if it is not highly volatile
 
 LIMITATION: every query that needs both slow and fast attributes requires
 a second join (to the mini-dimension). Choosing the bands is itself a
 design decision — too coarse loses signal, too fine defeats the point of
-keeping the mini-dimension small.`}</CodeBox>
+keeping the mini-dimension small. Do not band a continuous measure unless the
+business accepts the information loss and the band boundaries are governed.`}</CodeBox>
+
+        <SubTitle>SCD Type 5 — Type 4 plus a current-profile outrigger</SubTitle>
+
+        <Para>
+          Type 5 extends Type 4 when consumers need both the profile recorded
+          with each fact and the customer&rsquo;s currently assigned profile.
+          The fact retains its Type 4 <code>profile_sk</code> for
+          event-time analysis. The base dimension also stores a
+          <code>current_profile_sk</code> pointing to the mini-dimension, and
+          the pipeline overwrites that Type 1 reference when the customer&rsquo;s
+          current profile changes. A presentation view can expose the base
+          dimension and current-profile attributes together as an outrigger.
+        </Para>
+
+        <CodeBox label="Type 5 — retain event-time profile on facts and current profile on the base dimension">{`dim_customer_profile (profile combinations):
+  profile_sk  risk_score_band  engagement_tier
+  502         low              engaged
+  504         high             at_risk
+
+dim_customer (Type 2 history plus a Type 1 current-profile reference):
+  customer_sk  customer_id  city     current_profile_sk  valid_from   valid_to    is_current
+  1            4201938      Seattle  504                 2024-01-15   2026-02-01  FALSE
+  2            4201938      Austin   504                 2026-02-01   NULL        TRUE
+
+fct_orders (Type 4 event-time profile key remains unchanged):
+  order_sk  customer_sk  profile_sk  order_date
+  100       1            502         2024-06-10
+  101       2            504         2026-03-01
+
+-- Historical profile when the order occurred:
+SELECT p.risk_score_band, p.engagement_tier, COUNT(*) AS orders
+FROM fct_orders f
+JOIN dim_customer_profile p ON f.profile_sk = p.profile_sk
+GROUP BY p.risk_score_band, p.engagement_tier;
+
+-- Current profile alongside the customer's dimension attributes:
+SELECT c.customer_id, c.city, current_profile.engagement_tier
+FROM dim_customer c
+JOIN dim_customer_profile current_profile
+  ON c.current_profile_sk = current_profile.profile_sk
+WHERE c.is_current = TRUE;
+
+-- When the customer's current profile changes, update current_profile_sk on
+-- every retained base-dimension version if the Type 1 policy promises one
+-- consistent current-profile value from any version row. Facts keep profile_sk.`}</CodeBox>
+
+        <Para>
+          Type 5 does not replace Type 4&rsquo;s event-time profile key. It adds
+          a current-profile path through the base dimension, avoiding a
+          fact-table join for questions about the current profile. Compared
+          with Type 6, it points to a mini-dimension row rather than copying
+          each current profile attribute into every base-dimension row.
+          Updating the Type 1 reference across historical base rows and
+          publishing clearly named current-profile attributes are part of the
+          pattern, not optional cosmetic details.
+        </Para>
 
         <SubTitle>SCD Type 6 — the hybrid (Type 1 + Type 2 + Type 3)</SubTitle>
 
@@ -738,7 +984,8 @@ keeping the mini-dimension small.`}</CodeBox>
           current-state queries without joins to the current row.
         </Para>
 
-        <CodeBox label="Type 6 structure — current_city lives in every row, city stays version-specific">{`dim_customer (Type 6 — history + current value in every row):
+        <CodeBox label="Type 6 structure — current_city lives in every row, city stays version-specific">{`-- Half-open validity intervals: valid_to is exclusive.
+dim_customer (Type 6 — history + current value in every row):
   customer_sk      BIGINT PK      ← unique per version (surrogate)
   customer_id      BIGINT         ← natural key
   city             VARCHAR        ← city AS OF THIS VERSION (historical accuracy)
@@ -750,7 +997,7 @@ keeping the mini-dimension small.`}</CodeBox>
 
 TABLE STATE (customer moved Seattle → Austin):
   customer_sk  customer_id  city     current_city  valid_from   valid_to    is_current
-  1            4201938      Seattle  Austin        2024-01-15   2026-01-31  FALSE
+  1            4201938      Seattle  Austin        2024-01-15   2026-02-01  FALSE
   2            4201938      Austin   Austin        2026-02-01   NULL        TRUE
 
 NOTE: current_city = 'Austin' in BOTH rows, even the historical row.
@@ -775,17 +1022,22 @@ UPDATE dim_customer
 SET current_city = 'Austin'    -- Type 1 overwrite on all versions
 WHERE customer_id = 4201938;
 
--- Step 2: expire the current row + insert new version (Type 2):
+-- Step 2: expire the current row at the new version's exclusive boundary.
 UPDATE dim_customer
-SET valid_to = '2026-01-31', is_current = FALSE
+SET valid_to = '2026-02-01', is_current = FALSE
 WHERE customer_id = 4201938 AND is_current = TRUE;
 
 INSERT INTO dim_customer
     (customer_sk, customer_id, city, current_city, valid_from, valid_to, is_current)
 VALUES (2, 4201938, 'Austin', 'Austin', '2026-02-01', NULL, TRUE);
 
--- dbt snapshot does NOT natively support Type 6 — it requires a custom
--- dbt macro or a Python pipeline.`}</CodeBox>
+-- Run the dimension updates in one transaction and serialize writes per
+-- customer. The unique-current-row constraint shown in Part 03 is a guard,
+-- not a replacement for transactional and concurrency control.
+
+-- dbt snapshots produce Type 2 history. A downstream model can derive Type 6
+-- current attributes, but the all-version Type 1 update is a separate policy
+-- and transformation; snapshots do not create it automatically.`}</CodeBox>
       </section>
 
       <Divider />
@@ -793,40 +1045,43 @@ VALUES (2, 4201938, 'Austin', 'Austin', '2026-02-01', NULL, TRUE);
       {/* ── Part 07 — SCD Type 7 ─────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 07 — SCD Type 7" />
-        <SectionTitle>SCD Type 7 — Dual Keys via a Durable Key, No Fact Updates</SectionTitle>
+        <SectionTitle>SCD Type 7 — Dual Keys Without Routine Fact Rewrites</SectionTitle>
 
         <Para>
           Type 7 solves the same problem as Type 6 — enabling both historical
-          and current-state queries from the same fact table — but without
-          touching the dimension&rsquo;s Type 2 columns or ever updating a fact
-          row after it is loaded. The dimension carries a <strong>durable
-          key</strong>: a value that identifies the customer and is copied
-          unchanged onto every version row, unlike the surrogate key, which
-          is unique per version. The fact table stores both the Type 2
-          surrogate key active at load time (for point-in-time accuracy) and
-          the durable key (for current-state lookups) — and both are written
-          once, at load time, and never revisited.
+          and current-state queries — but uses dual fact foreign keys rather
+          than overwriting current attributes into every Type 2 row. The
+          dimension carries a <strong>durable key</strong> that identifies the
+          governed entity across its versions, while the Type 2 surrogate key
+          identifies one version. A fact stores the version key for
+          point-in-time analysis and the durable key for a current-row lookup.
+          Ordinary attribute changes do not require rewriting old facts.
+          Entity merges/splits, identity corrections, or erroneous fact
+          assignments can still require a governed restatement; “durable” is
+          an identity policy, not a guarantee that business identity never
+          changes.
         </Para>
 
         <SubSubTitle>Structure — a pure Type 2 dimension with a durable key, dual keys in the fact</SubSubTitle>
 
-        <CodeBox label="dim_customer stays pure Type 2 plus one durable key column; fct_orders stores both keys once, at load time">{`dim_customer (pure Type 2 + a durable key copied onto every version):
+        <CodeBox label="dim_customer stays pure Type 2 plus one durable key column; fct_orders stores both keys once, at load time">{`        dim_customer (Type 2 versions + a durable key copied onto each version):
   customer_sk  customer_durable_key  customer_id  city     tier    valid_from   valid_to    is_current
-  1            DK-4201938            4201938      Seattle  silver  2024-01-15   2026-01-31  FALSE
+          1            DK-4201938            4201938      Seattle  silver  2024-01-15   2026-02-01  FALSE
   2            DK-4201938            4201938      Austin   silver  2026-02-01   NULL        TRUE
 
-  customer_durable_key: IDENTICAL on every version row for this customer —
-  set once when the customer is first loaded, never changes, never reused.
+          customer_durable_key: identical across versions under the identity policy.
+          Define how merges, splits, source-key reuse, and identity corrections are
+          handled; do not assume a source natural key is globally unique or immutable.
 
-fct_orders (with DUAL keys, BOTH set once at load time):
+        fct_orders (dual keys assigned under the fact-load policy):
   order_sk  history_customer_sk  customer_durable_key  order_amount  order_date
   100       1                    DK-4201938             380.00       2024-06-10
   101       2                    DK-4201938             460.00       2026-03-01
 
-  history_customer_sk:   the SK active at order time — set at load, never touched again
-  customer_durable_key:  the customer's durable key — also set at load, never touched again`}</CodeBox>
+  history_customer_sk:   the version key selected for the order's event time
+  customer_durable_key:  the entity key used for current-state analysis`}</CodeBox>
 
-        <CodeBox label="Two queries, two different joins — neither one requires a fact table update">{`-- Historical revenue by city (point-in-time accurate):
+        <CodeBox label="Two query paths — routine attribute changes need no fact rewrite">{`-- Historical revenue by city (point-in-time accurate):
 SELECT c.city, SUM(f.order_amount) FROM fct_orders f
 JOIN dim_customer c ON f.history_customer_sk = c.customer_sk
 GROUP BY c.city;
@@ -840,28 +1095,26 @@ JOIN dim_customer c
 GROUP BY c.city;
 -- Both orders' durable key resolves, via is_current, to the SAME current
 -- row (SK=2, Austin) — "revenue from customers now in Austin" ✓
--- Nothing on fct_orders changed when the customer moved. The "current"
--- answer comes from filtering the DIMENSION at query time, not from a
--- column on the fact that had to be kept in sync.`}</CodeBox>
+-- A routine city/profile change does not rewrite fct_orders. The current
+-- answer comes from filtering the dimension at query time. Identity merges,
+-- splits, and corrections remain separate governed restatement cases.`}</CodeBox>
 
-        <Output>{`TYPE 7'S ACTUAL ADVANTAGE OVER TYPE 6: the fact table is write-once. Both
-history_customer_sk and customer_durable_key are set at load time and never
-updated afterward, no matter how many times the customer's dimension row
-changes later. Type 6, by contrast, has to overwrite current_city on every
-existing version row for that customer — historical rows included — every
-time the tracked value changes.
+        <Output>{`TYPE 7'S ADVANTAGE OVER TYPE 6: routine dimension changes do not require
+rewriting old fact rows. The fact keeps the version key selected for event-time
+analysis and the durable key used to reach the current dimension row. Type 6,
+by contrast, overwrites current attributes on existing dimension versions.
 
 THE TRADE-OFF, STATED PRECISELY:
   Type 6: one join, no is_current filter needed, but the DIMENSION requires
     a write across all of a customer's rows on every change.
   Type 7: two joins for the two query shapes (one filtered on is_current),
-    but the FACT TABLE — often the largest table in the warehouse — is
-    never written to again after the initial load.
+    while routine attribute changes avoid a FACT TABLE rewrite. Identity
+    corrections and late fact corrections may still require restatement.
 
-Most teams still default to Type 2 or Type 6 for day-to-day simplicity —
-one extra join is a small cost. Type 7 earns its complexity specifically
-when the fact table is too large to ever want a second pass over it, and
-an extra join at query time is the cheaper trade.`}</Output>
+Choose between Type 6 and Type 7 by measuring query patterns, write/refresh
+cost, identity governance, and operational complexity. Neither is universally
+simpler or faster; an extra join can be a reasonable trade when it avoids
+maintaining duplicated current attributes.`}</Output>
       </section>
 
       <Divider />
@@ -882,47 +1135,62 @@ an extra join at query time is the cheaper trade.`}</Output>
           ]}
           keys={['type', 'history', 'pit', 'current', 'complexity', 'best']}
           rows={[
-            { type: 'Type 0 (Fixed)', history: 'N/A — never changes', pit: 'N/A', current: '✓ Simple', complexity: 'Lowest', best: 'Immutable attributes: registration date, original city, hire date' },
+            { type: 'Type 0 (Retain Original)', history: 'Original value retained by policy', pit: 'Depends on the retained attribute', current: '✓ Simple', complexity: 'Low', best: 'Attributes explicitly defined as original or durable' },
             { type: 'Type 1 (Overwrite)', history: '✗ No history', pit: '✗ No — joins always to current', current: '✓ Simple — one row', complexity: 'Low', best: 'Corrections, contact info, flags where history irrelevant' },
-            { type: 'Type 2 (Add Row)', history: '✓ Full', pit: '✓ Yes — via surrogate key at load time', current: 'Need is_current=TRUE filter', complexity: 'Medium', best: 'Most tracked attributes — customer city/tier, product category' },
-            { type: 'Type 3 (Add Column)', history: '✓ One level only', pit: '✗ No — one row, no version control', current: '✓ Current column', complexity: 'Low–Medium', best: 'Attributes that change once: territory reassignment, store type upgrade' },
-            { type: 'Type 4 (Mini-Dimension)', history: 'N/A — bands, not versions', pit: '✓ Via profile_sk stored on the fact row', current: '✓ Via mini-dimension join', complexity: 'Medium', best: 'Splitting rapidly-changing attributes (risk score, engagement tier) out of a slower main dimension' },
-            { type: 'Type 6 (1+2+3)', history: '✓ Full', pit: '✓ Via city column', current: '✓ Via current_city column (no filter)', complexity: 'High', best: 'When BOTH historical and current queries are equally important and frequent' },
-            { type: 'Type 7 (Durable Key)', history: '✓ Full', pit: '✓ Via history_sk FK (set once, at load)', current: '✓ Via durable key + is_current join', complexity: 'Highest', best: 'Very large fact tables where a Type 6-style dimension update, done at fact-table volume, is unacceptable' },
+            { type: 'Type 2 (Add Row)', history: 'Retained captured versions', pit: '✓ Yes — via version key or time-range lookup', current: 'Current-row lookup or separate current view', complexity: 'Medium', best: 'Attributes needing event-time values, such as city or tier' },
+            { type: 'Type 3 (Add Column)', history: '✓ Bounded previous value', pit: '✗ No — one row, no version control', current: '✓ Current column', complexity: 'Low–Medium', best: 'A defined current-versus-previous reporting question' },
+            { type: 'Type 4 (Mini-Dimension)', history: 'Profile history via the fact key if retained', pit: '✓ Via profile_sk stored on the fact row', current: '✓ Via mini-dimension join', complexity: 'Medium', best: 'Separating selected profile attributes from the base dimension' },
+            { type: 'Type 5 (Type 4 + Type 1)', history: 'Type 4 fact profile plus current profile reference', pit: '✓ Via the fact profile_sk', current: '✓ Via current-profile outrigger', complexity: 'Medium–High', best: 'Current profile attributes must be available from the base dimension' },
+            { type: 'Type 6 (1+2+3)', history: 'Retained Type 2 versions', pit: '✓ Via city column', current: '✓ Via current_city column (no filter)', complexity: 'High', best: 'Consumers frequently need both event-time and current attributes' },
+            { type: 'Type 7 (Dual Keys)', history: 'Retained Type 2 versions', pit: '✓ Via Type 2 version key', current: '✓ Via durable key + current-row join', complexity: 'High', best: 'Both views are needed without copying current attributes to every version' },
           ]}
         />
 
         <SubSubTitle>The decision tree</SubSubTitle>
 
-        <CodeBox label="Which SCD type for which situation">{`Does the attribute change?
-  No → Type 0 (fixed)
-  Yes → Does historical accuracy matter for analysis?
-    No → Type 1 (overwrite)
-    Yes → How many historical states do you need?
-      "Just current and previous" → Type 3
-      "Full history required" → Continue...
-        Do you need both historical and current queries from the same join?
-          No  → Type 2 (standard — use is_current filter when needed)
-          Yes → Type 6 (add current_city column to dimension)
-        Does the dimension mix rapidly-changing attributes (a behavioural
-        score, a computed segment) with slow-changing ones like city or
-        tier?
-          Yes → Consider Type 4 (split the fast-changing attributes into
-                a mini-dimension, referenced directly by the fact table)`}</CodeBox>
+        <CodeBox label="Choose the history contract before choosing a numbered pattern">{`First: is this a correction to a value that was never true, or a real
+business state that changed? Record the correction/valid-time policy.
 
-        <Output>{`PRACTICAL GUIDANCE (2026):
-  80% of use cases: TYPE 2 (with dbt snapshot)
-  15% of use cases: TYPE 1 (for corrections and non-analytical attributes)
-   5% of use cases: TYPE 6, 3, or 4 (special requirements)
-  TYPE 7: almost never needed — Type 6 handles the same use case more simply
+No change should overwrite the designated original value?
+  Yes → Type 0 (retain original under an explicit policy)
 
-REAL EXAMPLES FROM FOOD DELIVERY PLATFORMS:
-  customer.city:              Type 2 (revenue attribution changes with location)
-  customer.tier:               Type 2 (LTV and cohort analysis by acquisition tier)
-  customer.phone_masked:        Type 1 (contact info — never needed historically)
-  customer.registration_date:   Type 0 (immutable — when they first joined)
-  store.manager_name:           Type 1 (most reports — manager history not tracked)
-  product.price:                NOT in dimension — put price in fact table as a fact`}</Output>
+Does the business need historical values for prior facts?
+  No → Type 1 (overwrite; document that historical reports may change)
+  Yes → How much history is required?
+    Current plus one previous value only → Type 3
+    Full point-in-time history → Type 2 as the base pattern
+
+Does a selected profile need a separate fact-time key?
+  Yes → Type 4 mini-dimension
+    Also expose the current profile from the base dimension?
+      Yes → Type 5 (Type 4 + Type 1 current-profile outrigger)
+
+Do consumers need both event-time and current attributes?
+  Current attributes copied into each retained dimension version → Type 6
+  Dual fact keys, with a durable entity key for current-row lookup → Type 7
+
+These patterns solve different query and maintenance needs. A model may use
+different policies for different attributes; type numbers are not a ranking.`}</CodeBox>
+
+        <Output>{`PRACTICAL GUIDANCE — design questions, not prevalence percentages:
+  Type 2 is a common starting pattern when point-in-time attribution matters.
+  Type 1 is appropriate when history is not needed or a governed correction
+    intentionally changes prior reporting.
+  Type 3 fits a narrow current-versus-previous requirement.
+  Types 4 and 5 separate profile history from the base dimension and can
+    expose both event-time and current profile views.
+  Types 6 and 7 add current-state analysis to Type 2 history with different
+    write, key-management, and query trade-offs.
+  No universal 80/15/5 split or Type 7 adoption rate is supported here.
+
+ILLUSTRATIVE FRESHCART EXAMPLES (fictional teaching data; policies vary):
+  customer.city: Type 2 if revenue must use city effective at order time
+  customer.tier: Type 2 if historical cohort analysis needs tier at purchase
+  customer.phone_masked: Type 1 only if no approved history use requires it
+  customer.original_registration_date: Type 0 if the original value is retained
+  store.manager_name: Type 1 or 2 according to manager-performance reporting
+  transaction price: record the charged amount on the fact; a current/list
+    price may also be a dimension attribute when that separate question matters`}</Output>
       </section>
 
       <Divider />
@@ -935,11 +1203,11 @@ REAL EXAMPLES FROM FOOD DELIVERY PLATFORMS:
         {[
           {
             wrong: '"Type 2 is strictly the safer default — apply it to every dimension attribute"',
-            right: 'Part 03\'s attribute-by-attribute table is explicit that applying Type 2 everywhere creates excessive version rows and query complexity for no benefit — customer.phone_number is a clean "No" because no report ever needs the phone number that was true at order time.',
+            right: 'Choose history per attribute and documented consumer need. Type 2 adds useful point-in-time context only when that history is required; applying it to every field can add storage, processing and query complexity. Do not assume phone, status or manager history is irrelevant—confirm privacy, audit and analytical requirements before selecting Type 1 or Type 2.',
           },
           {
             wrong: '"Joining a fact table to a dimension\'s natural key with an is_current filter is basically the same as joining on the surrogate key"',
-            right: 'Part 03\'s "wrong approach" callout shows exactly how these diverge: the natural-key-plus-is_current join reassigns every historical fact to whatever the CURRENT dimension version is, silently destroying the point-in-time accuracy Type 2 exists to provide — which is exactly the bug in this lesson\'s Real World section and Error Library\'s first entry.',
+            right: 'A current-row filter answers a current-state question; it does not select the version that was effective when each historical fact occurred. For historical attribution, use the version-specific key already stored on the fact or a half-open event-time range lookup, and verify that each fact matches exactly one version.',
           },
           {
             wrong: '"A dbt snapshot with strategy=\'timestamp\' is always the safer, more accurate choice over strategy=\'check\'"',
@@ -973,7 +1241,7 @@ REAL EXAMPLES FROM FOOD DELIVERY PLATFORMS:
 
         <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 24 }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'rgba(0,230,118,0.1)', border: '1px solid rgba(0,230,118,0.2)', borderRadius: 6, padding: '4px 10px', fontFamily: 'var(--font-mono)', display: 'inline-block', marginBottom: 20, letterSpacing: '.1em', textTransform: 'uppercase' }}>
-            Scenario — FreshCart · City revenue attribution is wrong
+            Fictional teaching scenario — FreshCart · City revenue attribution is wrong
           </div>
 
           <Para>
@@ -1024,27 +1292,39 @@ WHERE c.city = 'Austin'          -- currently attributed to Austin
   AND cdc._change_type = 'insert' -- initial registration city
 GROUP BY 1, 2;`}</CodeBox>
 
-          <Output>{`Shows: 18,234 orders, $1.47 million misattributed from Seattle to Austin
+          <Output>{`MODELED OUTPUT FOR THIS FICTIONAL DATASET:
+18,234 orders, $1.47 million attributed to Austin instead of Seattle.
+These values are assumptions for the exercise, not measurements from a real
+company or a claim about industry incidence.
 
 MIGRATION PLAN:
-1. Build SCD Type 2 snapshot from Bronze CDC history
-2. Rebuild dim_customer with version rows from CDC
-3. Reload fct_orders — re-lookup customer_sk using the date-range join
-4. Rebuild Gold revenue models
-Full migration: 4 days of engineering, 1 day of validation
+1. Validate that Bronze contains complete, ordered change events and an
+   effective-time field whose meaning matches the reporting policy.
+2. Build a separate Type 2 interval model from CDC history; do not point a
+   dbt snapshot at multiple event rows with the same customer_id.
+3. Rebuild dim_customer with version rows and half-open intervals.
+4. Reload fct_orders — assign customer_sk using the event-time interval join.
+5. Rebuild Gold revenue models.
+6. Reconcile row counts, interval matches, totals, and downstream reports.
 
-PREVENTION: dbt snapshot now runs hourly on the silver.customers source
-using strategy='check', check_cols=['city', 'tier', 'state'] — future
-city changes create a new version row automatically.`}</Output>
+An actual delivery estimate depends on source history completeness, data
+volume, warehouse, downstream models, rollback needs, and validation scope.
+
+PREVENTION:
+  If the source exposes a complete CDC/change log, preserve it and derive
+  historical intervals from its ordered events.
+  A dbt snapshot on a mutable current-state table can capture observed states;
+  choose its schedule from the freshness/history SLA. It cannot guarantee
+  every intermediate change between runs.`}</Output>
 
           <Para>
-            This is one of the most common SCD incidents in production — a dimension
-            was built with Type 1 when the business question required Type 2. The
-            data engineer who built it did not ask &ldquo;do historical facts need to
-            reflect the value that was true at the time?&rdquo; Revenue attribution by
-            city requires exactly that. The fix required rebuilding the dimension
-            from the preserved Bronze CDC history — which is why preserving raw
-            Bronze data is so valuable.
+            This fictional case illustrates a recurring failure mode: a
+            dimension uses Type 1 even though a report needs event-time
+            attribution. Before selecting a pattern, ask whether historical
+            facts must reflect the value effective when each event occurred.
+            The proposed repair depends on complete, trustworthy source history;
+            preserving Bronze CDC is useful only when the captured events and
+            their timestamps are sufficient for the required business timeline.
           </Para>
         </div>
       </section>
@@ -1054,32 +1334,32 @@ city changes create a new version row automatically.`}</Output>
       {/* ── Part 10 — Interview Prep ─────────────────────────────────── */}
       <section style={{ marginBottom: 64 }} data-toc-kind="prep">
         <SectionTag text="// Part 10 — Interview Prep" />
-        <SectionTitle>5 Interview Questions — With Complete Answers</SectionTitle>
+        <SectionTitle>7 Interview Questions — With Complete Answers</SectionTitle>
 
         {[
           {
             q: 'Q1. What is a Slowly Changing Dimension? Explain Type 1 and Type 2 and when you would use each.',
             a: `A Slowly Changing Dimension (SCD) describes how to handle changes to dimension attributes over time. Business entities — customers, stores, products — change their attributes periodically. When a customer moves cities, a store changes managers, or a product is recategorised, the question is: what should happen to the historical fact rows that joined to the old attribute value?
 
-Type 1 overwrites the existing value with the new value. No history is preserved. The dimension table always shows the current state. All historical fact rows joined to this dimension now show the current attribute, even if they were created when the old value was true. Use Type 1 when history is genuinely not needed — contact information (phone numbers, email addresses), correction of wrong data, or attributes that have no analytical significance historically. An analyst asking "which city is this customer in right now?" is satisfied by Type 1.
+Type 1 overwrites the existing value with the new value. No history is preserved in that dimension attribute, so historical reports that group or filter by it can change. Use Type 1 when the business explicitly does not need that history, or when a governed correction changes a value that was never true. Contact information may be a Type 1 candidate when no approved historical use requires it and privacy/retention policies permit the stored value. Record corrections separately when auditability is required.
 
-Type 2 preserves full history by adding a new row for each version of the entity. The old row is expired with a valid_to date and is_current set to FALSE. A new row is inserted with the new attribute values, valid_from set to today, valid_to NULL, and is_current TRUE. Surrogate keys uniquely identify each version — the fact table stores the surrogate key of the version active at the time of the fact, enabling point-in-time accurate queries.
+Type 2 adds a row for each retained version. In a half-open interval model, the prior row's valid_to equals the next row's valid_from and is exclusive. That boundary should represent the business-effective time when it is known; an observation or load timestamp is not automatically the same thing. A version-specific surrogate key can be stored on each fact at load time, or the dimension version can be selected by an effective-time range lookup. The chosen contract must make each in-scope event match exactly one version.
 
 Use Type 2 when historical accuracy matters for analysis. If the business asks "how much revenue came from customers in Seattle?" — they mean Seattle at the time of the order, not their current city. A customer who moved from Seattle to Austin should have their Seattle-period orders counted in Seattle. Type 2 enables this. Type 1 would reassign all their historical orders to Austin as soon as they moved.
 
-The practical rule: if a business analyst would be confused by the historical numbers changing when a dimension attribute changes, you need Type 2. If the historical numbers are irrelevant and only current state matters, Type 1 is simpler and correct.`,
+The practical rule: if a business analyst would be confused by historical numbers changing when an attribute changes, ask whether point-in-time attribution is required. If only current state matters, Type 1 may be simpler; if a correction or legal/audit requirement is involved, first define how that history is preserved.`,
           },
           {
             q: 'Q2. How does dbt implement SCD Type 2 with snapshots? What are the two strategies and when would you choose each?',
-            a: `dbt implements SCD Type 2 through its snapshot feature. A dbt snapshot is a special model type that monitors a source query for changes and automatically manages the valid_from, valid_to, and is_current (as dbt_valid_from, dbt_valid_to, and derived is_current) columns. It adds one row per version per entity, creating the full Type 2 history automatically.
+            a: `dbt snapshots implement Type 2-style history by comparing the rows returned by a source query across runs. The query must return one row per configured unique_key. A snapshot records observed states; it is not a CDC stream and does not guarantee that every intermediate source event will be captured. dbt adds metadata such as dbt_valid_from, dbt_valid_to, dbt_scd_id, and dbt_updated_at. It does not automatically create an is_current column; derive one using the configured current-end-marker policy.
 
-The two strategies are timestamp and check. The timestamp strategy uses an updated_at column from the source to detect changes. When dbt snapshot runs, it compares the source row's updated_at value to the dbt_updated_at value in the snapshot table. If updated_at is more recent, a new version row is created. Use timestamp when the source table has a reliable updated_at timestamp that the application maintains correctly on every write — this is the most efficient strategy since it doesn't need to compare column values.
+The timestamp strategy uses a reliable source updated_at value to detect changes and, by default, to set version timestamps. Use it when that field changes reliably with source updates and its meaning is appropriate for the history contract. A timestamp still cannot reveal multiple changes that occurred between snapshot runs.
 
-The check strategy compares the values of specified columns directly. Configure it with check_cols=['city', 'tier'] to tell dbt which columns trigger a new version. On each snapshot run, dbt compares the current values of those columns to what is stored. If any differ, a new version row is created. Use check when there is no reliable updated_at column, or when you want to track only specific columns — other columns can change without creating a new version. For example, if you track city and tier but not phone_masked, the check strategy with check_cols=['city', 'tier'] will not create a new version when only the phone changes.
+The check strategy compares specified check_cols. If no updated_at is configured, dbt uses the snapshot run time for detected changes; if updated_at is configured, it can supply the timestamp. Choose check when the source lacks a reliable timestamp or when the tracked column set is intentional. Unlisted changes do not create a new version.
 
-An important operational detail: the snapshot should run more frequently than the dbt run that builds the Gold dimension from it. If a customer changes city twice in one day and the snapshot only runs nightly, the intermediate city is never captured — only the end-of-day state is recorded. For high-change dimensions, run the snapshot every 15-30 minutes.
+In dbt v1.9+, new snapshot definitions can use properties YAML and the current schema/database and hard_deletes configs. The hard_deletes options are adapter-dependent; the current dbt docs list PostgreSQL, BigQuery, Snowflake, and Redshift support. Verify the deployed dbt version and adapter. Schedule the snapshot to meet the freshness and observed-history SLA, and order downstream models after a successful run.
 
-The snapshot also supports invalidate_hard_deletes=True, which expires a snapshot row when the corresponding source row disappears. This handles the case where customers are deactivated or records are hard-deleted from the source.`,
+dbt snapshots ignore --full-refresh; that flag does not drop or recreate the history table. For existing snapshots, follow the configuration-migration guide, back up the relation, make schema/config changes carefully, and test the resulting history before promotion.`,
           },
           {
             q: 'Q3. What is SCD Type 6 and how does it differ from Type 2? When would you use it?',
@@ -1091,7 +1371,7 @@ This enables two different queries from the same fact-to-dimension join without 
 
 Use Type 6 when you genuinely need both historical and current-state city queries with equal frequency and you want to serve both from a single join. The trade-off is complexity: updating current_city across all version rows when a customer changes city is an additional operation, and the column is denormalised in the dimension table.
 
-Most teams use Type 2 as their default and handle the "where is the customer now?" question by filtering to is_current = TRUE in a separate query. Type 6 is appropriate when the business runs frequent reports that need both historical and current attribution in the same output — for example, a customer migration analysis that shows where customers came from and where they are now in a single query.`,
+One design keeps Type 2 and obtains the current profile through a current-row lookup or separate current dimension. Type 6 is appropriate when both historical and current attributes are frequently needed from a single fact-to-dimension join and the team accepts maintaining current attributes across retained versions. The decision depends on workload, governance, and update cost rather than a universal team preference.`,
           },
           {
             q: 'Q4. A product was miscategorised as "beverages" for 6 months before the error was discovered. It should have been "snacks" all along. How should you handle this in the dimension?',
@@ -1103,19 +1383,35 @@ If it is a genuine correction — someone typed "beverages" when they meant "sna
 
 If, however, the categorisation was a legitimate business decision for 6 months (the product was considered a beverage, then reclassified), it depends on whether historical accuracy matters. If historical revenue reports by category need to show the product in "beverages" for that 6-month period and "snacks" thereafter, use Type 2. The expired row preserves the "beverages" classification for the historical period, and the new row shows "snacks" going forward. Analysts can then accurately see that "beverages" revenue included this product until the reclassification date.
 
-If the decision is Type 1 (correction), also consider whether the Medallion Architecture's Bronze layer still has the original data. Bronze preserves raw source data — the corrected source data can flow through to Silver and Gold, overwriting the wrong categorisation in all downstream models after a dbt run. If analytics reports for that 6-month period have already been distributed, a correction notice to stakeholders may be appropriate.`,
+If the decision is Type 1 (correction), determine whether an audit log or retained Bronze source preserves the original input and correction evidence. A layer name alone does not guarantee immutable retention. A dbt run also does not necessarily rebuild or overwrite every downstream table: select the required full-refresh, incremental correction, or targeted backfill strategy, then reconcile aggregates and notify report consumers when previously published figures change.`,
           },
           {
             q: 'Q5. What are the risks of running a dbt snapshot too infrequently? What operational problems does this cause?',
-            a: `Running dbt snapshots infrequently introduces three specific operational problems.
+            a: `A snapshot schedule trades freshness and observed-state detail against run cost. Neither strategy can recover source states that were overwritten between runs.
 
-First and most serious: intermediate states are lost. A customer changes city from Seattle to Austin on Monday and then moves to New York on Wednesday. If the snapshot only runs weekly on Sunday, both changes happen between runs. When Sunday arrives, the snapshot detects a change from Seattle to New York and creates one new version row. The intermediate Austin state is never captured. Any orders placed while the customer was in Austin (Monday through Wednesday) will never have a correct historical city — there is no "Austin version" to join to. The dbt timestamp strategy only detects that something changed between runs — not all the intermediate changes.
+First, intermediate states can be lost. A customer changes city from Seattle to Austin on Monday and then to New York on Wednesday. If a snapshot runs only on Sunday, it can observe Seattle followed by New York; it cannot infer the Austin interval. Facts from that interval cannot be attributed to Austin from the snapshot alone. Use a complete source CDC/audit stream when every transition matters.
 
-Second: version rows have incorrect valid_from dates. The timestamp strategy sets dbt_valid_from to when the snapshot ran, not when the change occurred in the source. If the snapshot runs weekly and a customer changed city on Tuesday, the new version row will show valid_from as Sunday (when snapshot ran) rather than Tuesday (when the change actually happened). This means orders placed between Tuesday and Sunday are joined to the wrong version — orders before Sunday appear to predate the move even though the move already happened.
+Second, timestamp meaning must be explicit. With dbt's timestamp strategy, dbt_valid_from is based on the configured source updated_at by default, not universally on snapshot invocation time. With check strategy and no configured updated_at, the detected version uses the snapshot run time. If updated_at represents pipeline observation rather than business-effective time, it cannot establish the earlier business boundary. Keep effective_at and observed_at separately when both timelines matter.
 
-Third: analysis using the snapshot is stale. If the customer dimension is used in Gold models that answer "how many customers are in each tier today?", and the snapshot runs only daily, a tier upgrade that happened this morning is not visible until tomorrow's snapshot run. For time-sensitive business metrics, this staleness may be unacceptable.
+Third, downstream analysis can be stale until the next successful snapshot and dependent model run. Define the freshness target with consumers and schedule accordingly; no universal 15- or 30-minute interval fits every source, adapter, or workload.
 
-The fix is to run snapshots frequently — every 15-30 minutes for dimensions that change often and where change capture timing matters for analysis. Pair the snapshot with a source table that tracks the actual change timestamp (updated_at from the source application) rather than using the snapshot run time as the valid_from. Use the timestamp strategy where possible with the source's own updated_at, which gives accurate valid_from dates independent of snapshot frequency.`,
+The remedy is to match the tool to the requirement: use snapshots for observed changes in mutable tables, a trustworthy source timestamp for the intended timeline, and CDC/audit history for complete transitions. Test the resulting half-open intervals and event-to-version matches; frequency alone does not repair missing event history.`,
+          },
+          {
+            q: 'Q6. How do Types 4 and 5 differ, and how do you choose between them?',
+            a: `Type 4 separates selected, rapidly changing profile attributes into a mini-dimension. A fact can retain the mini-dimension surrogate key that represents the profile at event time, while a separate base dimension continues to describe the durable entity. This supports historical analysis of the profile without creating a new base-dimension row for every profile change.
+
+Type 5 builds on Type 4 by also exposing a reference to the current profile from the base dimension. The fact's mini-dimension key answers what the profile was for that event; the base dimension's current-profile reference supports questions about the entity's profile now. That current reference is maintained as Type 1 state, so it must be updated when the current profile changes.
+
+Choose Type 4 when profile history and event-time profile attribution are needed, but current-profile access can be handled separately. Choose Type 5 when consumers also need current-profile attributes through the base dimension and that convenience justifies maintaining the outrigger reference. In both designs, define the mini-dimension's attribute combinations, unknown/default handling, and key assignment; do not assume every possible combination must be pre-populated.`,
+          },
+          {
+            q: 'Q7. How should you handle a late-arriving correction to a Type 2 attribute?',
+            a: `First distinguish the business-effective time from the time the warehouse learned about the change. A correction may say that a real attribute change became effective last week, even though the source or pipeline reported it today. Store both timestamps when the distinction is important; one valid_from column cannot honestly represent both timelines.
+
+If complete source history is available, reconstruct the affected half-open intervals from the authoritative events, then repair the dimension versions and any fact surrogate keys or event-time joins that depend on those intervals. Check that intervals do not overlap, that adjacent boundaries are consistent, and that each in-scope fact matches exactly one version. Re-run dependent aggregates and document whether previously published results changed.
+
+If only the latest state is available, the missing historical state cannot be recovered by a dbt snapshot or by guessing a date. Record the limitation, follow the correction and audit policy, and avoid fabricating a historical interval. For regulatory or audit requirements that distinguish what was true from what the warehouse knew at the time, model both valid time and recorded/system time (a bitemporal design) rather than overwriting the evidence.`,
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1135,23 +1431,23 @@ The fix is to run snapshots frequently — every 15-30 minutes for dimensions th
         {[
           {
             q: 'Joining a fact table to a Type 2 dimension using the natural key plus an is_current filter, instead of the surrogate key',
-            a: 'Part 03\'s "wrong approach" callout and this lesson\'s Error Library first entry are the same bug from two angles — that join reassigns every historical fact to whichever version is current right now, which is precisely what Type 2 is supposed to prevent.',
+            a: 'A current-row filter is suitable for a current-state query, not historical attribution. For an event-time answer, join through the version key stored on the fact or use a tested half-open time-range lookup; do not silently choose the current version for every past event.',
           },
           {
             q: 'Applying Type 2 to every dimension attribute "to be safe"',
-            a: 'Part 03\'s attribute table shows several attributes (phone_number, is_active) that are clean Type 1 cases — tracking them as Type 2 anyway just multiplies version rows and query complexity for a business question nobody is asking.',
+            a: 'Choose per attribute after checking consumer, audit, privacy, and retention requirements. Type 2 can add storage and processing cost, but a phone number or status may still require history for a valid business or compliance question; do not label fields as Type 1 without confirming the contract.',
           },
           {
             q: 'Deploying a dbt snapshot without checking whether the source updated_at column is trustworthy',
-            a: 'This lesson\'s Error Library shows what happens when it isn\'t: a Silver pipeline that sets updated_at=NOW() on every upsert (not just real changes) makes the timestamp strategy create a new version on every single run. Check what actually drives updated_at before picking timestamp over check.',
+            a: 'If a source refreshes updated_at on no-op writes, timestamp snapshots can record versions even though the business attributes did not change. Check strategy can compare a declared set of columns, but it deliberately ignores unlisted fields and cannot recover intermediate states. Verify timestamp semantics and the intended tracked-column set before choosing.',
           },
           {
             q: 'Running a dbt snapshot at the same cadence as the dbt run that consumes it',
-            a: 'Part 04 and Interview Prep Q5 both flag the same failure: a snapshot that only runs as often as the downstream model misses any intermediate state a fast-changing dimension passed through, and back-dates valid_from to the run time instead of the real change time.',
+            a: 'A snapshot only observes source states when it runs, so it can miss intermediate states that were overwritten between runs. Timestamp strategy uses its configured source updated_at by default; check strategy without updated_at uses the snapshot run time for detected changes. Choose cadence from freshness needs, and use CDC or source audit history when every transition matters.',
           },
           {
             q: 'Treating a Type 6 dimension\'s current_city column as write-once instead of updating it across all existing rows on every change',
-            a: 'Part 06\'s update procedure is explicit that Step 1 overwrites current_city on every row for that customer, historical rows included — skip that step and current_city silently goes stale on old rows, which is exactly the kind of duplicate-current-row bug this lesson\'s Error Library documents for Type 6.',
+            a: 'Type 6 current-profile attributes are maintained across retained historical versions so those rows can support current-state analysis. If the update misses old versions, current_city becomes stale there; that is distinct from having duplicate rows marked is_current. Use a transaction and separately enforce at most one current version where the schema has that flag.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1171,28 +1467,28 @@ The fix is to run snapshots frequently — every 15-30 minutes for dimensions th
         {[
           {
             error: `Revenue by city looks wrong — customers who moved cities have ALL their historical orders attributed to their new city, not the city they were in when they placed the order`,
-            cause: 'The customer dimension was built with SCD Type 1 (overwrite). When a customer changed city, their single dimension row was updated to the new city. Because the fact table joins on customer_id (natural key) with is_current=TRUE filter — or even via a surrogate key that pointed to the single updated row — all historical orders now show the current city. Type 1 sacrifices historical accuracy for simplicity.',
-            fix: 'Migrate to SCD Type 2. Rebuild dim_customer as a Type 2 dimension using the Bronze CDC history to reconstruct historical versions. Re-run the fact table load process using the date-range join to assign the correct surrogate key (the one active at order time) to each fact row. This requires: building historical versions from Bronze CDC → rebuilding dim_customer → reloading fct_orders with correct customer_sk values → rebuilding Gold models. Prevent recurrence by implementing the dbt snapshot on the Silver customers source.',
+            cause: 'The customer dimension was built with SCD Type 1 (overwrite), or the reporting query resolves historical facts through the current natural-key row. A Type 1 update changes the attribute on that one row, so old facts can now appear under the new city. A version-specific surrogate key only preserves history if it identifies an immutable dimension version.',
+            fix: 'First establish whether retained CDC or another authoritative history source contains the complete changes and their effective timestamps. If it does, reconstruct Type 2 intervals, validate event-time matches, correct affected fact keys or joins, and rebuild dependent aggregates. A dbt snapshot of today\'s Silver state does not recreate changes from before it began observing them. If history is incomplete, document that limitation rather than inventing prior versions.',
           },
           {
             error: `dbt snapshot creates a new version row every run — dim_customer has hundreds of version rows per customer despite no real changes`,
-            cause: 'The snapshot uses strategy="timestamp" but the source table\'s updated_at column is being updated on every pipeline run (the Silver pipeline sets updated_at = NOW() on every upsert, including rows that did not actually change). Since updated_at is always more recent than dbt_updated_at, every snapshot run thinks every row has changed and creates a new version.',
-            fix: 'Fix the Silver pipeline to only update updated_at when actual column values change, not on every pipeline run. Alternatively, switch the snapshot to strategy="check" with check_cols listing only the columns that should trigger a new version: check_cols=["city", "tier"]. The check strategy compares the actual column values, not the timestamp — it creates a new version only when a tracked column value actually differs, regardless of how many times the pipeline touched the row.',
+            cause: 'The snapshot uses strategy="timestamp", but the source pipeline refreshes updated_at on every upsert, including no-op writes. dbt therefore observes a newer timestamp and records another version even though the business attributes did not change.',
+            fix: 'Make updated_at represent a real source change, or use strategy="check" with an intentional check_cols list such as city and tier when those are the only attributes whose changes matter. Check strategy ignores unlisted fields, so document that contract and test both real changes and no-op refreshes. Neither strategy recovers multiple overwritten source states between snapshot runs.',
           },
           {
             error: `Point-in-time join returns NULL for customer_sk — some fact rows have no matching dimension row even though the customer exists`,
-            cause: 'The fact table load process uses a date-range join to find the correct SCD Type 2 version: JOIN dim_customer c ON f.customer_id = c.customer_id AND f.order_date BETWEEN c.valid_from AND COALESCE(c.valid_to, \'9999-12-31\'). Some orders have an order_date before the customer\'s earliest valid_from date in the dimension. This happens when the snapshot was deployed after orders already existed — the historical dimension state before the snapshot was deployed is missing.',
-            fix: 'Backfill the dimension history by sourcing historical versions from Bronze CDC events (if available) or by setting the earliest version\'s valid_from to the customer\'s registration_date rather than the snapshot deployment date. For orders that still have no matching SK after backfill: use a COALESCE to a default "Unknown Customer" row (customer_sk = -1) rather than allowing NULLs, and investigate the specific orders to understand why their dates precede all dimension versions.',
+            cause: 'The fact timestamp is outside every known dimension interval, or the interval join has incorrect boundary semantics. Inclusive BETWEEN can match two adjacent versions at their shared boundary. A snapshot deployed after source changes also cannot supply missing pre-deployment history by itself.',
+            fix: 'Use a half-open predicate: f.order_date >= c.valid_from AND (c.valid_to IS NULL OR f.order_date < c.valid_to). Backfill from authoritative history only when it contains the required events and effective times; do not substitute registration_date unless it is known to be the valid start. Quarantine or explicitly map unmatched facts to an Unknown member under a documented policy, and expose the unmatched count as a data-quality failure rather than silently hiding it.',
           },
           {
-            error: `dbt snapshot returns error: "Cannot use strategy 'check' — existing snapshot table was created with strategy 'timestamp'"`,
-            cause: 'A dbt snapshot was initially deployed with strategy="timestamp" and accumulated version history over time. The team now wants to switch to strategy="check" to track specific columns rather than the timestamp. dbt does not allow changing snapshot strategies on an existing snapshot table — the metadata dbt uses to determine changes differs between the two strategies.',
-            fix: 'Create a new snapshot with a different name and the desired check strategy. Manually migrate the existing snapshot data into the new table with a one-time INSERT. Going forward, run the new snapshot instead of the old one. Update all downstream models that ref() the old snapshot to ref() the new one. If strategy migration is frequent, document the decision when initially choosing a strategy — timestamp is simpler but less flexible; check is more explicit about which columns matter.',
+            error: `Changing a snapshot's detection strategy changes what future source changes are observed`,
+            cause: 'Timestamp and check strategies have different change-detection contracts. Switching them does not recreate source states that were missed under the previous strategy, and a changed configuration should not be assumed to rewrite prior history into a new meaning.',
+            fix: 'Review the dbt version-specific snapshot migration guidance and preserve a backup of the existing relation. Test the proposed configuration on a copy, compare old and new version boundaries, and plan downstream model updates before deployment. Use a new snapshot identity only when the migration design requires it, and do not manually copy rows without validating metadata and uniqueness.',
           },
           {
             error: `Type 6 dimension update procedure creates duplicate current rows — two rows have is_current = TRUE for the same customer after a city change`,
-            cause: 'The Type 6 update procedure runs the "expire old row + insert new row" step but the step that updates current_city in all existing rows either ran twice (due to a retry) or ran after the new row was already inserted, creating a situation where both the old expired row and the new current row have current_city updated but the is_current flag on the old row was not properly set to FALSE.',
-            fix: 'Wrap the entire Type 6 update in a single database transaction: BEGIN → UPDATE all rows (set current_city) → UPDATE current row (set valid_to + is_current=FALSE) → INSERT new row → COMMIT. If any step fails, the whole transaction rolls back — no partial state. Add a UNIQUE constraint or CHECK constraint that only one row per customer_id can have is_current = TRUE: CREATE UNIQUE INDEX uq_customer_current ON dim_customer(customer_id) WHERE is_current = TRUE. This forces a constraint violation if two current rows are ever created for the same customer, surfacing the bug immediately.',
+            cause: 'A non-atomic or non-idempotent Type 2 write may expire one current version and insert another without protecting against partial failure or duplicate retries. A stale current_city value on old rows is a separate Type 6 maintenance defect; it does not itself create duplicate is_current rows.',
+            fix: 'Perform the Type 6 update atomically: maintain current-profile attributes across the intended retained versions, expire the prior current version, insert the new version, and commit only when all steps succeed. Make retry behavior safe and enforce one current row with a database-supported partial unique index, such as CREATE UNIQUE INDEX uq_customer_current ON dim_customer(customer_id) WHERE is_current = TRUE in PostgreSQL. A CHECK constraint alone cannot enforce a cross-row uniqueness rule.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1233,17 +1529,75 @@ for order_hour in [11, 12]:
         <p>Further tutorial: <a href="/learn/dbt">dbt snapshots and tests</a>; compare source-effective timestamps with snapshot observation semantics.</p>
       </DEWorkshop>
 
+      <section style={{ marginBottom: 64 }} data-toc-kind="plain">
+        <SectionTag text="// Primary References" />
+        <SectionTitle>Primary References and Further Reading</SectionTitle>
+        <Para>
+          Use the dimensional-modeling references for the numbered SCD techniques
+          and the dbt, PostgreSQL, and Psycopg documentation for implementation
+          behavior. Adapter support and configuration can change, so verify the
+          linked product documentation against the version deployed in your
+          environment.
+        </Para>
+        <ul style={{ color: 'var(--muted)', fontSize: 14, lineHeight: 1.9, paddingLeft: 24 }}>
+          <li>
+            <a href="https://www.kimballgroup.com/2008/08/slowly-changing-dimensions/" target="_blank" rel="noreferrer">
+              Kimball Group — Slowly Changing Dimensions
+            </a>
+            {' '}— foundational discussion of Types 1, 2, and 3.
+          </li>
+          <li>
+            <a href="https://www.kimballgroup.com/2013/02/design-tip-152-slowly-changing-dimension-types-0-4-5-6-7/" target="_blank" rel="noreferrer">
+              Kimball Group — Design Tip #152: SCD Types 0, 4, 5, 6, and 7
+            </a>
+            {' '}— original-value retention, mini-dimensions, current-profile outriggers, current attributes, and dual keys.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/docs/build/snapshots" target="_blank" rel="noreferrer">
+              dbt Developer Hub — Add snapshots to your DAG
+            </a>
+            {' '}— timestamp/check strategies, observed-state limitations, and snapshot configuration.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/reference/resource-configs/hard-deletes" target="_blank" rel="noreferrer">
+              dbt Developer Hub — hard_deletes
+            </a>
+            {' '}— supported adapters, deletion options, and migration considerations.
+          </li>
+          <li>
+            <a href="https://docs.getdbt.com/reference/commands/snapshot" target="_blank" rel="noreferrer">
+              dbt Developer Hub — snapshot command
+            </a>
+            {' '}— scheduling, captured states, and full-refresh behavior.
+          </li>
+          <li>
+            <a href="https://www.postgresql.org/docs/current/indexes-partial.html" target="_blank" rel="noreferrer">
+              PostgreSQL Documentation — Partial Indexes
+            </a>
+            {' '}— unique partial indexes for enforcing one current row.
+          </li>
+          <li>
+            <a href="https://www.psycopg.org/psycopg3/docs/basic/transactions.html" target="_blank" rel="noreferrer">
+              Psycopg 3 Documentation — Transactions Management
+            </a>
+            {' '}— transaction context managers and commit/rollback behavior.
+          </li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'SCD patterns answer the question: when a dimension attribute changes, what should happen to the historical facts that referenced the old value? The answer depends entirely on whether historical accuracy matters for the business questions being answered.',
-        'Type 0 (fixed) — attribute never changes. Type 1 (overwrite) — update in place, no history kept. Type 2 (add row) — new row per version, full history. Type 3 (add column) — current + one previous value. Type 4 (mini-dimension) — rapidly-changing attributes split into their own small dimension, referenced directly by the fact table. Type 6 (hybrid) — full history + current value in every row. Type 7 (durable key) — a stable durable key copied onto every dimension version and stored on the fact row alongside the Type 2 surrogate key, so the fact table is written once and never updated.',
-        'Type 2 is the most important and most widely used SCD pattern. When a tracked attribute changes: expire the current row (set valid_to, is_current=FALSE) and insert a new version row (valid_from=today, valid_to=NULL, is_current=TRUE). Surrogate keys uniquely identify each version, enabling point-in-time fact joins.',
-        'The key to correct Type 2 joins: the fact table must store the surrogate key at load time (the SK of the version active when the fact occurred). At query time, join on f.customer_sk = c.customer_sk — not on customer_id with is_current filter. The latter assigns all historical orders to the current version, destroying historical accuracy.',
-        'dbt snapshots implement Type 2 automatically. Two strategies: timestamp (uses updated_at column to detect changes — efficient but depends on accurate source timestamps) and check (compares listed column values directly — more explicit, works without a reliable updated_at). Run snapshots more frequently than dbt runs for high-change dimensions.',
-        'Not every attribute should be Type 2. Attribute needs Type 2 when: changing it would make historical fact analysis wrong. customer.city → Type 2 (revenue by city requires historical accuracy). customer.phone → Type 1 (no analytical use for historical phone). store.manager → depends on whether "performance by manager" is a business question.',
-        'Type 3 adds a previous_value column alongside the current value. Supports exactly one level of history. Useful for territory reassignments and once-in-a-lifetime changes. Unsuitable for frequently changing attributes or when full point-in-time accuracy is required.',
-        'Type 6 (hybrid 1+2+3) stores the current_city value in EVERY version row via Type 1 overwrite, while preserving the historically accurate city value for each version. Enables both "where was the customer when they ordered?" (use city column) and "where is the customer today?" (use current_city column) from the same join without extra filtering.',
-        'dbt snapshot operational pitfalls: running too infrequently loses intermediate states and causes valid_from dates to be set to snapshot run time rather than actual change time. Running too frequently (every minute on large tables) adds significant metadata table load. The right frequency matches the business\'s tolerance for staleness and the frequency of actual attribute changes.',
-        'The most common SCD incident in production: a dimension built with Type 1 when the business question required Type 2. Revenue attribution, cohort analysis, and territory performance all depend on historical accuracy. When diagnosed, the fix requires rebuilding the dimension from Bronze CDC history and reloading fact table surrogate keys. This is why Bronze CDC history preservation is so valuable.',
+        'SCD patterns answer the question: when a dimension attribute changes, what should happen to the facts and reports that use the old value? Decide per attribute and consumer whether the requirement is current state, event-time history, original-value retention, correction auditability, or a combination. A type number is a design technique, not a guarantee that source history exists.',
+        'Type 0 retains an explicitly designated original value under a policy. Type 1 overwrites a value and does not preserve its history in that attribute. Type 2 adds a version row for each captured state. Type 3 stores a bounded previous value in another column. Type 4 separates selected profile attributes into a mini-dimension. Type 5 adds a Type 1 current-profile outrigger to Type 4. Type 6 combines Type 1 current attributes with Type 2 version history. Type 7 exposes dual fact keys for Type 2 version-time and durable-entity current-state analysis.',
+        'Type 2 captures history only to the extent that its source, loader, retention policy, and correction process provide it. Expire the prior version and insert a new version within an atomic, concurrency-safe operation. Use a consistent boundary convention, such as valid_from inclusive and valid_to exclusive; the new version boundary should mean business-effective time when that is the model contract, not automatically the date the row was loaded.',
+        'Correct Type 2 attribution with either a version-specific surrogate key stored on the fact or a validated half-open time-range lookup. A current-row filter is appropriate for a current-state question, not for re-attributing every historical fact. Test exact-boundary events, missing intervals, overlaps, out-of-order changes, and zero-or-one version matches.',
+        'dbt snapshots compare the current result of a source query across runs and record observed changes; they are not a CDC stream and cannot reconstruct overwritten intermediate states. Timestamp strategy relies on a meaningful configured updated_at. Check strategy compares only its configured check_cols; without updated_at, detected versions use snapshot run time. Derive current state according to dbt_valid_to_current and adapter/version configuration rather than assuming an is_current column exists.',
+        'Do not choose Type 2 for every attribute automatically, and do not assume contact, status, or manager history is irrelevant. Ask which historical reports, audit controls, privacy rules, retention limits, and correction workflows apply. A Type 1 choice is a deliberate statement that the modeled attribute will not answer historical questions from that dimension row.',
+        'Type 3 adds a previous-value column alongside a current value and therefore represents bounded history, commonly one preceding value. It may suit a narrow current-versus-previous question, but it is not a substitute for a full event-time timeline when repeated changes or fact attribution matter.',
+        'Type 4 puts profile combinations in a separate mini-dimension and can store its profile key on facts for event-time analysis. Type 5 additionally lets the base dimension point to the current profile. Define unknown/default behavior and the profile-combination keying process; avoid assuming that every theoretical attribute combination must be pre-populated.',
+        'Type 6 keeps historically valid Type 2 attributes while propagating selected current-state attributes to all retained versions. The current attributes must be maintained on old and new rows; stale values on old versions undermine current-state reporting. This denormalization has write and governance costs and should answer a real query need.',
+        'Snapshot cadence is a freshness and observation policy, not a universal number. Choose it based on the consumer SLA, source change rate, adapter capacity, and cost. A timestamp snapshot can use source updated_at for version timestamps; a check snapshot without updated_at uses run time for detected changes. Neither strategy can restore transitions that occurred and disappeared between runs.',
+        'Late-arriving corrections require distinguishing business-effective time from warehouse-recorded time. Reconstruct and repair intervals or affected facts only from authoritative history. If both what was true and what the warehouse knew at the time matter, model valid time and recorded/system time separately; never invent a missing prior state from a current-only source.',
+        'A Type 1 dimension can misattribute historical analysis when the business question requires event-time context. If a complete retained CDC or audit trail exists, it may support a Type 2 reconstruction and fact reattribution; a dbt snapshot started today does not backfill old transitions. Preserve source change evidence according to explicit privacy, retention, and governance requirements.',
       ]} />
 
 

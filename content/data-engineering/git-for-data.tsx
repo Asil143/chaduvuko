@@ -375,21 +375,20 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
           way application code can.
         </Para>
 
-        <SubTitle>GitHub Flow — the standard for data teams</SubTitle>
+        <SubTitle>GitHub Flow — one option for data teams</SubTitle>
 
         <Para>
-          GitHub Flow is the most widely used branching strategy for data engineering
-          teams. It is simple: one protected main branch, short-lived feature branches,
-          pull requests for review, and merge to main only after CI passes. Every
-          merge to main triggers a deployment.
+          GitHub Flow is one approach: a main branch, short-lived feature branches,
+          and pull requests for review. Teams can configure branch protection and
+          required checks; deployment after merge depends on their release process.
         </Para>
 
         <SubSubTitle>Steps 1-4 — branch, commit small, push, open the PR</SubSubTitle>
 
-        <CodeBox label="GitHub Flow for a dbt data project — the first half of the workflow">{`1. MAIN IS ALWAYS DEPLOYABLE
-   main branch = what is running in production right now
-   Never commit directly to main — it is branch-protected
-   Every push to main automatically deploys (via CI/CD)
+        <CodeBox label="GitHub Flow for a dbt data project — the first half of the workflow">{`1. KEEP MAIN DEPLOYABLE
+   Aim to keep main ready to release; production may be on an earlier commit.
+   Configure branch protection and require reviewed pull requests.
+   Deployment after merge may be automatic or require approval.
 
 2. CREATE A FEATURE BRANCH FOR EVERY CHANGE
    git switch main && git pull origin main
@@ -411,7 +410,7 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
         <SubSubTitle>Steps 5-8 — CI, review, merge, deploy</SubSubTitle>
 
         <CodeBox label="GitHub Flow — the second half of the workflow">{`5. CI RUNS AUTOMATICALLY ON PUSH
-   # dbt compile (SQL is valid), dbt test on changed models
+   # dbt compile renders SQL; configured CI builds and tests models
    # (data quality checks pass), sqlfluff lint (SQL style)
    # If CI fails, fix before requesting review
 
@@ -421,12 +420,12 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
    # Is naming consistent with existing conventions?
 
 7. SQUASH AND MERGE (or merge commit)
-   # Most data teams squash feature branch commits into one:
+   # One option is squashing feature branch commits into one:
    # "feat: add customer lifetime value Gold model (#47)"
 
 8. DEPLOY
-   # Merge to main → CI runs dbt run + dbt test in production
-   # If tests fail in production → revert the merge immediately`}</CodeBox>
+   # If configured, merge to main can trigger dbt run + test in production.
+   # If production tests fail, assess rollback and data repair under the incident plan.`}</CodeBox>
 
         <SubTitle>Trunk-based development — for experienced teams</SubTitle>
 
@@ -435,8 +434,8 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
           directly to main (or short-lived branches merged within a day). It
           requires strong CI that catches problems before they reach production,
           and feature flags for work-in-progress that should not yet be visible.
-          It produces the cleanest possible history and eliminates long-lived
-          branches that become hard to merge.
+          Short-lived changes reduce branch divergence, although the resulting
+          history and conflict rate depend on the team's practices.
         </Para>
 
         <CompareTable
@@ -452,18 +451,16 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
             { dim: 'Complexity', github: 'Low — easy to learn', trunk: 'Very low', gitflow: 'High — many branch types' },
             { dim: 'CI requirement', github: 'Strong CI needed', trunk: 'Very strong CI needed', gitflow: 'Moderate' },
             { dim: 'Release control', github: 'Continuous deployment', trunk: 'Continuous deployment', gitflow: 'Scheduled releases' },
-            { dim: 'Best for data teams', github: '✓ Most common choice', trunk: 'Experienced teams only', gitflow: 'Not recommended — too complex for data' },
-            { dim: 'Merge conflicts', github: 'Occasional (short branches)', trunk: 'Rare (branches merge same day)', gitflow: 'Frequent (long-lived branches diverge)' },
+            { dim: 'Potential fit', github: 'Review-focused teams', trunk: 'Strong automation', gitflow: 'Versioned releases' },
+            { dim: 'Merge conflicts', github: 'Depends on overlap', trunk: 'Short divergence', gitflow: 'Long divergence can increase risk' },
           ]}
         />
 
         <Callout type="tip">
-          <strong>For most data engineering teams:</strong> start with GitHub Flow.
-          It is simple enough to teach a junior engineer in 30 minutes, provides
-          enough structure to protect production, and is what the majority of
-          tech companies use for their data teams. Add trunk-based
-          development only when the team has strong automated testing and
-          experienced engineers comfortable with continuous deployment.
+          <strong>Choosing a strategy:</strong> GitHub Flow is a useful starting
+          point for reviewed changes. Trunk-based development benefits from strong
+          automation; Git Flow may suit release-oriented teams. Protection depends
+          on configuration and review, not the branch names alone.
         </Callout>
       </section>
 
@@ -475,7 +472,9 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
         <SectionTitle>.gitignore — What Never Goes Into a Data Repository</SectionTitle>
 
         <Para>
-          The .gitignore file lists files and patterns that git should never track.
+          The .gitignore file lists patterns for intentionally untracked files that
+          Git should ignore. It does not stop tracking files already in the index,
+          remove historical copies, or prevent an explicit forced add.
           For data projects, the consequences of committing the wrong things range
           from annoying (large binary files that bloat the repository forever) to
           catastrophic (secrets that give attackers access to production databases).
@@ -483,30 +482,40 @@ git stash pop                     # apply most recent stash and remove it`}</Cod
 
         <SubSubTitle>Secrets and raw data files</SubSubTitle>
 
-        <CodeBox label="The two highest-stakes categories">{`# ── SECRETS — never commit these ──────────────────────────────────────────
-.env                    # local environment variables (DB passwords, API keys)
-.env.*                  # .env.local, .env.production, etc.
-*.pem                   # SSH private keys
-*.key                   # private keys
-*_credentials.json      # GCP / AWS credential files
-profiles.yml            # dbt profiles (contains DB connection strings!)
-                        # EXCEPTION: profiles.yml.example (template, no real values)
+        <CodeBox label="The two highest-stakes categories">{`# ── SECRETS — never commit real credentials ───────────────────────────────
+# Local environment variables and credential files
+.env
+.env.*
+*.pem
+*.key
+*_credentials.json
+# Ignore local dbt profiles; a secret-free profiles.yml.example is separate.
+profiles.yml
 
-# ── DATA FILES — data does not belong in git ──────────────────────────────
+# ── DATA FILES — keep sensitive and production exports out of Git ─────────
 *.csv
 *.parquet
 *.json.gz
 data/
 raw/
 output/
-# EXCEPTION: small fixture/seed files used in tests (< 1 MB)
-# Unignore with: !tests/fixtures/small_sample.csv`}</CodeBox>
+# EXCEPTION: reviewed, synthetic, non-sensitive fixtures and dbt seeds.
+!tests/fixtures/small_sample.csv
+!tests/fixtures/sample_orders.parquet
+!seeds/*.csv`}</CodeBox>
+        <Para>
+          These are real <code>.gitignore</code> patterns: comments belong on their
+          own lines, not after a pattern. Git cannot re-include a file if its parent
+          directory is ignored; adjust parent patterns first. The fixture exceptions
+          assume <code>tests/fixtures</code> and <code>seeds</code> are not ignored.
+          Check patterns before adding files and review staged changes.
+        </Para>
 
         <SubSubTitle>Generated outputs, Python, and notebooks</SubSubTitle>
 
         <CodeBox label="Everything that gets rebuilt automatically">{`# ── GENERATED OUTPUTS — rebuilt by running the pipeline ───────────────────
-target/                 # dbt compiled SQL and run artifacts
-dbt_packages/           # dbt dependencies (like node_modules)
+target/
+dbt_packages/
 logs/
 *.log
 
@@ -528,56 +537,63 @@ venv/
 
         <SubSubTitle>OS/editor files, Airflow, Terraform, and checking your work</SubSubTitle>
 
-        <CodeBox label="The remaining categories, and how to verify your .gitignore is working">{`.DS_Store
+        <CodeBox label="The remaining categories — .gitignore patterns">{`.DS_Store
 Thumbs.db
 .idea/
-.vscode/settings.json   # personal settings (commit .vscode/extensions.json instead)
+.vscode/settings.json
 
 # ── AIRFLOW ──────────────────────────────────────────────────────────────
-airflow.db              # local SQLite Airflow database
+airflow.db
 airflow-webserver.pid
 
 # ── TERRAFORM ────────────────────────────────────────────────────────────
 *.tfstate
 .terraform/
-*.tfvars                # may contain secrets
+*.tfvars`}</CodeBox>
 
-# ── CHECKING WHAT WOULD BE IGNORED ────────────────────────────────────────
+        <CodeBox label="Check ignore behavior from a terminal">{`# CHECKING WHAT WOULD BE IGNORED:
 git check-ignore -v filename                 # why is this file being ignored?
-git ls-files --ignored --exclude-standard    # list all ignored files`}</CodeBox>
+git ls-files --others --ignored --exclude-standard  # ignored untracked files
+git ls-files --cached --ignored --exclude-standard  # tracked files matching rules`}</CodeBox>
+        <Para>
+          To stop tracking a non-secret local configuration file, review the path
+          and use <code>git rm --cached -- path</code>; this removes it from the
+          index while keeping the local file. Commit the change and verify the
+          ignore rule. This does not remove older commits. For a leaked secret,
+          revoke or rotate it first and follow the incident process below.
+        </Para>
 
         <SubTitle>What happens when you accidentally commit a secret</SubTitle>
 
         <Para>
           Committing a secret to a git repository — even briefly, even to a private
-          repo — is a serious security incident. Git history is permanent; deleting
-          the file does not remove it from history. Anyone who cloned the repo before
-          the deletion still has it. GitHub&rsquo;s secret scanning will flag it. If the
+          repo — is a serious security incident. A later deletion does not remove the
+          file from previous commits, and clones or caches may retain it. Secret
+          scanning coverage depends on configuration and provider support. If the
           repo is ever made public, the secret is exposed.
         </Para>
 
-        <SubSubTitle>Step 1-2 — rotate the secret, then rewrite history</SubSubTitle>
+        <SubSubTitle>Step 1-2 — rotate the secret, then assess history cleanup</SubSubTitle>
 
-        <CodeBox label="Immediate rotation, then removing the secret from every commit">{`# SITUATION: you committed a .env file with a real API key
+        <CodeBox label="Immediate rotation, then a coordinated cleanup assessment">{`# SITUATION: you committed a .env file with a real API key
 
 # STEP 1: Immediately rotate/revoke the secret
 # Go to Stripe/AWS/GCP console and revoke the leaked key RIGHT NOW.
-# Rotation takes 2 minutes; remediation takes 2 hours — do it first.
+# Record the incident and follow your incident-response process.
 
-# STEP 2: Remove from history
-pip install git-filter-repo
-git filter-repo --path .env --invert-paths
-# This rewrites ALL history, removing .env from every commit
-# (BFG Repo Cleaner is a faster alternative for large repos)`}</CodeBox>
+# STEP 2: Coordinate a scoped history-cleanup plan with repository owners.
+# A history rewrite can remove a path from selected refs but cannot revoke a key,
+# clean every clone, or guarantee removal from cached artifacts or provider views.
+# Practice on a disposable mirror and follow GitHub's sensitive-data guidance.`}</CodeBox>
 
-        <SubSubTitle>Step 3-4 — force push, notify, and prevent recurrence</SubSubTitle>
+        <SubSubTitle>Step 3-4 — coordinate cleanup, notify, and prevent recurrence</SubSubTitle>
 
-        <CodeBox label="Completing the cleanup and closing the gap for next time">{`# STEP 3: Force push (coordinate with team first!)
-git push origin --force --all
-git push origin --force --tags
+        <CodeBox label="Completing the cleanup and closing the gap for next time">{`# STEP 3: Repository owners review affected refs, protected branches, tags,
+# forks, caches, artifacts, and the approved publication procedure.
+# Never force-push every branch or tag as a routine incident response.
 
-# STEP 4: Notify all collaborators — everyone who cloned the repo must
-# re-clone, since their local .git/objects still has the secret.
+# STEP 4: Notify collaborators and coordinate their clone cleanup or re-clone.
+# Contact the hosting provider about cached views when appropriate.
 
 # PREVENT RECURRENCE:
 # 1. Add .env and credential files to .gitignore.
@@ -612,16 +628,16 @@ pre-commit run --all-files
 
         <Para>
           Git is designed for text files — code, SQL, YAML, Markdown. It handles
-          binary and large files poorly. A 100 MB Parquet file committed to a
-          repository adds 100 MB permanently — even after you delete it from the
-          working tree, it remains in the repository history, making every clone
-          and fetch download that data forever.
+          binary and large files differently from text; repeated versions can make
+          history and transfers expensive. Deleting a 100 MB Parquet file in a later
+          commit does not remove the earlier version from reachable history. Exact
+          storage and transfer depend on compression, history, and clone options.
         </Para>
 
         <Para>
-          The rule for data engineering: data files (CSV, Parquet, JSON exports,
-          model artifacts) belong in object storage (S3, ADLS, GCS), not in Git.
-          Git tracks the code that produces the data, not the data itself.
+          Production datasets and sensitive exports generally belong in controlled
+          storage (S3, ADLS, GCS), not Git. Small reviewed synthetic fixtures and
+          reference data may appropriately live alongside the code.
         </Para>
 
         <SubTitle>Git LFS — for the large binary files that do belong in the repo</SubTitle>
@@ -654,16 +670,22 @@ git add tests/fixtures/sample_orders.parquet
 git commit -m "test: add 50k row sample fixture for integration tests"
 git push origin main
 # → LFS stores the large file on the LFS server
-# → Git history contains only a 134-byte pointer file`}</CodeBox>
+# → The new commit contains an LFS pointer, not the file contents
+# → Existing commits are not migrated automatically by git lfs track`}</CodeBox>
+        <Para>
+          If <code>*.parquet</code> is ignored as shown above, the fixture needs the
+          explicit exception shown there before <code>git add</code>. LFS does not
+          make sensitive data safe to commit; check repository access and policies.
+        </Para>
 
         <SubSubTitle>Checking LFS status, and where LFS stops being the right tool</SubSubTitle>
 
         <CodeBox label="LFS limits, and what belongs in object storage instead">{`git lfs ls-files           # list files currently managed by LFS
 git lfs status             # LFS status of working directory
 
-# LFS LIMITS: GitHub Free gives 1 GB LFS storage + 1 GB bandwidth/month.
-# For data engineering: LFS is for files under ~500 MB.
-# Anything larger → object storage (S3/ADLS) + reference by URL.
+# LFS limits and allowances vary by host, plan, billing policy and date.
+# Check the provider's current documentation; each new version consumes storage.
+# Choose LFS or object storage based on size, access, cost and reproducibility.
 
 # WHAT NEVER USES LFS (goes to object storage instead):
 # Production data files (terabytes of Parquet), pipeline outputs,
@@ -732,7 +754,7 @@ git switch -c feat/customer-ltv-gold-model
 #         tests: [not_null, {dbt_utils.accepted_range: {min_value: 0}}]
 
 # Step 4: Test locally before committing
-dbt compile -s fct_customer_ltv              # check SQL compiles
+dbt compile -s fct_customer_ltv              # render model SQL; not warehouse validation
 dbt run -s fct_customer_ltv --target dev     # run against dev database
 dbt test -s fct_customer_ltv --target dev    # run data quality tests
 
@@ -748,7 +770,7 @@ git commit -m "feat: add customer lifetime value fact model
         <CodeBox label="The rest of the workflow, from PR to production verification">{`# Step 6: Push and open PR
 git push -u origin feat/customer-ltv-gold-model
 
-# Step 7: CI runs automatically (dbt compile + test)
+# Step 7: CI runs if the repository has a configured, eligible workflow
 
 # Step 8: Reviewer checks:
 # - Does the SQL handle NULLs correctly?
@@ -757,10 +779,10 @@ git push -u origin feat/customer-ltv-gold-model
 # - Does dbt docs show correct lineage?
 
 # Step 9: Merge and deploy
-# Squash and merge → triggers deploy.yml → dbt run + test in production
+# If configured: merge triggers deploy.yml → dbt run + test in production
 
-# Step 10: Verify in production
-dbt run -s fct_customer_ltv --target prod
+# Step 10: Inspect deployment results and production monitoring.
+# If your change plan authorizes an additional production test:
 dbt test -s fct_customer_ltv --target prod`}</CodeBox>
 
         <SubTitle>Handling breaking changes in dbt</SubTitle>
@@ -787,7 +809,8 @@ Verified in production on 2026-03-31."
 
 # WHY GIT MAKES THIS SAFE: each step is a separate, revertible commit —
 # the transition is visible in history, and any step can be rolled back
-# independently with git revert.`}</CodeBox>
+# by creating a revert commit, subject to conflicts and dependent changes.
+# Reverting code alone does not undo data already written.`}</CodeBox>
       </section>
 
       <Divider />
@@ -799,9 +822,10 @@ Verified in production on 2026-03-31."
 
         <Para>
           CI (Continuous Integration) automatically runs tests when code is pushed.
-          CD (Continuous Deployment) automatically deploys when tests pass on the
-          main branch. Together they ensure that only tested, reviewed code reaches
-          production — and they run without anyone remembering to trigger them.
+          CD can mean Continuous Delivery (a release is ready for approval) or
+          Continuous Deployment (release is automatic). These workflows support
+          review and testing, but branch protections, required checks, environment
+          approvals, and deployment permissions must be configured separately.
         </Para>
 
         <Para>
@@ -814,16 +838,27 @@ Verified in production on 2026-03-31."
 
         <SubSubTitle>The CI workflow — trigger and setup</SubSubTitle>
 
-        <CodeBox label=".github/workflows/ci.yml — runs on every PR, validates dbt compiles">{`name: dbt CI
+        <CodeBox label=".github/workflows/ci.yml — trusted PRs, isolated Snowflake CI">{`name: dbt CI
 on:
   pull_request:
     branches: [main]
-    paths: ['models/**', 'tests/**', 'macros/**', 'dbt_project.yml']
 
+permissions:
+  contents: read
 jobs:
   dbt-ci:
+    # Fork PRs do not normally receive repository secrets.
+    if: \${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      DBT_ACCOUNT: \${{ secrets.SNOWFLAKE_ACCOUNT }}
+      DBT_USER: \${{ secrets.SNOWFLAKE_CI_USER }}
+      DBT_PASSWORD: \${{ secrets.SNOWFLAKE_CI_PASSWORD }}
+      DBT_ROLE: \${{ secrets.SNOWFLAKE_CI_ROLE }}
+      DBT_WAREHOUSE: \${{ secrets.SNOWFLAKE_CI_WAREHOUSE }}
+      DBT_DATABASE: FRESHCART_CI
+      DBT_SCHEMA: dbt_ci_\${{ github.run_id }}_\${{ github.run_attempt }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -838,40 +873,54 @@ jobs:
 
         <SubSubTitle>Writing profiles with per-run isolation</SubSubTitle>
 
-        <CodeBox label="Each CI run gets its own schema — no cross-run contamination">{`      - name: Write dbt profiles
+        <CodeBox label="Profile for an explicitly configured CI account">{`      - name: Write dbt profiles
         run: |
           mkdir -p ~/.dbt
-          cat > ~/.dbt/profiles.yml << 'PROFILES'
+          cat > ~/.dbt/profiles.yml <<'PROFILES'
           freshcart:
             target: ci
             outputs:
               ci:
                 type: snowflake
-                account: \${{ secrets.SNOWFLAKE_ACCOUNT }}
-                user: \${{ secrets.SNOWFLAKE_CI_USER }}
-                password: \${{ secrets.SNOWFLAKE_CI_PASSWORD }}
-                database: FRESHCART_CI
-                schema: dbt_ci_\${{ github.run_id }}
+                account: "{{ env_var('DBT_ACCOUNT') }}"
+                user: "{{ env_var('DBT_USER') }}"
+                password: "{{ env_var('DBT_PASSWORD') }}"
+                role: "{{ env_var('DBT_ROLE') }}"
+                warehouse: "{{ env_var('DBT_WAREHOUSE') }}"
+                database: "{{ env_var('DBT_DATABASE') }}"
+                schema: "{{ env_var('DBT_SCHEMA') }}"
+                threads: 4
           PROFILES
-        # Each CI run gets its own schema — deleted at end of job`}</CodeBox>
+        # Match "freshcart" to the profile in dbt_project.yml.`}</CodeBox>
 
-        <SubSubTitle>Compile, test only what changed, and clean up</SubSubTitle>
+        <SubSubTitle>Compile, build and test in CI</SubSubTitle>
 
-        <CodeBox label="State-based selection keeps CI fast, and cleanup always runs">{`      - name: dbt compile
+        <CodeBox label="Render SQL, then execute models and tests">{`      - name: dbt compile
         run: dbt compile --target ci
-        # Catches SQL syntax errors before running anything
+        # Renders dbt SQL; this does not prove warehouse SQL executes correctly.
 
-      - name: dbt run (changed models only)
-        run: dbt run --target ci --select state:modified+ --defer --state ./prod-manifest
-        # state:modified+: only run models that changed and their downstream deps
-        # --defer: use production results for unmodified upstream models
+      - name: dbt build
+        run: dbt build --target ci
+        # Executes selected resources and tests in DAG order.
+        # Project sources must be accessible to the CI role.`}</CodeBox>
 
-      - name: dbt test (changed models only)
-        run: dbt test --target ci --select state:modified+ --defer --state ./prod-manifest
-
-      - name: Cleanup CI schema
-        if: always()   # run even if previous steps failed
-        run: dbt run-operation drop_schema --args '{schema: dbt_ci_\${{ github.run_id }}}'`}</CodeBox>
+        <Para>
+          Configure the secrets, warehouse, role, database and source grants before
+          using this example. The unique schema is not automatically deleted:
+          establish a reviewed, narrowly scoped cleanup procedure and a scheduled
+          fallback for cancelled jobs before enabling CI. Custom schema-generation
+          macros may create additional schemas; include those in isolation and cleanup.
+          A skipped fork job is not a successful warehouse test; define a safe review
+          process for external contributions without exposing secrets to untrusted code.
+        </Para>
+        <SubSubTitle>Optional: state-based CI and deferral</SubSubTitle>
+        <CodeBox label="Optional commands after supplying a trusted baseline manifest">{`# Download a trusted prior production manifest to ./prod-manifest/manifest.json
+# before running these commands. Do not use the current run's target/ manifest.
+dbt run --target ci --select state:modified+ --defer --state ./prod-manifest
+dbt test --target ci --select state:modified+ --defer --state ./prod-manifest
+# Selection includes modified nodes and their descendants.
+# Deferred references may resolve across CI and production environments.
+# Check access, data sensitivity, source freshness and test semantics first.`}</CodeBox>
 
         <SubSubTitle>The production deployment workflow</SubSubTitle>
 
@@ -883,7 +932,17 @@ on:
 jobs:
   dbt-deploy:
     runs-on: ubuntu-latest
-    environment: production   # requires manual approval in GitHub settings
+    environment: production   # approval only if configured in environment settings
+    permissions:
+      contents: read
+    env:
+      DBT_ACCOUNT: \${{ secrets.SNOWFLAKE_ACCOUNT }}
+      DBT_USER: \${{ secrets.SNOWFLAKE_PROD_USER }}
+      DBT_PASSWORD: \${{ secrets.SNOWFLAKE_PROD_PASSWORD }}
+      DBT_ROLE: \${{ secrets.SNOWFLAKE_PROD_ROLE }}
+      DBT_WAREHOUSE: \${{ secrets.SNOWFLAKE_PROD_WAREHOUSE }}
+      DBT_DATABASE: FRESHCART_PROD
+      DBT_SCHEMA: ANALYTICS
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -894,16 +953,20 @@ jobs:
       - name: Write production profiles
         run: |
           mkdir -p ~/.dbt
-          cat > ~/.dbt/profiles.yml << 'PROFILES'
+          cat > ~/.dbt/profiles.yml <<'PROFILES'
           freshcart:
             target: prod
             outputs:
               prod:
                 type: snowflake
-                account: \${{ secrets.SNOWFLAKE_ACCOUNT }}
-                user: \${{ secrets.SNOWFLAKE_PROD_USER }}
-                password: \${{ secrets.SNOWFLAKE_PROD_PASSWORD }}
-                database: FRESHCART_PROD
+                account: "{{ env_var('DBT_ACCOUNT') }}"
+                user: "{{ env_var('DBT_USER') }}"
+                password: "{{ env_var('DBT_PASSWORD') }}"
+                role: "{{ env_var('DBT_ROLE') }}"
+                warehouse: "{{ env_var('DBT_WAREHOUSE') }}"
+                database: "{{ env_var('DBT_DATABASE') }}"
+                schema: "{{ env_var('DBT_SCHEMA') }}"
+                threads: 4
           PROFILES`}</CodeBox>
 
         <SubSubTitle>Running the deploy, and alerting on failure</SubSubTitle>
@@ -915,14 +978,23 @@ jobs:
 
       - name: Notify on failure
         if: failure()
+        env:
+          SLACK_WEBHOOK: \${{ secrets.SLACK_WEBHOOK }}
         run: |
-          curl -s -X POST \${{ secrets.SLACK_WEBHOOK }} \\
+          curl --fail-with-body --silent --show-error -X POST "$SLACK_WEBHOOK" \\
             -H 'Content-type: application/json' \\
             -d '{"text": ":red_circle: dbt deploy failed on main — check GitHub Actions"}'
 
-      - name: Generate and upload docs
+      - name: Generate docs
         if: success()
         run: dbt docs generate --target prod`}</CodeBox>
+        <Para>
+          Deployment is illustrative: configure production environment protection,
+          credentials, grants, branch protection, dependency versions and alerting
+          for your organization. Generated docs remain on the runner unless a
+          separate publishing step is configured. GitHub masks many secret values,
+          but masking is not a guarantee against disclosure.
+        </Para>
 
         <SubTitle>GitHub Actions for Python pipelines</SubTitle>
 
@@ -967,9 +1039,10 @@ jobs:
         </Para>
 
         <Para>
-          The fundamental rule: commands that rewrite history (reset, amend,
-          rebase) are safe on your local branches and dangerous on shared branches.
-          Commands that add new commits (revert) are always safe on shared branches.
+          Reset, amend, and rebase can rewrite history; coordinate before using them
+          on shared commits. Revert preserves history and is often preferable on
+          shared branches, but can conflict, affect dependent work, and requires
+          validation. Neither command automatically repairs warehouse data.
         </Para>
 
         <SubSubTitle>git revert — safe on shared branches</SubSubTitle>
@@ -983,7 +1056,9 @@ git revert HEAD               # revert the most recent commit
 # abc1234  feat: add store revenue model
 
 git revert f8a3b2c            # creates: "Revert feat: update customer LTV formula"
-git push origin main          # safe to push — history is intact`}</CodeBox>
+git push origin main          # subject to branch protection and review policy
+# For a merge commit, select the appropriate mainline parent: git revert -m 1 <merge>.
+# Confirm the parent with git show; resolve conflicts and test before deploying.`}</CodeBox>
 
         <SubSubTitle>git reset — rewrites history, local-only</SubSubTitle>
 
@@ -1008,18 +1083,19 @@ git restore --staged orders.sql  # unstage a file (keep changes in working dir)
 # Just want to discard file changes (not commits)? → git restore filename
 # Accidentally staged a file? → git restore --staged filename`}</CodeBox>
 
-        <SubSubTitle>git reflog — the safety net for everything</SubSubTitle>
+        <SubSubTitle>git reflog — a local recovery aid</SubSubTitle>
 
         <CodeBox label="Recovering commits that a reset --hard appeared to destroy">{`git reflog                    # show all recent HEAD positions
 # f8a3b2c (HEAD -> main) HEAD@{0}: commit: feat: update LTV formula
 # 9f8e7d6 HEAD@{2}: reset: moving to HEAD~1   ← you reset here
 # 1b2c3d4 HEAD@{3}: commit: fix: correct NULL handling  ← this was "lost"
 
-# Recover the "lost" commit after a reset --hard:
-git reset --hard 1b2c3d4      # go back to the state before the reset
-# or: git checkout -b recovery-branch 1b2c3d4
+# Inspect and preserve the recovered commit without moving your current branch:
+git show 1b2c3d4
+git switch -c recovery-branch 1b2c3d4
 
-# reflog entries expire after 90 days by default`}</CodeBox>
+# Reflogs are local; expiry varies by reachability and configuration.
+# Uncommitted changes may not be recoverable through reflog.`}</CodeBox>
 
         <SubSubTitle>git cherry-pick — moving one commit to another branch</SubSubTitle>
 
@@ -1036,15 +1112,17 @@ git commit -m "hotfix: cherry-pick orders fix from feature branch"`}</CodeBox>
 
         <Output>{`COMMON RECOVERY SCENARIOS:
 
-"I committed to main instead of my feature branch"
-  git reset --soft HEAD~1 && git switch -c fix/my-feature && git commit -m "..."
+"I made an unpushed commit on main instead of my feature branch"
+  git branch fix/my-feature HEAD
+  # Review your working tree and coordinate before moving main back.
 
 "I pushed a broken commit to main and need to revert urgently"
   git revert bad_commit_hash && git push origin main
 
 "I accidentally deleted a branch"
-  git reflog | grep feat/deleted-branch
-  git checkout -b feat/deleted-branch recovered_hash`}</Output>
+  # Inspect available local reflogs and known commit IDs; recovery is not guaranteed.
+  git reflog --all
+  git switch -c feat/deleted-branch recovered_hash`}</Output>
       </section>
 
       <Divider />
@@ -1142,11 +1220,11 @@ git merge --abort                   # abandon the merge, go back to pre-merge st
         {[
           {
             wrong: '"Deleting a committed secret file in a new commit removes it from the repository"',
-            right: 'Part 04 is explicit that git history is permanent — a later commit that deletes a file leaves the secret fully intact and retrievable in every earlier commit. The only real fix is rewriting history with git filter-repo (or BFG), and the very first step, before touching git at all, is rotating the credential.',
+            right: 'Deleting a file in a later commit leaves it in earlier commits that contained it. Revoke or rotate the credential first and follow the incident process. A coordinated history rewrite can reduce exposure in selected refs, but cannot erase existing clones, caches, artifacts, or forks.',
           },
           {
             wrong: '"git reset is a generally safe way to undo a commit, same as git revert"',
-            right: 'Part 08 draws a hard line here: reset rewrites history and is only safe on commits nobody else has pulled, while revert adds a new commit and is always safe on a shared branch. This lesson\'s Real World incident and Error Library both exist specifically to reinforce which one is correct on main.',
+            right: 'Reset moves a branch and can discard work; avoid rewriting shared history without coordination. Revert adds a commit and preserves history, but can conflict or break dependent changes. Review, test, and repair affected data separately.',
           },
           {
             wrong: '"dbt_packages/ and target/ should be committed so CI doesn\'t need to rebuild them"',
@@ -1158,7 +1236,7 @@ git merge --abort                   # abandon the merge, go back to pre-merge st
           },
           {
             wrong: '"CI running the full dbt project on every PR is just how dbt CI works"',
-            right: 'Part 07 shows the alternative that most production CI setups actually use — state:modified+ with --defer runs only the changed models and their downstream dependencies against a production manifest, turning a 30-minute full run into a sub-5-minute one for a typical single-model PR.',
+            right: 'Part 07 shows an optional state:modified+ and --defer approach. It needs a trusted previous manifest, compatible access and careful attention to references across environments. Actual speed and coverage depend on the project; a full build remains useful when practical.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1244,10 +1322,11 @@ would have required a force push, coordination with everyone who had
 pulled main, and risked confusing CI about what state to deploy.`}</Output>
 
           <Para>
-            The lesson: <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>git revert</code> is
-            the production recovery tool. It is the only undo command that is
-            safe on a shared branch and plays nicely with CI/CD pipelines.
-            Know this before you need it at 9 AM.
+            This illustrative recovery assumes the revert applies cleanly, the
+            deployment is authorized, and the model rebuild repairs the affected
+            table. In a real incident check dependencies, tests, and persisted data;
+            incremental models or external outputs may require a separate replay.
+            A recency test alone does not prove revenue or row counts are correct.
           </Para>
         </div>
       </section>
@@ -1264,7 +1343,7 @@ pulled main, and risked confusing CI about what state to deploy.`}</Output>
             q: 'Q1. What is the difference between git revert, git reset, and git restore? When would you use each?',
             a: `These three commands undo changes in different ways and are appropriate for different situations.
 
-git revert creates a new commit that exactly reverses the changes of a specified previous commit. The original commit stays in history and a new "revert" commit is added. This is always safe on shared branches because it only adds to history — it never rewrites it. This is the correct tool when you need to undo a commit that has already been pushed to main or any branch that others have pulled. In a data engineering context, when a bad dbt model deployment causes a production issue, you git revert the merge commit and push — CI/CD redeploys the working version immediately.
+git revert applies the inverse of a specified commit as a new commit. The original remains in history, making revert a useful option on shared branches. It can conflict or interact with later changes, however, so review and test the result. Reverting a merge commit requires choosing the mainline parent with -m. A configured deployment may redeploy the code, but you must separately verify and repair data already written.
 
 git reset moves the HEAD pointer backward in the commit history, effectively removing commits from the branch. The --soft flag keeps the removed commits' changes as staged changes. The --mixed flag (default) keeps them as unstaged changes. The --hard flag discards them entirely. Because reset rewrites history, it is only safe on commits that have not been pushed to a shared branch. If you accidentally committed debug code to your local feature branch and want to clean it up before pushing, git reset is the right tool.
 
@@ -1274,9 +1353,9 @@ git restore operates on the working directory and staging area — it does not t
             q: 'Q2. What should a data engineering team put in .gitignore, and why is each category important?',
             a: `A data engineering .gitignore has four critical categories, each with different consequences for getting them wrong.
 
-Secrets are the most critical — API keys, database passwords, .env files, GCP credential JSON files, dbt profiles.yml with real connection strings. Committing a secret to git means it is in the history permanently, even after deletion. Anyone who ever clones the repository can extract it. If the repository is ever made public or if GitHub's secret scanning flags it, you face a security incident. Once a secret is committed, the correct response is to immediately revoke and rotate it, then use git filter-repo to rewrite history.
+Secrets are the most critical — API keys, database passwords, .env files, GCP credential JSON files, dbt profiles.yml with real connection strings. A later deletion does not remove a secret from earlier commits. Anyone with access to those commits or copies may extract it. Immediately revoke or rotate the credential and follow incident procedures; coordinate any history cleanup rather than assuming it removes all copies.
 
-Data files — CSV, Parquet, JSON exports, binary data — should never be in git. Git is designed for text files. A 100 MB Parquet file in git history is there forever, making every clone download that data whether it is needed or not. At scale, a data repository with several large files can grow to gigabytes of download just to clone. All actual data belongs in object storage (S3, ADLS, GCS), referenced by path in pipeline config files.
+Data files — CSV, Parquet, JSON exports, binary data — require care. Production and sensitive datasets generally belong in access-controlled storage, referenced by path in pipeline configuration. Small reviewed synthetic fixtures and reference seeds can be appropriate in Git. Large or frequently changing binaries can inflate repository history and transfer costs, even if deleted in a later commit; clone options and compression affect the actual transfer.
 
 Generated outputs — dbt's target/ directory, compiled SQL, run artifacts, __pycache__, .pyc files, virtual environments — are rebuilt from source code. Committing them creates noise in git diffs (every run changes timestamps), wastes storage, and creates conflicts when multiple people run the same tool.
 
@@ -1286,33 +1365,33 @@ Notebook outputs — Jupyter notebook cells can embed dataframe outputs, charts,
             q: 'Q3. Describe the GitHub Flow branching strategy and why it works well for data teams.',
             a: `GitHub Flow is built around one rule: the main branch is always deployable, and every change goes through a short-lived feature branch and a pull request.
 
-The workflow has six steps. Create a branch from the latest main, giving it a descriptive name that indicates what the change is. Make small, focused commits on the branch. Push the branch and open a pull request. CI runs automatically on the PR — for a dbt project this means dbt compile to catch syntax errors and dbt test to verify data quality on changed models. Team members review the SQL logic, test coverage, and naming conventions. On approval, the branch is merged (usually squash merged for a clean main history) and the merge triggers automatic deployment.
+The workflow has six steps. Create a branch from the latest main, giving it a descriptive name that indicates what the change is. Make small, focused commits on the branch. Push the branch and open a pull request. A configured CI workflow can render SQL with dbt compile and execute models and tests against an isolated warehouse. Team members review the SQL logic, test coverage, and naming conventions. On approval, the branch is merged; deployment can be automatic or require approval.
 
 This works well for data teams for several specific reasons. Short-lived branches mean less divergence from main, fewer merge conflicts, and smaller, more reviewable PRs. The PR review step catches logic errors in SQL before they reach production — a reviewer who notices a missing COALESCE or a WHERE clause that accidentally excludes NULLs prevents a data quality incident. The CI integration with dbt test means data quality tests run automatically on every proposed change, not just manually when an engineer remembers. The always-deployable main branch means that when something breaks in production, a revert commit is a valid and immediate recovery path.
 
-The alternative, Git Flow, adds develop, release, and hotfix branches, which add complexity without proportionate benefit for data projects where there is typically no concept of a versioned release — data transformations are continuously deployed, not bundled into releases.`,
+Git Flow adds develop, release, and hotfix branches. Its extra coordination may be useful for versioned or regulated releases but unnecessary for some continuously deployed projects. Choose a strategy based on release, team and compliance needs.`,
           },
           {
             q: 'Q4. How would you set up a GitHub Actions workflow that automatically runs dbt tests on every pull request?',
             a: `A CI workflow for a dbt project lives in .github/workflows/ci.yml and is triggered by the pull_request event targeting the main branch.
 
-The workflow needs to: check out the code, install Python and the appropriate dbt adapter (dbt-snowflake, dbt-bigquery, etc.), write a dbt profiles.yml using secrets stored in GitHub (database credentials must never be hardcoded in workflow files), run dbt deps to install packages, run dbt compile to catch SQL syntax errors, and run dbt test.
+The workflow needs to: check out the code, install Python and the appropriate dbt adapter (dbt-snowflake, dbt-bigquery, etc.), configure a dbt profiles.yml using environment variables populated from secrets, and run dbt deps. dbt compile renders SQL but does not validate all SQL against the warehouse; dbt build executes selected resources and tests with suitable warehouse permissions.
 
-The most important optimisation is running only changed models and their downstream dependencies using dbt's state-based selection: dbt run --select state:modified+ --defer --state ./prod-manifest. This requires a production manifest.json artifact to be available (typically stored in S3 or as a workflow artifact from the last production run). Without this optimisation, CI runs the full dbt project on every PR, which can take 30 minutes for a large project. With it, a PR that changes one model typically runs in under 5 minutes.
+One possible optimisation is state-based selection: dbt run --select state:modified+ --defer --state ./prod-manifest. This requires a trusted earlier production manifest.json artifact (for example, stored in S3 or a workflow artifact), permissions to read deferred relations, and care about mixing environments. Runtime and test coverage depend on the project; measure the tradeoff.
 
-Secrets management in GitHub Actions is straightforward: store database credentials in the repository's Settings > Secrets and variables > Actions. Reference them in the workflow as \${{ secrets.SNOWFLAKE_PASSWORD }}. These are injected as environment variables at runtime and never appear in logs. Never write credentials directly in workflow YAML files — even if the repository is private today, it may not be in the future.
+Store database credentials in GitHub Actions secrets and pass them through environment variables rather than embedding them in workflow files or shell commands. Masking is not guaranteed to prevent all disclosures. Fork pull requests generally do not receive repository secrets; do not expose credentials to untrusted PR code. Design an explicit review process for those contributions.
 
-For CI isolation, give each PR run its own database schema: dbt_ci_\${{ github.run_id }}. This ensures multiple simultaneous PR runs do not interfere with each other. Drop the schema at the end of the workflow regardless of success or failure using if: always() on the cleanup step.`,
+For CI isolation, use a unique schema such as dbt_ci_\${{ github.run_id }}_\${{ github.run_attempt }} and confirm project macros and permissions preserve isolation. Configure an independently tested, narrowly scoped cleanup procedure and a scheduled fallback for cancelled runs; if: always() alone does not guarantee cleanup.`,
           },
           {
             q: 'Q5. A colleague accidentally committed and pushed a file containing a production database password to the main branch. What do you do?',
             a: `This is a security incident, not just a git problem. The correct response has four steps in strict priority order.
 
-Step one, and the most important: immediately revoke and rotate the compromised credential. Go to the database console right now and change the password. Assume the credential is already compromised — GitHub indexes public repositories almost immediately, and even private repositories may have been cloned by automated tools or CI systems that log their environment. Rotating the credential takes two minutes. The git remediation takes two hours. Do the two-minute thing first.
+Step one, and the most important: immediately revoke or rotate the compromised credential with the issuer, and follow the incident-response process. Assume it may have been copied — even private repositories may have been cloned by automated tools or CI systems.
 
-Step two: remove the file from git history. The standard modern tool is git filter-repo: pip install git-filter-repo, then git filter-repo --path .env --invert-paths. This rewrites the entire repository history to never have contained the file. Alternatively, BFG Repo Cleaner is faster for large repositories. After rewriting history, force push all branches: git push origin --force --all.
+Step two: assess coordinated history cleanup with repository owners. Tools such as git filter-repo and BFG can remove selected content from rewritten history, but rewrites alter commit IDs and may affect protected branches and tags. Test an approved, scoped plan in a disposable mirror and follow the host's sensitive-data-removal guidance; do not blindly force-push all refs.
 
-Step three: notify all collaborators. Everyone who has cloned the repository since the credential was committed has a copy of it in their local .git/objects directory. They must all re-clone the repository because their local history still contains the credential. Send a message to the whole team explaining what happened and what action they need to take.
+Step three: notify collaborators and coordinate cleanup of affected clones, forks, caches, artifacts, and provider-held views. Depending on the situation, collaborators may clean their copies or re-clone. A rewrite cannot guarantee all copies are erased.
 
 Step four: prevent recurrence. Add .env and any other credential-containing files to .gitignore immediately. Add a pre-commit hook using detect-secrets or gitleaks that scans staged changes for patterns matching credentials before allowing a commit. Enable GitHub's secret scanning feature in the repository settings — it automatically detects common credential patterns in pushes and notifies repository admins.`,
           },
@@ -1392,13 +1471,13 @@ Step four: prevent recurrence. Add .env and any other credential-containing file
           },
           {
             error: `dbt Cloud / GitHub Actions: dbt deps failed — Could not find a package with name 'dbt_utils' in packages.yml`,
-            cause: 'The packages.yml file specifies dbt package dependencies but the dbt_packages/ directory (where packages are installed) is gitignored and was not built before running dbt commands in CI. The workflow is missing the dbt deps step.',
-            fix: 'Add dbt deps as a step in the CI workflow before any dbt compile, run, or test commands: run: dbt deps. This installs the packages listed in packages.yml into the dbt_packages/ directory. The dbt_packages/ directory should remain gitignored (like node_modules in JavaScript) — it is always rebuilt from packages.yml. If the issue occurs locally, run dbt deps in the project directory before any other dbt commands.',
+            cause: 'The project may not declare dbt_utils, may have an incorrect package name or version, or may not have installed the declared dependencies. Inspect packages.yml or dependencies.yml and the exact error before assuming which cause applies.',
+            fix: 'Declare the required dbt_utils package and a compatible version in the project dependency file, then run dbt deps before compile, run, or test. Commit the dependency declaration and lockfile as appropriate; normally ignore the installed dbt_packages/ directory. Investigate registry or network errors separately.',
           },
           {
             error: `fatal: refusing to merge unrelated histories`,
-            cause: 'Two git repositories with entirely separate commit histories are being merged. This happens most commonly when a local repository was initialised with git init and a separate empty repository was created on GitHub, and then someone tries to merge them. Both repositories have different root commits — git sees them as unrelated projects.',
-            fix: 'If the intention is to connect an existing local repository to a new empty GitHub repository: add the remote (git remote add origin URL), then force pull with history allowance: git pull origin main --allow-unrelated-histories. Resolve any conflicts, then push normally. If this is happening unexpectedly during a regular merge, it likely means you are targeting the wrong branch or repository — double-check git remote -v and ensure you are on the correct branch before merging.',
+            cause: 'The histories being merged have no common ancestor. This can occur when a local repository and a separately initialized remote each have their own root commit; a truly empty remote has no history to merge.',
+            fix: 'Inspect git remote -v and both histories first. If the remote is empty, push the intended branch normally. If both histories are real and should be combined, agree on a merge plan and only then consider --allow-unrelated-histories, resolve conflicts, and review the result. Do not force a merge into an unexpected repository.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1450,18 +1529,18 @@ Step four: prevent recurrence. Add .env and any other credential-containing file
           <p>A reviewed git revert adds a compensating commit without erasing shared history. Add a fixture containing a refund and test the intended metric. Rebuild the affected interval using traceable source inputs and compare old/new results before publication. If a secret leaked, revoke or rotate it with the issuer; deleting a line or adding .gitignore does not invalidate the credential or remove existing history.</p>
           <p>Assessment: explain why Git LFS is storage tooling rather than an access-control policy, and why publishing a sanitized fixture is safer than copying a production export into a repository.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://git-scm.com/docs/git-revert">git revert</a> and <a href="https://git-scm.com/docs/gitignore">tracked files and gitignore</a>.</p>
+        <p>Official references: <a href="https://git-scm.com/docs/git-revert">git revert</a>, <a href="https://git-scm.com/docs/gitignore">gitignore</a>, <a href="https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository">GitHub sensitive-data removal</a>, <a href="https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets">Actions secrets</a>, <a href="https://docs.github.com/en/billing/concepts/product-billing/git-lfs">Git LFS billing</a>, <a href="https://docs.getdbt.com/reference/commands/compile">dbt compile</a>, and <a href="https://docs.getdbt.com/reference/node-selection/defer">dbt defer</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'Git has three areas: working directory (what you edit), staging area (what will be committed), and repository (committed history). git add moves changes to staging. git commit moves staged changes to history. git diff shows unstaged changes. git diff --staged shows staged changes not yet committed.',
-        'GitHub Flow is the right branching strategy for most data teams: one protected main branch, short-lived feature branches, pull requests with CI, and merge-to-main triggers deployment. Keep branches alive for days, not weeks. Merge conflicts increase exponentially with branch age.',
-        'Never commit secrets, data files, generated outputs, or notebook outputs. A .gitignore for data projects must cover .env files, profiles.yml (dbt), target/ and dbt_packages/ directories, *.csv/*.parquet data files, __pycache__, and virtual environments.',
-        'When a secret is accidentally committed: immediately rotate the credential, then use git filter-repo to rewrite history, force push, and notify all collaborators to re-clone. Rotation comes first — assume the secret is already compromised.',
-        'dbt projects are git repositories. Every model change goes through a PR with CI that runs dbt compile and dbt test. Use state:modified+ selection to run only changed models in CI — this keeps CI fast (minutes, not hours). The dbt_packages/ directory is gitignored and rebuilt by dbt deps in CI.',
-        'GitHub Actions workflows live in .github/workflows/ and are version-controlled alongside the code. Store all credentials as GitHub Secrets and reference them as \${{ secrets.NAME }}. Give each CI run an isolated schema (dbt_ci_\${{ github.run_id }}) to prevent cross-run contamination.',
-        'git revert is the production recovery tool — it adds a new commit that undoes a previous one, leaving history intact. It is always safe on shared branches and plays correctly with CI/CD. git reset rewrites history — only use it on commits that have not been pushed.',
-        'git reflog is the safety net for everything. It records every position HEAD has been in the last 90 days, including after resets and deletions. If you accidentally lose commits with reset --hard, git reflog shows you the commit hash to recover to.',
+        'GitHub Flow uses short-lived branches and pull requests; branch protection, required CI, and deployment approvals require explicit configuration. Choose a branching model suited to your release and team needs.',
+        'Keep credentials, sensitive data and generated outputs out of Git. Ignore rules do not affect already-tracked files; small reviewed synthetic fixtures and reference seeds can be appropriate exceptions.',
+        'When a secret is committed, immediately revoke or rotate it and follow the incident process. Coordinate any history cleanup and collaborator action; a rewrite cannot erase all copies.',
+        'dbt compile renders SQL; executing models and tests checks warehouse behavior. State-based CI can reduce work but requires a trusted earlier manifest and careful deferral across environments.',
+        'GitHub Actions workflows are version-controlled. Use secrets and least-privilege credentials, account for fork PR restrictions, and plan isolation and cleanup of every CI schema.',
+        'git revert preserves history but may conflict or require a merge parent; validate the result and repair persistent data separately. Coordinate before rewriting shared history.',
+        'git reflog records local reference movements subject to expiry and configuration. It can help recover some committed work, but cannot guarantee recovery of uncommitted changes or remote history.',
         'Merge conflicts are resolved by editing the conflict markers out of the file, keeping the correct version, then git add to mark resolved and git commit to complete the merge. Prevent conflicts by keeping branches short-lived and rebasing frequently: git pull --rebase origin main.',
         'A good data PR includes: what changed and why, what tests were added, how to verify the output, and downstream impact. Review checks: NULL handling, duplicate risk from JOINs, filter pushdown, test coverage on grain columns, and naming consistency.',
       ]} />

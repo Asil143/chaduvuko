@@ -191,7 +191,7 @@ export default function PythonForDEModule() {
               { num: '02', name: 'REST API calls', desc: 'A light touch on auth, pagination, and rate limits — Lesson 18 goes deep on this.' },
               { num: '03', name: 'Error handling & retries', desc: 'Distinguishing transient from permanent failures, retrying correctly.' },
               { num: '04', name: 'Structured logging', desc: 'Writing logs that are searchable, parseable, and useful at 3 AM.' },
-              { num: '05', name: 'Generators', desc: 'Chaining read → validate → transform → load with constant memory.' },
+              { num: '05', name: 'Generators', desc: 'Chaining read → validate → transform → load with bounded buffering.' },
               { num: '06', name: 'Testable code', desc: 'Writing pipeline logic that can be unit tested without a live database.' },
             ].map((item) => (
               <div key={item.num} style={{
@@ -212,9 +212,10 @@ export default function PythonForDEModule() {
         <Callout type="info">
           <strong>Prerequisites:</strong> Basic Python — you can write functions,
           use loops, work with lists and dictionaries, and understand what an
-          exception is. You do not need to be a Python expert. By the end of this
-          module you will have built, piece by piece, a pipeline that could actually
-          run in production.
+          exception is. The examples use Python 3.10+ and Pydantic v2 where noted.
+          You do not need to be a Python expert. By the end of this
+          module you will have built, piece by piece, a teaching pipeline and
+          identified the additional controls needed before production.
         </Callout>
       </section>
 
@@ -228,9 +229,9 @@ export default function PythonForDEModule() {
         <Para>
           The first thing most beginners do when they need to read a file in Python
           is load the entire thing into memory. For a 1 KB config file, that is fine.
-          For a 6 GB CSV of Saturday&rsquo;s orders across 10 stores, it crashes the
-          process — or worse, doesn&rsquo;t crash, and instead slows the whole machine to a
-          crawl as the OS starts swapping memory to disk.
+          For a 6 GB CSV of Saturday&rsquo;s orders across 10 stores, it may exhaust
+          available memory — or cause serious slowdown if the OS swaps memory to disk.
+          Actual usage depends on the data, parsing, machine, and other processes.
         </Para>
 
         <SubSubTitle>The naive read — and why it breaks on the big nights</SubSubTitle>
@@ -243,7 +244,8 @@ def load_orders_wrong(filepath: str) -> pd.DataFrame:
 
 load_orders_wrong('/data/freshcart/store_014_2026-03-21.csv')`}</CodeBox>
 
-        <Output>{`Traceback (most recent call last):
+        <Output>{`# Illustrative failure on a memory-constrained machine:
+Traceback (most recent call last):
   ...
 MemoryError: Unable to allocate 5.8 GiB for an array with shape (48_200_000,) and data type object`}</Output>
 
@@ -251,32 +253,30 @@ MemoryError: Unable to allocate 5.8 GiB for an array with shape (48_200_000,) an
           This works fine on a quiet Tuesday when the file is 50 MB. It fails the
           exact night it matters most — the Saturday before a holiday, when order
           volume (and file size) is highest and the business most needs the data on
-          time. The fix is always the same: read in chunks, process chunk by chunk,
-          and never hold more than one chunk in memory at once.
+          time. One approach is to read in chunks and process and release each chunk
+          before proceeding, while also bounding buffers in downstream stages.
         </Para>
 
-        <SubSubTitle>Chunked reading — constant memory regardless of file size</SubSubTitle>
+        <SubSubTitle>Chunked reading — controlling memory as file size grows</SubSubTitle>
 
         <CodeBox label="orders_reader.py — reads in fixed-size chunks">{`import pandas as pd
 
 def process_orders_in_chunks(filepath: str, chunk_size: int = 100_000) -> None:
     """Process a large CSV file in memory-efficient chunks."""
-    # chunksize turns read_csv into a lazy TextFileReader iterator —
-    # nothing is read from disk until you iterate over it.
-    chunk_iter = pd.read_csv(
+    # chunksize returns a TextFileReader; parsing can also read ahead.
+    with pd.read_csv(
         filepath,
         chunksize=chunk_size,
-        dtype={'order_id': 'int64', 'store_id': 'int64', 'amount': 'float64', 'status': 'string'},
+        dtype={'order_id': 'int64', 'store_id': 'int64', 'amount': 'string', 'status': 'string'},
         parse_dates=['created_at'],
         na_values=['', 'NULL', 'N/A', '-'],
-        on_bad_lines='warn',   # log malformed rows instead of crashing the whole run
-    )
-
-    rows_seen = 0
-    for i, chunk in enumerate(chunk_iter, start=1):
-        rows_seen += len(chunk)
-        print(f"chunk {i}: {len(chunk):,} rows (running total: {rows_seen:,})")
-        # ... clean, validate, write this chunk before the next one loads ...
+        on_bad_lines='error',  # do not silently skip malformed rows
+    ) as chunk_iter:
+        rows_seen = 0
+        for i, chunk in enumerate(chunk_iter, start=1):
+            rows_seen += len(chunk)
+            print(f"chunk {i}: {len(chunk):,} rows (running total: {rows_seen:,})")
+            # ... clean, validate, write this chunk before the next one loads ...
 
 process_orders_in_chunks('/data/freshcart/store_014_2026-03-21.csv')`}</CodeBox>
 
@@ -287,9 +287,11 @@ chunk 3: 100,000 rows (running total: 300,000)
 chunk 482: 40,120 rows (running total: 48,200,000)`}</Output>
 
         <Para>
-          At any point in that loop, memory usage is proportional to one 100,000-row
-          chunk — roughly 40&ndash;80 MB depending on column width — never the full 5.8 GB
-          file. The same code handles a 50 MB file and a 6 GB file identically.
+          Chunking limits the number of rows returned at once; it is not a fixed RAM
+          guarantee. Column widths, parser buffers, transformations, and retained
+          batches also matter. A 40&ndash;80 MB chunk is only an illustration; measure
+          peak memory on representative files. Amounts remain strings until a
+          decimal-aware validation step, rather than losing precision to floats.
         </Para>
 
         <SubSubTitle>Parquet — when a store&rsquo;s export is too big for CSV to be practical</SubSubTitle>
@@ -314,7 +316,7 @@ pq.write_to_dataset(
 )
 
 # Read back with COLUMN PROJECTION + PREDICATE PUSHDOWN:
-# only 'order_id' and 'amount' are read off disk, and only for store 014
+# request two output columns for store 014 on the selected date.
 dataset = ds.dataset('/data/freshcart/orders_parquet', format='parquet', partitioning='hive')
 table = dataset.to_table(
     columns=['order_id', 'amount'],
@@ -329,8 +331,16 @@ print(table.to_pandas().head())`}</CodeBox>
 3   9284754   28.00
 4   9284755  205.30
 
-# Read 2.1 MB off disk instead of the full 5.8 GB file —
-# partition pruning skipped 9 stores, column projection skipped 18 columns.`}</Output>
+# Illustrative output, not a measured benchmark. Pruning and bytes read depend
+# on the actual layout, file statistics, filter, and filesystem.`}</Output>
+
+        <Para>
+          This write example starts with an existing in-memory <code>orders_df</code>;
+          it is not a streaming CSV conversion. <code>dataset.to_table()</code> also
+          materializes the selected result. For large results, scan batches and
+          measure end-to-end memory and I/O; partition pruning and row-group skipping
+          depend on the layout and available statistics.
+        </Para>
 
         <SubSubTitle>Reading straight from cloud storage</SubSubTitle>
 
@@ -351,9 +361,11 @@ def stream_orders_from_s3(bucket: str, key: str, chunk_size: int = 100_000):
     """Stream a CSV directly from S3 without downloading it to local disk first."""
     response = s3.get_object(Bucket=bucket, Key=key)
     body = response['Body']   # a botocore StreamingBody — file-like, reads lazily
-
-    for chunk in pd.read_csv(body, chunksize=chunk_size):
-        yield chunk
+    try:
+        with pd.read_csv(body, chunksize=chunk_size) as chunks:
+            yield from chunks
+    finally:
+        body.close()         # close the generator if stopping early
 
 # Same pattern with fsspec — works across S3, ADLS, and GCS with one API:
 import pandas as pd
@@ -432,26 +444,56 @@ def fetch_refund(order_id: int) -> dict:
 
         <Output>{`>>> len(fetch_all_refunds(store_id=14))
 340
-# fetched across 2 pages of 200 + 1 page of 140 — the loop above followed
+# fetched across 1 page of 200 + 1 page of 140 — the loop above followed
 # next_cursor automatically until the API returned None`}</Output>
 
         <SubSubTitle>Respecting rate limits</SubSubTitle>
 
         <CodeBox label="refunds_api.py — backing off when the API says slow down">{`import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+def retry_after_seconds(value: str | None, fallback: float) -> float:
+    if value is None:
+        return fallback
+    if value.isascii() and value.isdigit():
+        return float(value)
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:
+            raise ValueError("Retry-After date must include a timezone")
+        return max(0.0, (date - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid Retry-After header") from exc
 
 def fetch_refund_with_retry(order_id: int, max_attempts: int = 4) -> dict:
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least one")
     for attempt in range(1, max_attempts + 1):
         resp = requests.get(f'https://payments.freshcart.internal/v1/refunds/{order_id}',
                              headers={'Authorization': f'Bearer {os.environ["PAYMENTS_API_TOKEN"]}'},
                              timeout=15)
         if resp.status_code == 429:
-            wait = int(resp.headers.get('Retry-After', 2 ** attempt))
+            if attempt == max_attempts:
+                resp.raise_for_status()
+            wait = retry_after_seconds(resp.headers.get('Retry-After'), 2 ** attempt)
+            resp.close()
             time.sleep(wait)
             continue
         resp.raise_for_status()
         return resp.json()
 
-    raise RuntimeError(f"Gave up fetching refund {order_id} after {max_attempts} attempts")`}</CodeBox>
+    raise RuntimeError("unreachable")`}</CodeBox>
+
+        <Para>
+          This example retries only HTTP 429; a timeout still propagates. The server
+          may supply seconds or an HTTP date in <code>Retry-After</code>. Set an
+          operational time budget: if a required wait exceeds it, fail or reschedule
+          rather than retrying sooner than requested. Cursor pagination needs a
+          source-specific stability contract, repeated-cursor detection, and durable
+          checkpoints to make a completeness claim; the list example retains all
+          pages in memory and is intended for a small result.
+        </Para>
 
         <Callout type="tip">
           Everything above is the minimum viable version. Lesson 18 builds a real
@@ -479,10 +521,12 @@ def fetch_refund_with_retry(order_id: int, max_attempts: int = 4) -> dict:
 
         <SubSubTitle>Transient vs permanent — the classification that matters</SubSubTitle>
 
-        <CodeBox label="errors.py — deciding what's worth retrying">{`# Transient: the same request will probably succeed if you just try again
-TRANSIENT_ERRORS = {
-    'ConnectionError', 'Timeout', 'ChunkedEncodingError',
-}
+        <CodeBox label="errors.py — deciding what's worth retrying">{`import requests
+
+# These failures may be transient; retry only safe, idempotent operations.
+TRANSIENT_ERRORS = (requests.exceptions.ConnectionError,
+                    requests.exceptions.Timeout,
+                    requests.exceptions.ChunkedEncodingError)
 TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 
 # Permanent: retrying the identical request produces the identical failure
@@ -493,7 +537,7 @@ def is_retryable(exc: Exception | None, status_code: int | None) -> bool:
         return False
     if status_code in TRANSIENT_STATUS_CODES:
         return True
-    return type(exc).__name__ in TRANSIENT_ERRORS`}</CodeBox>
+    return isinstance(exc, TRANSIENT_ERRORS)`}</CodeBox>
 
         <Output>{`>>> is_retryable(None, 401)     # bad token — retrying changes nothing
 False
@@ -514,24 +558,39 @@ True`}</Output>
 import random
 import functools
 import logging
+import os
+import requests
 
 logger = logging.getLogger('freshcart_pipeline')
 
 def with_retry(max_attempts: int = 5, base_delay: float = 1.0, max_delay: float = 60.0):
+    if max_attempts < 1 or base_delay < 0 or max_delay < 0:
+        raise ValueError("invalid retry configuration")
     def decorator(func):
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             for attempt in range(1, max_attempts + 1):
                 try:
                     return func(*args, **kwargs)
-                except Exception as e:
-                    if attempt == max_attempts:
-                        logger.error("Giving up after %d attempts: %s", max_attempts, e)
+                except requests.exceptions.RequestException as e:
+                    response = e.response
+                    status = response.status_code if response is not None else None
+                    if not is_retryable(e, status):
                         raise
-                    delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
-                    delay += random.uniform(0, delay * 0.25)   # jitter: up to +25%
-                    logger.warning("Attempt %d/%d failed (%s), retrying in %.1fs",
-                                   attempt, max_attempts, e, delay)
+                    if attempt == max_attempts:
+                        logger.error("Giving up after %d attempts; status=%s", max_attempts, status)
+                        raise
+                    ceiling = min(base_delay * (2 ** (attempt - 1)), max_delay)
+                    delay = random.uniform(0, ceiling)  # full jitter, capped
+                    if response is not None and status in (429, 503):
+                        required = retry_after_seconds(response.headers.get('Retry-After'), 0)
+                        if required > max_delay:
+                            raise  # reschedule instead of retrying before the server allows
+                        delay = max(delay, required)
+                    logger.warning("Attempt %d/%d failed; status=%s; retrying in %.1fs",
+                                   attempt, max_attempts, status, delay)
+                    if response is not None:
+                        response.close()
                     time.sleep(delay)
         return wrapper
     return decorator
@@ -539,21 +598,35 @@ def with_retry(max_attempts: int = 5, base_delay: float = 1.0, max_delay: float 
 
 @with_retry(max_attempts=4)
 def fetch_refund(order_id: int) -> dict:
-    resp = requests.get(f'https://payments.freshcart.internal/v1/refunds/{order_id}', timeout=15)
+    resp = requests.get(
+        f'https://payments.freshcart.internal/v1/refunds/{order_id}',
+        headers={'Authorization': f'Bearer {os.environ["PAYMENTS_API_TOKEN"]}'},
+        timeout=15,
+    )
     resp.raise_for_status()
     return resp.json()`}</CodeBox>
 
-        <Output>{`WARNING attempt 1/4 failed (HTTPError 503), retrying in 1.2s
-WARNING attempt 2/4 failed (HTTPError 503), retrying in 2.3s
-INFO    refund 9284751 fetched successfully on attempt 3`}</Output>
+        <Output>{`WARNING Attempt 1/4 failed; status=503; retrying in 0.8s
+WARNING Attempt 2/4 failed; status=503; retrying in 1.4s
+# Illustrative delays; full jitter chooses a new value for each retry.`}</Output>
+
+        <Para>
+          This decorator uses <code>is_retryable</code> and <code>retry_after_seconds</code>{' '}
+          from the preceding examples. It is for an idempotent HTTP GET, not a
+          blanket retry wrapper for writes. A 503 or connection failure is only
+          potentially transient; an authentication error, validation error, or
+          programming error propagates immediately. Respect a server&rsquo;s requested
+          delay or fail the run when the wait exceeds the local budget.
+        </Para>
 
         <SubSubTitle>Dead letter queue — what happens after the last retry</SubSubTitle>
 
         <Para>
-          A record that still fails after every retry cannot be allowed to crash the
-          whole pipeline — 9 stores&rsquo; worth of good data shouldn&rsquo;t be lost because
-          one store&rsquo;s file has one bad row. Instead, write the failed record and the
-          reason it failed to a dead letter queue, and keep going.
+          A known invalid record can be quarantined so that other valid records can
+          still be processed, if the data contract permits partial processing.
+          Whether the overall run succeeds, fails, or is marked partial is a separate
+          explicit policy. A storage outage, programming bug, or failed quarantine
+          write must not be treated as an ordinary bad row.
         </Para>
 
         <CodeBox label="dlq.py — a minimal dead letter queue">{`import json
@@ -568,26 +641,36 @@ class DeadLetterQueue:
     def write(self, record: dict, error: Exception) -> None:
         entry = {
             'ts': datetime.now(timezone.utc).isoformat(),
-            'error': str(error),
             'error_type': type(error).__name__,
-            'record': record,
+            # Keep raw records and exception messages out of this minimal log.
+            # Add an approved, non-sensitive source reference where available.
         }
-        with open(self.path, 'a') as f:
+        with open(self.path, 'a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\\n')   # NDJSON — one failure per line
 
-dlq = DeadLetterQueue('/data/dlq/freshcart_orders.ndjson')
+def process_with_quarantine(orders, process_order):
+    dlq = DeadLetterQueue('/data/dlq/freshcart_orders.ndjson')
+    for order in orders:
+        try:
+            process_order(order)
+        except ValueError as e:   # expected record validation failure only
+            dlq.write(order, e)
+            continue   # the rest of the batch still gets processed`}</CodeBox>
 
-for order in orders:
-    try:
-        process_order(order)
-    except Exception as e:
-        dlq.write(order, e)
-        continue   # the rest of the batch still gets processed`}</CodeBox>
+        <Para>
+          This local file is a teaching example, not a durable multi-worker queue:
+          access control, encryption, retention, concurrent writes, monitoring,
+          replay, and storage durability require a deliberate design. Store only
+          approved identifiers and sanitized error details; this minimal entry alone
+          is not sufficient to replay a record. If the DLQ write fails, let the
+          failure stop the pipeline. Track rejected counts and reconcile them.
+        </Para>
 
         <TryThis>
-          Write a function that always raises <code>ValueError</code> and wrap it
-          with <code>@with_retry(max_attempts=3)</code>. Watch the delays it prints —
-          then change <code>base_delay</code> and see how the wait times scale.
+          Wrap a function that raises <code>requests.exceptions.Timeout</code> with{' '}
+          <code>@with_retry(max_attempts=3)</code>. Observe the logged, randomized
+          delays; then raise <code>ValueError</code> instead and verify that it
+          propagates immediately without a retry.
         </TryThis>
       </section>
 
@@ -599,11 +682,10 @@ for order in orders:
         <SectionTitle>Structured Logging — Writing Logs You Can Actually Search at 3 AM</SectionTitle>
 
         <Para>
-          <code>print()</code> statements disappear the moment the terminal closes.
-          When FreshCart&rsquo;s nightly pipeline runs unattended on a schedule, the only
-          record of what happened is whatever got logged — and a wall of unstructured
-          text is nearly useless when you&rsquo;re trying to find one failed store among
-          forty at 3 AM.
+          A scheduler may capture standard output, including <code>print()</code>,
+          but retention and search depend on its configuration. Structured logging
+          gives FreshCart&rsquo;s unattended nightly job consistent levels and context
+          that can make finding one failed store among forty much easier.
         </Para>
 
         <SubSubTitle>Structured JSON logging — one setup, used everywhere</SubSubTitle>
@@ -630,23 +712,23 @@ def setup_pipeline_logging(run_id: str) -> logging.Logger:
     logger = logging.getLogger('freshcart_pipeline')
     logger.setLevel(logging.INFO)
 
+    # Replace only the handler installed by this setup on a previous call.
+    for existing in logger.handlers[:]:
+        if getattr(existing, '_freshcart_handler', False):
+            logger.removeHandler(existing)
+            existing.close()
     handler = logging.StreamHandler()
+    handler._freshcart_handler = True
     handler.setFormatter(StructuredFormatter())
+    handler.addFilter(lambda record: setattr(record, 'run_id', run_id) or True)
     logger.addHandler(handler)
-
-    # Bind run_id onto every record automatically
-    old_factory = logging.getLogRecordFactory()
-    def factory(*args, **kwargs):
-        record = old_factory(*args, **kwargs)
-        record.run_id = run_id
-        return record
-    logging.setLogRecordFactory(factory)
-
+    logger.propagate = False
     return logger
 
-RUN_ID = str(uuid.uuid4())
-logger = setup_pipeline_logging(RUN_ID)
-logger.info("Pipeline started")`}</CodeBox>
+if __name__ == '__main__':
+    RUN_ID = str(uuid.uuid4())
+    logger = setup_pipeline_logging(RUN_ID)
+    logger.info("Pipeline started")`}</CodeBox>
 
         <Output>{`{"ts": "2026-08-22T03:00:04.112Z", "level": "INFO", "logger": "freshcart_pipeline", "msg": "Pipeline started", "run_id": "a1f9-..."}
 {"ts": "2026-08-22T03:00:06.884Z", "level": "INFO", "logger": "freshcart_pipeline", "msg": "store_014: 48,200,000 rows read", "run_id": "a1f9-..."}
@@ -655,8 +737,9 @@ logger.info("Pipeline started")`}</CodeBox>
         <Para>
           Every line is now one JSON object — filterable by <code>run_id</code> in
           any log platform, greppable with <code>jq</code> on the command line, and
-          alertable on (page someone whenever <code>level == "ERROR"</code> appears).
-          A wall of plain text can&rsquo;t do any of that.
+          alertable on when the log collection system is configured accordingly.
+          Plain text can also be searched, but consistent fields reduce parsing work.
+          Exception traces and messages must be sanitized before being sent to logs.
         </Para>
 
         <SubSubTitle>What to log at each level</SubSubTitle>
@@ -692,14 +775,15 @@ logger.info("Pipeline started")`}</CodeBox>
       {/* ── Part 06 — Generators ─────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 06 — Generators" />
-        <SectionTitle>Generators — Chaining the Whole Pipeline With Constant Memory</SectionTitle>
+        <SectionTitle>Generators — Chaining the Whole Pipeline With Bounded Buffers</SectionTitle>
 
         <Para>
           Part 02 solved memory for reading one file. But a real pipeline is read
           &rarr; validate &rarr; transform &rarr; write, and if any one of those steps
           builds a full list before passing it to the next, you&rsquo;re back to holding
           the entire file in memory — just one step later than before. Generators
-          fix this for the whole chain, not just the read.
+          can avoid materializing each entire stage, provided sources, transformations,
+          sinks, and any batches also use bounded buffers.
         </Para>
 
         <SubSubTitle>List vs generator — the memory difference, made visible</SubSubTitle>
@@ -723,30 +807,39 @@ print(f"generator: {sys.getsizeof(big_gen):,} bytes")`}</CodeBox>
 generator: 200 bytes`}</Output>
 
         <Para>
-          The generator is 200 bytes regardless of whether <code>n</code> is a
-          thousand or a billion — it holds only its current position, not the data.
-          The list holds every item, all at once, for as long as it exists.
+          The values shown are illustrative and vary by Python version and platform.
+          <code>sys.getsizeof</code> measures the shallow object only: the list figure
+          excludes its dictionaries and their contents. A generator retains its
+          frame, local variables, and references, so its total retained memory depends
+          on what those refer to. The list retains every generated item.
         </Para>
 
         <SubSubTitle>Chaining generators into one lazy pipeline</SubSubTitle>
 
-        <CodeBox label="pipeline_chain.py — each stage pulls one record at a time from the last">{`def read_ndjson(filepath: str):
-    with open(filepath) as f:
+        <CodeBox label="pipeline_chain.py — each stage pulls one record at a time from the last">{`import json
+from decimal import Decimal
+
+# dlq, logger, and write_batch_to_warehouse are supplied by the application.
+VALID_STATUSES = {'placed', 'confirmed', 'delivered', 'cancelled'}
+
+def read_ndjson(filepath: str):
+    with open(filepath, encoding='utf-8') as f:
         for line in f:
             yield json.loads(line)
 
 def validate_orders(records):
     for r in records:
-        if r.get('amount', 0) > 0 and r.get('status') in VALID_STATUSES:
+        if (isinstance(r.get('amount'), str) and isinstance(r.get('status'), str) and
+                r['status'].strip().lower() in VALID_STATUSES):
             yield r
         else:
             dlq.write(r, ValueError('failed validation'))
 
 def transform_orders(records):
     for r in records:
-        r['amount'] = round(float(r['amount']), 2)
-        r['status'] = r['status'].strip().lower()
-        yield r
+        # This abbreviated stage expects a valid decimal string from its source.
+        yield {**r, 'amount': Decimal(r['amount']),
+               'status': r['status'].strip().lower()}
 
 def batch_records(records, batch_size: int = 5_000):
     batch = []
@@ -769,15 +862,17 @@ def run_pipeline(filepath: str):
         <Output>{`INFO Batch written: 5000 rows
 INFO Batch written: 5000 rows
 INFO Batch written: 3120 rows
-# at no point did the process hold more than one 5,000-row batch in memory —
-# not the raw file, not the validated set, not the transformed set`}</Output>
+# Illustrative output; the current batch, reader buffers and sink allocations
+# all contribute to peak memory.`}</Output>
 
         <Para>
           Nothing runs until <code>write_batch_to_warehouse</code> actually pulls a
           batch — at that point, one record flows through <code>read_ndjson</code>{' '}
           &rarr; <code>validate_orders</code> &rarr; <code>transform_orders</code> &rarr;
           into the current batch, then the next record does the same. The chain is
-          lazy end to end.
+          lazy until the sink consumes it. This simplified validator only checks the
+          amount&rsquo;s type; invalid decimal strings still fail the run. A complete
+          record contract should validate value, precision, and status before loading.
         </Para>
 
         <SubSubTitle>Generator expressions — the same idea, inline</SubSubTitle>
@@ -849,16 +944,17 @@ config = Config()   # raises immediately if a required field is missing`}</CodeB
 
         <Output>{`pydantic_core._pydantic_core.ValidationError: 1 validation error for Config
 db_url
-  field required (type=value_error.missing)
+          Field required [type=missing, ...]
 # fails in the first line of the script, with the exact missing field named —
 # not three functions deep at 3 AM`}</Output>
 
         <SubSubTitle>Secrets managers — one step further for production</SubSubTitle>
 
         <Para>
-          Environment variables are a good default, but they still mean the secret
-          is sitting in plaintext somewhere (a <code>.env</code> file, a CI
-          variable). Cloud secret managers store it encrypted and log every access:
+          Environment variables are a useful mechanism, but secrets may be exposed
+          through process configuration or an unprotected <code>.env</code> file.
+          Cloud secret managers support encryption and access auditing; actual audit
+          coverage depends on the provider and configuration:
         </Para>
 
         <CodeBox label="secrets.py — AWS Secrets Manager and Azure Key Vault">{`import boto3
@@ -919,17 +1015,24 @@ def get_secret_azure(vault_url: str, secret_name: str) -> str:
 def load_orders_from_csv(filepath: str) -> pd.DataFrame:      # I/O only
     return pd.read_csv(filepath)
 
-def write_orders_to_db(df: pd.DataFrame, conn) -> None:       # I/O only
-    df.to_sql('silver_orders', conn, if_exists='append', index=False)
+def write_orders_to_db(df: pd.DataFrame, engine) -> None:     # I/O only
+    df.to_sql('silver_orders', engine, if_exists='append', index=False)
 
-def run_orders_pipeline(filepath: str, conn) -> None:          # orchestration only
+def run_orders_pipeline(filepath: str, engine) -> None:        # orchestration only
     raw   = load_orders_from_csv(filepath)
     clean = clean_orders(raw)      # the one line that matters, and it's testable
-    write_orders_to_db(clean, conn)`}</CodeBox>
+    write_orders_to_db(clean, engine)`}</CodeBox>
+
+        <Para>
+          The database wrapper expects a configured SQLAlchemy engine for PostgreSQL.
+          Appending alone is not replay-safe; select explicit transaction and
+          idempotency semantics for the destination.
+        </Para>
 
         <SubSubTitle>Unit tests — no database, no file, just Python</SubSubTitle>
 
         <CodeBox label="test_orders_clean.py">{`import pandas as pd
+from orders_clean import clean_orders
 
 def test_clean_orders_removes_negative_amounts():
     input_df = pd.DataFrame({
@@ -958,9 +1061,11 @@ test_orders_clean.py::test_clean_orders_removes_invalid_status PASSED
         <CodeBox label="test_refunds_api.py — mocking requests.get">{`import pytest
 import requests
 from unittest.mock import patch, MagicMock
+from refunds_api import fetch_refund
 
 @patch('requests.get')
-def test_fetch_refund_success(mock_get):
+def test_fetch_refund_success(mock_get, monkeypatch):
+    monkeypatch.setenv('PAYMENTS_API_TOKEN', 'test-token')
     mock_response = MagicMock()
     mock_response.json.return_value = {'order_id': 9284751, 'refunded': False}
     mock_get.return_value = mock_response
@@ -971,7 +1076,8 @@ def test_fetch_refund_success(mock_get):
     mock_get.assert_called_once()
 
 @patch('requests.get')
-def test_fetch_refund_handles_timeout(mock_get):
+def test_fetch_refund_handles_timeout(mock_get, monkeypatch):
+    monkeypatch.setenv('PAYMENTS_API_TOKEN', 'test-token')
     mock_get.side_effect = requests.exceptions.Timeout("Connection timed out")
     with pytest.raises(requests.exceptions.Timeout):
         fetch_refund(9284751)`}</CodeBox>
@@ -1011,7 +1117,7 @@ def fetch_page(cursor: str | None, start_date: str) -> tuple[list[dict], str | N
 
         <SubSubTitle>Pydantic — validated models that reject bad data on the way in</SubSubTitle>
 
-        <CodeBox label="models.py — an Order model that coerces and validates real-world input">{`from decimal import Decimal
+        <CodeBox label="models.py — Pydantic v2 Order model with validation">{`from decimal import Decimal, InvalidOperation
 from datetime import datetime
 from enum import Enum
 from pydantic import BaseModel, field_validator, Field
@@ -1028,29 +1134,43 @@ class Order(BaseModel):
     created_at: datetime
 
     @field_validator('amount', mode='before')
+    @classmethod
     def coerce_amount(cls, v):
         if isinstance(v, str):
             v = v.replace('$', '').replace(',', '').strip()
-        return Decimal(str(v))`}</CodeBox>
+        try:
+            return Decimal(str(v))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError('invalid amount') from exc`}</CodeBox>
 
         <Output>{`>>> Order(order_id=9284751, store_id=14, amount='$380.00',
 ...       status='delivered', created_at='2026-03-21T20:14:32-04:00')
 Order(order_id=9284751, store_id=14, amount=Decimal('380.00'),
       status=<OrderStatus.DELIVERED: 'delivered'>, created_at=datetime(...))
 
->>> Order(order_id=-5, store_id=14, amount='380.00', status='delivered', created_at='2026-03-21')
-pydantic.error_wrappers.ValidationError: 1 validation error for Order
+>>> Order(order_id=-5, store_id=14, amount='380.00', status='delivered', created_at='2026-03-21T00:00:00Z')
+pydantic_core.ValidationError: 1 validation error for Order
 order_id
-  ensure this value is greater than 0 (type=value_error.number.not_gt)`}</Output>
+  Input should be greater than 0 [type=greater_than, ...]`}</Output>
 
-        <CodeBox label="models.py — validating a whole batch, splitting valid from failed">{`def parse_orders(raw_records: list[dict]) -> tuple[list[Order], list[dict]]:
+        <CodeBox label="models.py — validating a whole batch, splitting valid from failed">{`from pydantic import ValidationError
+
+def parse_orders(raw_records: list[dict]) -> tuple[list[Order], list[dict]]:
     valid, failed = [], []
     for raw in raw_records:
         try:
             valid.append(Order(**raw))
-        except ValueError as e:
+        except ValidationError as e:
             failed.append({'record': raw, 'error': str(e)})
     return valid, failed`}</CodeBox>
+
+        <Para>
+          These examples use Pydantic v2 and the separate <code>pydantic-settings</code>{' '}
+          package. Default validation may coerce inputs; use strict fields when the
+          source contract requires exact types. The currency cleanup assumes a known
+          dollar-formatted source and is not a general international money parser.
+          Do not log or persist the raw failed list without appropriate privacy controls.
+        </Para>
       </section>
 
       <Divider />
@@ -1063,7 +1183,7 @@ order_id
         {[
           {
             wrong: '"pd.read_csv() is always the right way to read a CSV in a pipeline"',
-            right: 'It is the right default for small-to-medium files, but without chunksize it loads the entire file into memory — the exact bug that opened Part 02. For files that consistently exceed a few hundred MB, chunked reads or a columnar format like Parquet are the correct starting point, not an optimisation to add later.',
+            right: 'Without chunksize, pandas normally materializes the full result in memory. Whether that fits depends on the available RAM, data types, and downstream work, not a universal file-size threshold. Measure a representative input, and consider chunking or a columnar format when needed.',
           },
           {
             wrong: '"More retries always means a more reliable pipeline"',
@@ -1071,7 +1191,7 @@ order_id
           },
           {
             wrong: '"print() debugging is fine because I’ll delete it before deploying"',
-            right: 'The print statements that matter are usually the ones left in deliberately — and a scheduled pipeline running unattended at 3 AM has no terminal for print() to write to. If it isn’t going through a logger, it doesn’t exist when you actually need it.',
+            right: 'A scheduler can capture standard output, including print(), but that depends on its configuration. Structured logging adds consistent severity and context; configure collection and retention and verify they actually work.',
           },
           {
             wrong: '"Type hints enforce types at runtime, the same way a compiled language would"',
@@ -1109,11 +1229,12 @@ order_id
         <SectionTitle>Assembling the Complete FreshCart Nightly Orders Pipeline</SectionTitle>
 
         <Para>
-          Every part of this lesson built one piece. Here is what it looks like
-          assembled into the pipeline that actually runs at 2 AM against all 10
-          stores — config and logging from Parts 05 and 07, the chunked reader from
-          Part 02, the generator chain from Part 06, validation from Part 09, and
-          retry-protected DLQ handling from Part 04.
+          Every part of this lesson built one piece. Here is an illustrative
+          assembly for FreshCart&rsquo;s 10 stores — config and logging from Parts 05
+          and 07, the chunked reader from Part 02, the generator chain from Part 06,
+          validation from Part 09, and DLQ handling from Part 04. FreshCart, its
+          paths, endpoint, output and counts are fictional, not live company data.
+          This is a teaching starting point, not a deployed or production-ready system.
         </Para>
 
         <div style={{
@@ -1130,16 +1251,24 @@ order_id
             Step 1 of 4 — config and logging
           </div>
 
-          <CodeBox label="freshcart_pipeline.py — setup">{`import os, time, glob, uuid, logging
+          <CodeBox label="freshcart_pipeline.py — setup">{`import glob, time, uuid
+from contextlib import closing
+import pandas as pd
 import psycopg2
+from psycopg2.extras import execute_values
+from pydantic import Field, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Import these from the earlier examples, saved as modules:
+from logging_setup import setup_pipeline_logging
+from dlq import DeadLetterQueue
+from models import Order
 
 class Config(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env')
 
     db_url:      str
-    batch_size:  int = 5_000
-    max_retries: int = 5
+    batch_size:  int = Field(default=5_000, gt=0)
     dlq_path:    str = '/data/dlq/freshcart_orders.ndjson'
 
 config = Config()          # fails loudly here if anything required is missing
@@ -1157,18 +1286,24 @@ logger = setup_pipeline_logging(RUN_ID)   # from Part 05`}</CodeBox>
           </div>
 
           <CodeBox label="freshcart_pipeline.py — the lazy chain from Part 06, validating with Part 09's model">{`dlq = DeadLetterQueue(config.dlq_path)   # from Part 04
+counts = {'read': 0, 'rejected': 0}
 
 def read_store_export(filepath: str):
-    for chunk in pd.read_csv(filepath, chunksize=100_000):
-        for record in chunk.to_dict('records'):
-            yield record
+    # Preserve decimal text; do not infer a binary float before validation.
+    with pd.read_csv(filepath, chunksize=100_000, dtype=str,
+                     keep_default_na=False, on_bad_lines='error') as chunks:
+        for chunk in chunks:
+            for record in chunk.to_dict('records'):
+                counts['read'] += 1
+                yield record
 
 def validate_and_parse(records):
     for r in records:
         try:
             yield Order(**r)     # Pydantic model from Part 09
-        except ValueError as e:
-            dlq.write(r, e)`}</CodeBox>
+        except ValidationError as e:
+            dlq.write(r, e)     # if quarantine fails, the whole run fails
+            counts['rejected'] += 1`}</CodeBox>
 
           <div style={{
             fontSize: 11, fontWeight: 700, color: 'var(--accent)',
@@ -1177,18 +1312,19 @@ def validate_and_parse(records):
             display: 'inline-block', margin: '28px 0 20px', letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Step 3 of 4 — batching and load, protected by retry
+            Step 3 of 4 — batching and transactional load
           </div>
 
-          <CodeBox label="freshcart_pipeline.py — batch + load with the retry decorator from Part 04">{`@with_retry(max_attempts=config.max_retries)
-def write_batch(batch: list[Order], conn) -> None:
-    rows = [(o.order_id, o.store_id, float(o.amount), o.status.value, o.created_at) for o in batch]
-    with conn.cursor() as cur:
-        execute_values(cur, """
-            INSERT INTO silver.orders (order_id, store_id, amount, status, created_at)
-            VALUES %s ON CONFLICT (order_id) DO UPDATE SET status = EXCLUDED.status
-        """, rows)
-    conn.commit()
+          <CodeBox label="freshcart_pipeline.py — batch + transactional load">{`def write_batch(batch: list[Order], conn) -> None:
+    rows = [(o.order_id, o.store_id, o.amount, o.status.value, o.created_at) for o in batch]
+    with conn:                  # commit on success; rollback on exception
+        with conn.cursor() as cur:
+            execute_values(cur, """
+                INSERT INTO silver.orders (order_id, store_id, amount, status, created_at)
+                VALUES %s ON CONFLICT (order_id) DO UPDATE SET
+                    store_id = EXCLUDED.store_id, amount = EXCLUDED.amount,
+                    status = EXCLUDED.status, created_at = EXCLUDED.created_at
+            """, rows)
 
 def batch_and_load(orders, conn) -> int:
     batch, loaded = [], 0
@@ -1215,11 +1351,14 @@ def batch_and_load(orders, conn) -> int:
           </div>
 
           <CodeBox label="freshcart_pipeline.py — entry point">{`def run(store_files: list[str]) -> None:
-    logger.info("Pipeline started for %d stores", len(store_files))
+    if not store_files:
+        raise ValueError("No store exports found")
+    counts.update(read=0, rejected=0)
+    logger.info("Pipeline started for %d store files", len(store_files))
     start = time.monotonic()
     total_loaded = 0
 
-    with psycopg2.connect(config.db_url) as conn:
+    with closing(psycopg2.connect(config.db_url)) as conn:
         for filepath in store_files:
             raw     = read_store_export(filepath)
             valid   = validate_and_parse(raw)
@@ -1228,17 +1367,40 @@ def batch_and_load(orders, conn) -> int:
             logger.info("%s: %d rows loaded", filepath, loaded)
 
     duration = time.monotonic() - start
-    logger.info("Pipeline complete | total_loaded=%d duration=%.1fs", total_loaded, duration)
+    logger.info("Pipeline processed | read=%d loaded=%d rejected=%d duration=%.1fs",
+                counts['read'], total_loaded, counts['rejected'], duration)
+    if counts['read'] != total_loaded + counts['rejected']:
+        raise RuntimeError("Record counts do not reconcile")
+    if counts['rejected']:
+        raise RuntimeError("Run incomplete: rejected records require review")
 
 if __name__ == '__main__':
     run(store_files=glob.glob('/data/freshcart/store_*.csv'))`}</CodeBox>
 
-          <Output>{`{"level": "INFO", "msg": "Pipeline started for 10 stores", "run_id": "a1f9-..."}
-{"level": "INFO", "msg": "/data/freshcart/store_001.csv: 812,400 rows loaded"}
-{"level": "WARNING", "msg": "store_027: 12 rows sent to DLQ (invalid status)"}
+          <Output>{`# Illustrative run with a rejected record:
+{"level": "INFO", "msg": "Pipeline started for 10 store files", "run_id": "a1f9-..."}
 ...
-{"level": "INFO", "msg": "Pipeline complete | total_loaded=31,840,220 duration=642.8s"}`}</Output>
+{"level": "INFO", "msg": "Pipeline processed | read=101 loaded=100 rejected=1 duration=1.2s", "run_id": "a1f9-..."}
+RuntimeError: Run incomplete: rejected records require review`}</Output>
         </div>
+        <Para>
+          The database must already contain <code>silver.orders</code>, an exact
+          numeric amount column, and a unique constraint on <code>order_id</code>.
+          These examples assume a stable globally unique ID and an authoritative,
+          consistently ordered source; concurrent or stale updates require version
+          checks. Duplicate IDs in a single insert page can fail. The upsert makes
+          replay of identical rows converge under those assumptions, but it does not
+          make triggers, downstream effects, or the whole run exactly once.
+        </Para>
+        <Para>
+          Each batch is independently committed; a later failure does not undo
+          earlier batches. The code deliberately does not retry database writes: a
+          lost connection near commit can have an unknown outcome. Reconnect and
+          reconcile or safely replay under an explicit idempotency contract before
+          retrying. Durable checkpoints, file discovery and completeness checks,
+          protected replayable quarantine, monitoring, schema migrations, and
+          concurrency control must be designed and tested for a real deployment.
+        </Para>
       </section>
 
       <Divider />
@@ -1255,11 +1417,11 @@ if __name__ == '__main__':
 
 Pandas provides a chunksize parameter to read_csv that returns a TextFileReader iterator. When you iterate over it, each iteration yields a DataFrame containing at most chunk_size rows — the file is read lazily, page by page, rather than all at once. The memory usage at any point is proportional to one chunk, not the total file size.
 
-For a 50 GB file, I would set chunk_size to around 100,000 rows, which typically consumes 50–200 MB of RAM per chunk depending on the data width. Within each chunk, I apply transformations and write the results to the destination (database or Parquet file) before loading the next chunk. At the end, only one chunk is in memory.
+For a 50 GB file, I might start measuring with a chunk_size of 100,000 rows. A 50–200 MB chunk is illustrative, not guaranteed: width, parsing, transformations, and buffers affect peak memory. Within each chunk, I apply transformations and write the results to the destination before loading the next chunk, without accumulating previous chunks.
 
-For even more memory efficiency, I would convert the CSV to Parquet first using PyArrow's CSV-to-Parquet conversion which streams through the file in a single pass, then read the Parquet file using PyArrow's dataset API which supports columnar projection (read only the columns needed) and predicate pushdown (skip row groups that do not match filters).
+For repeated reads, I would consider a bounded-memory CSV-to-Parquet conversion, then use PyArrow's dataset API for columnar projection and predicate pushdown. The conversion itself needs streaming APIs and bounded writes; materializing the entire dataset first would defeat the objective. Actual pruning depends on the layout and statistics.
 
-The deeper principle is the generator pattern: rather than building a complete in-memory collection and then processing it, use lazy iterators that produce one item at a time. Every stage of the pipeline — read, validate, transform, write — passes one record or one batch at a time, keeping memory usage constant regardless of input file size.`,
+The deeper principle is the generator pattern: rather than building a complete in-memory collection and then processing it, use lazy iterators that produce one item at a time. Bound every stage's buffers and account for unusually large individual records, parser allocations, and sink behavior; generators alone do not guarantee constant memory.`,
           },
           {
             q: 'Q2. What is exponential backoff with jitter and why does data engineering use it for retries?',
@@ -1295,15 +1457,15 @@ ERROR indicates a failure that requires attention. The pipeline may have continu
           },
           {
             q: 'Q5. How would you handle an API that returns a different number of records on the same request when retried? How do you ensure your data is complete?',
-            a: `This behaviour — different record counts on the same request — indicates the API is returning real-time data or has eventual consistency. There are two common causes: the API is returning live data that changes between requests, so new records were added between the first and second call; or the API has a bug where its pagination is not stable.
+            a: `            Different counts may reflect changing live data, eventual consistency, unstable pagination, filtering, incomplete responses, or another source-specific condition. Investigate the API contract rather than assuming a single cause.
 
 For a data ingestion pipeline, this means a simple "retry if count does not match" strategy will never terminate on a live API. Instead, I would use a different approach based on the nature of the data.
 
-If the data is append-only and time-bounded — like FreshCart's refund events — I would use a fixed time window for each pipeline run. Request all records where created_at is between 00:00:00 and 23:59:59 for yesterday UTC. This window is fixed — even if the API returns slightly different counts across retries due to in-progress transactions, the window closes at midnight and the count stabilises. I would run the pipeline with a small delay (6–12 hours) after the day ends to allow all in-progress transactions to settle.
+If the source contract supports it, use a fixed half-open UTC window [start, next-day start), avoiding gaps in sub-second timestamps. A window closing does not guarantee late or eventually consistent records have arrived. Choose a delay and overlapping reprocessing window from observed lateness and the provider's guarantees, and monitor for later arrivals.
 
-If the API supports cursor-based pagination, I would rely on the cursor position rather than total record counts. Each page is fetched until no more cursors are returned. If a retry starts from a saved cursor, it continues from that position, not from the beginning — avoiding both missing data and duplicates.
+If the API supports cursor-based pagination, check whether cursors provide snapshot consistency, expire, or permit resume. Fetch until no cursor remains, detect repeated cursors, and checkpoint only after the corresponding data is durably written. A cursor alone does not guarantee completeness or eliminate duplicates.
 
-For completeness verification, I would reconcile against an authoritative total after ingestion. Many APIs provide a summary endpoint that returns the total count or sum for a time period. After ingesting, I compare my count against this summary. If they differ, I log a warning and potentially re-fetch the affected time window. In the destination table, I add a UNIQUE constraint on the external ID so duplicate records from retries are handled by ON CONFLICT DO NOTHING rather than creating duplicates.`,
+For completeness verification, reconcile against an authoritative total when available, ensuring both sides refer to the same window and snapshot. Investigate mismatches and re-fetch under a documented policy. A UNIQUE constraint on a stable external ID can suppress duplicate inserts, but DO NOTHING can hide legitimate updates; choose version-aware upsert or other semantics appropriate to the source. When there is no authoritative total or stable snapshot, state the remaining completeness uncertainty.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1369,13 +1531,13 @@ For completeness verification, I would reconcile against an authoritative total 
         {[
           {
             error: `MemoryError: Unable to allocate 5.8 GiB for array — pd.read_csv('store_014.csv') on a 6 GB file`,
-            cause: 'pd.read_csv() without a chunksize argument loads the entire file into memory at once. On a machine with less RAM than the file size, Python requests more virtual memory than the OS can provide and raises MemoryError. Even if the machine has enough RAM, loading the entire file may evict other processes\' memory pages and cause system-wide slowdown.',
-            fix: 'Use pd.read_csv(filepath, chunksize=100_000) which returns a TextFileReader iterator. Iterate over it, processing and discarding each chunk before the next is loaded. Maximum RAM usage becomes proportional to one chunk size (~100MB) rather than the total file size. For even better performance on repeated reads, convert the CSV to Parquet first — Parquet supports columnar projection and predicate pushdown, reducing I/O significantly.',
+            cause: 'Without chunksize, pandas materializes the result in memory; its footprint can be larger or smaller than the file. An allocation can fail due to process limits, available memory, or other resource constraints; swapping may also cause slowdowns.',
+            fix: 'Use pd.read_csv(filepath, chunksize=100_000) to iterate over chunks, process them, and avoid retaining earlier chunks. Measure peak usage including parser and sink buffers. A bounded conversion to Parquet can improve repeated selective reads through projection and, when supported by the layout and statistics, predicate pushdown.',
           },
           {
             error: `requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1 (char 0) — response.json() after a requests.get() call`,
-            cause: 'The API returned a non-JSON response — likely an HTML error page, a plain text error message, or an empty response body. This commonly happens when the API returns a 5xx server error with an HTML error page, when a rate limit is hit and the API returns a plain text "too many requests" message, or when the request timed out and the response body is empty.',
-            fix: 'Always check response.status_code before calling response.json(). Use response.raise_for_status() to raise an HTTPError for 4xx and 5xx responses before attempting to parse. If you need to inspect the response body on error: print(response.text) to see the actual content. Add defensive parsing: try: data = response.json() except ValueError: logger.error("Non-JSON response: %s", response.text[:500]); raise.',
+            cause: 'The response body is not valid JSON — for example, an HTML error page, plain text, or an empty 204 response. A timeout generally raises a requests timeout exception instead of producing an empty response to parse.',
+            fix: 'Check the expected status and response contract before parsing; raise_for_status() raises for HTTP 4xx and 5xx. Handle an expected empty response separately, and catch JSON decoding errors when appropriate. Avoid logging response bodies by default: they may contain credentials or personal data.',
           },
           {
             error: `StopIteration: generator raised StopIteration inside a generator function`,
@@ -1388,9 +1550,9 @@ For completeness verification, I would reconcile against an authoritative total 
             fix: 'NDJSON files must be parsed line by line: with open(filepath) as f: for line in f: record = json.loads(line.strip()). Do not use json.load(f) or json.loads(f.read()) on NDJSON files. Alternatively, use pandas: pd.read_json(filepath, lines=True) reads NDJSON files correctly. Always clarify whether a .json file is a single JSON document or NDJSON before choosing the parsing approach.',
           },
           {
-            error: `WARNING: No handlers could be found for logger "freshcart_pipeline" — log messages are silently dropped`,
-            cause: 'A logger was created with logging.getLogger() but no handlers were added to it, and no root logger handler exists. Without a handler, log records are created internally but have nowhere to go — they are silently discarded. This often happens when logging.basicConfig() was not called or was called after the first log message was emitted.',
-            fix: 'Call setup_pipeline_logging() (Part 05) at the very start of the script, before any logging calls. Or add a handler explicitly: handler = logging.StreamHandler(); logger.addHandler(handler). Verify logging is working by adding a test message immediately after setup and confirming it appears in the output before doing anything else.',
+            error: `Expected log messages do not appear in the configured destination`,
+            cause: 'Logger and handler levels, propagation, missing handlers, or the collection system can filter or redirect messages. Python may use its lastResort handler for WARNING and higher when no handler handles a record; messages are not invariably silently discarded.',
+            fix: 'Configure setup_pipeline_logging() early, inspect logger and handler levels and propagation, and verify both local emission and collection/retention. Avoid duplicate handlers when setup runs more than once, and do not send secrets or raw sensitive records to logs.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1458,17 +1620,30 @@ print(f"accepted={len(accepted)} rejected={len(rejected)} "
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Never load large files entirely into memory. Use pd.read_csv(chunksize=100_000) to process in chunks, or use PyArrow datasets for columnar projection and predicate pushdown. Memory usage should be constant regardless of file size.',
+        'Use pd.read_csv(chunksize=100_000) when the full data does not fit comfortably, or use PyArrow datasets for selective reads. Measure actual peak memory, including parsing, transformation and sink buffers; chunking alone is not a fixed memory guarantee.',
         'API calls need three things beyond a simple GET: authentication read from environment variables (never hardcoded), pagination that follows the API’s cursor or next-URL, and rate-limit handling that respects 429 responses. This lesson covers the minimum version — Lesson 18 covers all three in much more depth.',
         'Distinguish transient from permanent errors before deciding whether to retry. Transient errors (timeouts, 503, connection reset) should be retried with exponential backoff and jitter. Permanent errors (validation failures, 401, 404) should fail immediately — retrying wastes time and can cause harm.',
         'Exponential backoff with jitter prevents thundering herds: multiple pipeline instances that fail simultaneously retry at slightly different times, spreading load instead of all hitting the recovered system at once.',
-        'Structured logging (JSON output with defined fields) makes logs searchable and alertable in log management tools. Every log entry should include a run_id and relevant metrics. Never log PII or secrets. Never use print() in pipeline code.',
-        'Generators (functions using yield) process arbitrarily large data with constant memory. Chain multiple generators together to build a lazy pipeline where data flows one record at a time from source to sink — this matters for maintainability, not just for huge files.',
+        'Structured logging (JSON output with defined fields) makes logs easier to search and alert on when collection is configured. Include a run_id and relevant metrics where appropriate. Protect sensitive data and secrets; print output may be captured but lacks structured context.',
+        'Generators (functions using yield) can avoid materializing whole collections. Chain them into lazy pipelines, but bound reader, batch and sink buffers and measure peak memory; retained objects and individual records can still be large.',
         'Read secrets from environment variables or cloud secret managers, validated through a settings class like Pydantic’s BaseSettings. Fail loudly on missing required config at startup, rather than failing mysteriously deep inside the pipeline later.',
         'Separate business logic from I/O. Pure transformation functions take data in, return data out, with no file reads or database connections. These are trivially unit-testable. I/O functions are thin wrappers. Orchestration wires them together.',
         'Pydantic models validate and parse data at the boundary between external systems and your pipeline. Type hints alone document intent but do not enforce it at runtime — Pydantic (or an equivalent) is what actually rejects bad data on the way in.',
-        'Dead letter queues are essential for production pipelines. When a record fails all retries or validation, write it to a DLQ file with the error context and keep processing the rest. Never silently discard failed records and never halt an entire pipeline because one record is bad.',
+        'A quarantine or dead letter queue can isolate expected bad records when the data contract permits partial processing. Count and reconcile rejections, protect stored data, make the run outcome explicit, and fail on shared-system or quarantine failures rather than silently discarding data.',
       ]} />
+
+      <HighlightBox>
+        <SubSubTitle>Official references for further study</SubSubTitle>
+        <Para>
+          Review <a href="https://pandas.pydata.org/docs/reference/api/pandas.read_csv.html">pandas CSV reading</a>,{' '}
+          <a href="https://arrow.apache.org/docs/python/dataset.html">PyArrow datasets</a>,{' '}
+          <a href="https://requests.readthedocs.io/en/latest/user/quickstart/">Requests response handling</a>,{' '}
+          <a href="https://docs.python.org/3/library/logging.html">Python logging</a>,{' '}
+          <a href="https://docs.pydantic.dev/latest/concepts/validators/">Pydantic validators</a>, and{' '}
+          <a href="https://www.psycopg.org/docs/usage.html#with-statement">Psycopg transactions</a>.
+          Consult the documentation for the versions actually installed in your environment.
+        </Para>
+      </HighlightBox>
 
 
       {/* ── Next Module CTA ──────────────────────────────────────────────── */}

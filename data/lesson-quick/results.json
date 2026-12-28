@@ -462,6 +462,21 @@
   "kind": "text",
   "text": "{'watermark': '2024-03-15'}"
  },
+ "/learn/data-engineering/data-contracts-schema-evolution": {
+  "kind": "table",
+  "columns": [
+   "compared",
+   "missing",
+   "mismatched"
+  ],
+  "rows": [
+   [
+    "3",
+    "0",
+    "1"
+   ]
+  ]
+ },
  "/learn/data-engineering/data-formats": {
   "kind": "text",
   "text": "row file:    ['1001', 'Austin', 59.69, '1002', 'Denver', 27.97, '1003', 'Austin', 17.95]\ncolumn file: {'order_id': ['1001', '1002', '1003'], 'city': ['Austin', 'Denver', 'Austin'], 'total': [59.69, 27.97, 17.95]}\nSUM(total) reads only: [59.69, 27.97, 17.95]"
@@ -469,29 +484,21 @@
  "/learn/data-engineering/data-governance": {
   "kind": "table",
   "columns": [
-   "customer_id",
-   "first_name",
-   "email",
-   "city"
+   "first_name_masked",
+   "email_masked"
   ],
   "rows": [
    [
-    "1",
     "E***",
-    "***@gmail.com",
-    "Seattle"
+    "***"
    ],
    [
-    "2",
     "L***",
-    "***@outlook.com",
-    "Chicago"
+    "***"
    ],
    [
-    "3",
     "O***",
-    "***@yahoo.com",
-    "Los Angeles"
+    "***"
    ]
   ]
  },
@@ -538,11 +545,15 @@
   ],
   "rows": [
    [
-    "null customer",
+    "missing order_id",
     "0"
    ],
    [
     "duplicate order_id",
+    "0"
+   ],
+   [
+    "null customer",
     "0"
    ],
    [
@@ -561,7 +572,7 @@
  },
  "/learn/data-engineering/data-vault": {
   "kind": "text",
-  "text": "hub_customer: 9d5b3647a1be3490c275642d1f76a016\nsame key, messy input: True\nlink_order_customer: 9d46957e7cccf0a3ce2a06448415ec25"
+  "text": "same_source_same_key: True\ndifferent_sources_differ: True\nnull_differs_from_empty: True"
  },
  "/learn/data-engineering/databases-internals": {
   "kind": "table",
@@ -615,7 +626,7 @@
  },
  "/learn/data-engineering/error-handling-retries": {
   "kind": "text",
-  "text": "attempt 1: wait up to 1s\nattempt 2: wait up to 2s\nattempt 3: wait up to 4s\nattempt 4: wait up to 8s\nattempt 5: wait up to 16s\nattempt 6: wait up to 30s\nattempt 7: wait up to 30s"
+  "text": "[1.0, 2.0, 4.0, 8.0, 16.0]"
  },
  "/learn/data-engineering/etl-vs-elt": {
   "kind": "table",
@@ -697,7 +708,7 @@
  },
  "/learn/data-engineering/ingestion-patterns": {
   "kind": "text",
-  "text": "loaded ids [2, 3] | new watermark 2024-03-09"
+  "text": "loaded ids [2, 3] | next checkpoint 109"
  },
  "/learn/data-engineering/medallion-architecture": {
   "kind": "table",
@@ -735,7 +746,7 @@
  },
  "/learn/data-engineering/monitoring-observability": {
   "kind": "text",
-  "text": "z-score -37.9: ALERT, volume anomaly"
+  "text": "expected=2 published=1 missing=1\nMISSING silver_orders interval_end=2026-03-17T07:00:00Z"
  },
  "/learn/data-engineering/python-for-de": {
   "kind": "text",
@@ -785,26 +796,11 @@
  "/learn/data-engineering/slowly-changing-dimensions": {
   "kind": "table",
   "columns": [
-   "customer_id",
-   "city",
-   "valid_from",
-   "valid_to",
-   "is_current"
+   "city"
   ],
   "rows": [
    [
-    "7",
-    "Austin",
-    "2023-01-01",
-    "2024-03-01",
-    "0"
-   ],
-   [
-    "7",
-    "Denver",
-    "2024-03-01",
-    "NULL",
-    "1"
+    "Denver"
    ]
   ]
  },

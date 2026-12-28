@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Data Warehouse Concepts — Data Engineering | Chaduvuko',
   description:
-    'How a data warehouse works internally — columnar storage, query execution, result caching, virtual warehouses, cluster keys, distribution keys, and the concepts that explain why Snowflake queries are fast.',
+    'How analytical warehouses store and query data: columnar projection, compression, Snowflake micro-partitions and cache layers, warehouse sizing, Redshift distribution, query plans, and workload-based cost analysis.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function WarehouseConceptsModule() {
   return (
     <LearnLayout
       title="Data Warehouse Concepts"
-      description="Columnar storage, query execution, result caching, virtual warehouses, cluster keys, and why Snowflake queries are fast."
+      description="Columnar projection, compression, warehouse cache layers, Snowflake micro-partitions, workload-based sizing, Redshift distribution, and query-plan analysis."
       section="Data Engineering — Lesson 34"
       readTime="60 min"
     >
@@ -209,14 +209,14 @@ export default function WarehouseConceptsModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             {[
-              { num: '01', name: 'Columnar storage', desc: 'Why columns, not rows — the physical layout that makes analytical queries 100× faster.' },
-              { num: '02', name: 'Compression in columns', desc: 'Run-length encoding, dictionary encoding, delta encoding per column type.' },
-              { num: '03', name: 'Predicate pushdown', desc: 'How the engine skips reading data before loading it into memory.' },
-              { num: '04', name: 'Snowflake micro-partitions', desc: 'How Snowflake organises storage and prunes with metadata-only scans.' },
+              { num: '01', name: 'Columnar storage', desc: 'Why reading a narrow projection can reduce input work for analytical queries, and what the estimate does not prove.' },
+              { num: '02', name: 'Compression in columns', desc: 'How data distribution and format-specific encodings affect storage size and scan work.' },
+              { num: '03', name: 'Predicate pushdown', desc: 'How optimizers move filters and use partition or row-group metadata when the plan permits it.' },
+              { num: '04', name: 'Snowflake micro-partitions', desc: 'How Snowflake records metadata and can prune micro-partitions at query time.' },
               { num: '05', name: 'Virtual warehouses', desc: 'What they are, how they scale, and when to size up vs scale out.' },
-              { num: '06', name: 'Result and metadata caching', desc: 'Why repeat queries return instantly and what invalidates the cache.' },
-              { num: '07', name: 'Cluster keys and Z-ORDER', desc: 'Controlling data co-location for better pruning on high-cardinality columns.' },
-              { num: '08', name: 'Query planning', desc: 'Reading EXPLAIN output, identifying bottlenecks, and fixing them.' },
+              { num: '06', name: 'Cache layers', desc: 'Distinguishing persisted query results, a running warehouse data cache, and metadata used by the optimizer.' },
+              { num: '07', name: 'Clustering and distribution', desc: 'Comparing Snowflake clustering with Redshift distribution and sort design without treating them as interchangeable.' },
+              { num: '08', name: 'Query planning', desc: 'Reading platform-specific plans and profiles, then testing the suspected bottleneck.' },
             ].map((item) => (
               <div key={item.num} style={{
                 background: 'var(--bg2)', border: '1px solid var(--border)',
@@ -242,12 +242,14 @@ export default function WarehouseConceptsModule() {
         <SectionTitle>Columnar Storage — The Physical Layout That Makes Analytics Fast</SectionTitle>
 
         <Para>
-          The single biggest reason modern analytical databases are fast for
-          analytical workloads is columnar storage. Every analytical query that
-          reads 3 columns out of a 200-column table benefits enormously from
-          storing data by column rather than by row. Understanding why requires
-          understanding how data is physically laid out on disk and what the
-          CPU and I/O costs of reading it are.
+          Columnar storage is a useful fit for many analytical workloads because
+          a query can often read the columns it references without reading every
+          unrelated column. The potential reduction in input work depends on the
+          file or table format, engine, storage-page boundaries, compression,
+          filters, and execution plan. It is not a universal query-speed or cost
+          multiplier. Understanding the physical layout helps engineers form a
+          testable estimate, then verify actual bytes and elapsed time in the
+          target system.
         </Para>
 
         <SubTitle>Row storage vs column storage — the physical difference</SubTitle>
@@ -276,86 +278,127 @@ COLUMN STORAGE (Snowflake, BigQuery, Redshift, Parquet):
   customer_id col:  [4201938][4201939][4201940][4201941][4201938]
   ...`}</CodeBox>
 
-        <SubSubTitle>Running the same query against both layouts</SubSubTitle>
-        <CodeBox label="SELECT SUM(amount) FROM orders WHERE status = 'delivered'">{`ROW STORAGE:
-  Must READ all 6 columns for all 5 rows to compute sum of 1 column.
-  For 500M rows × 6 columns × 8 bytes avg = 24 GB read from disk.
-  Most data read is thrown away (5 columns not needed, 2 rows not matching).
+        <SubSubTitle>Estimating projection work without pretending it is measured I/O</SubSubTitle>
+        <CodeBox label="A deliberately simplified 200-column projection estimate">{`QUERY:
+  SELECT customer_id, order_date, amount
+  FROM orders;
 
-COLUMN STORAGE:
-  Step 1: Read status column → find rows 1, 3 (delivered)
-  Step 2: Read amount column → only rows 1, 3: [380.00][890.00]
-  Step 3: Compute SUM = 1270.00
-  For 500M rows × 2 columns × 8 bytes avg = 8 GB read (vs 24 GB)
+SYNTHETIC INPUT ASSUMPTIONS:
+  500 million rows
+  200 columns with equal logical payload width
+  1.6 TB total uncompressed row payload (decimal bytes)
+  No compression, page headers, indexes, metadata, filters, or cache effects
 
-MORE DRAMATIC EXAMPLE:
-  Table has 200 columns. Query uses 3 columns.
-  Row storage:    reads all 200 columns = 1.6 TB
-  Column storage: reads 3 columns       = 24 GB`}</CodeBox>
-        <Output>{`orders (5-row sample): 24 GB read (row) vs 8 GB read (column) → 3× less I/O
-orders (200-column table): 1.6 TB read (row) vs 24 GB read (column) → 66× less I/O`}</Output>
+ROW-ORIENTED MODEL:
+  A storage page contains complete row records. Reading a page to obtain a
+  few fields can bring along unrelated fields from those records. Indexes,
+  page layout, TOAST/out-of-line values, and the engine affect real I/O.
+  Simplified full-row payload: 1.6 TB.
+
+COLUMN-ORIENTED MODEL:
+  3 of 200 equally-sized columns = 3 / 200 = 1.5% of logical payload.
+  1.6 TB × 0.015 = 24 GB of uncompressed selected-column payload.
+  1.6 TB / 24 GB ≈ 66.7× less logical payload in this model.
+
+WHAT THE ESTIMATE DOES NOT SAY:
+  It is not a measured disk read, network transfer, billed-byte count,
+  runtime, or guaranteed speedup. Compression, row groups/pages, metadata,
+  filters, cache hits, query operators, and column widths change the result.`}</CodeBox>
+        <Output>{`Illustrative equal-width model: 1.6 TB total payload × 3/200 columns = 24 GB selected payload.
+The 66.7× ratio compares logical payload under those assumptions only; measure the actual engine plan.`}</Output>
+
+        <SubSubTitle>A filter reads predicate data too, and page granularity matters</SubSubTitle>
+        <CodeBox label="The same aggregate query has more than one physical work step">{`SELECT SUM(amount)
+FROM orders
+WHERE status = 'delivered';
+
+-- In the five-row sample above, delivered amounts total 380.00 + 890.00 = 1,270.00.
+An engine needs the status values (or usable encoded/statistical information)
+to evaluate the predicate, and it needs amount values for qualifying records.
+With row groups or column pages, it commonly reads the relevant page ranges;
+it does not necessarily fetch only the individual matching amount values.
+
+If a row group’s metadata proves that no status value can match, an engine
+may skip that group. If matching and non-matching values are mixed throughout
+the groups, the engine may still read much of both referenced columns.
+
+Projection can avoid reading unrelated columns. Predicate pushdown and
+metadata pruning can avoid some rows, pages, or partitions. These are distinct
+optimizations, and the query profile shows what the selected engine actually did.`}</CodeBox>
 
         <SubSubTitle>Why column storage also compresses better</SubSubTitle>
         <CodeBox label="Compression from grouping same-type values together">{`Columns store the same data type repeatedly.
 status column:  [delivered][delivered][delivered][cancelled][cancelled]
-Adjacent same values → run-length encoding compresses 5 values to 2.
-Row storage: [delivered, 380.00, ST001] — mixed types, poor compression.
-Column storage: all amounts together, all statuses together — high compression.`}</CodeBox>
-        <Output>{`Row storage (PostgreSQL): 1.5-2× compression
-Column storage (Parquet/Snowflake): 5-15× compression
-→ 5-10× less storage = 5-10× cheaper on S3/Snowflake`}</Output>
+Adjacent equal values can be represented as a value and a run length by
+encodings that support runs. The encoded size still includes values, run
+lengths, page structure, and format-specific overhead.
+
+Column groups often expose repeated or correlated values to compression,
+but high-cardinality, random, or already-compressed values may compress less.
+Row-oriented databases also compress data; compare the actual storage format,
+settings, and data rather than assuming one universal ratio.`}</CodeBox>
+        <Output>{`There is no generally valid row-store-versus-column-store compression ratio.
+Measure the compressed bytes for the same data and encoding/settings; storage price is provider-specific.`}</Output>
 
         <SubTitle>Compression encoding per column type</SubTitle>
 
         <SubSubTitle>Run-length and dictionary encoding — for low-to-moderate cardinality</SubSubTitle>
-        <CodeBox label="RLE and dictionary encoding — chosen automatically by the warehouse">{`RUN-LENGTH ENCODING (RLE):
+        <CodeBox label="Illustrative run-length and dictionary encoding">{`RUN-LENGTH ENCODING (RLE):
   Best for: low-cardinality columns with runs of identical values
   Example: status column sorted by status:
     CANCELLED × 8,432,  CONFIRMED × 12,847,  DELIVERED × 319,284
   Storage: [("CANCELLED", 8432), ("CONFIRMED", 12847), ("DELIVERED", 319284)]
-  Instead of storing 340,563 individual strings → store 3 pairs
-  Compression ratio: 100,000:1 for very low cardinality sorted data
+  Instead of repeating every value, store runs where the encoding and data
+  layout make that representation useful. Real encoded pages include run
+  lengths, values, headers, and other format-specific overhead.
 
 DICTIONARY ENCODING:
   Best for: categorical columns with moderate cardinality
   Example: status has 5 distinct values out of 500M rows
   Dictionary: {0: 'placed', 1: 'confirmed', 2: 'delivered', 3: 'cancelled', 4: 'refunded'}
-  Column stored as: [2, 0, 1, 3, 2, 2, ...]   (1-byte integers not strings)
-  vs storing 'delivered' × 500M = 4.5 GB
-  Queries on status column compare integers, not strings → faster`}</CodeBox>
-        <Output>{`Dictionary-encoded status column: 500M rows × 1 byte = 500 MB (vs 4.5 GB as strings)
-→ 9× compression, plus faster comparisons (integer equality, not string equality)`}</Output>
+  With 5 categories, 3 bits are sufficient for an ideal fixed-width code.
+  500M × 3 bits = 1.5 billion bits, about 187.5 MB of packed identifiers
+  before dictionary values, page headers, padding, and other overhead.
+  This is a lower-bound illustration, not a promised file size.
+  An engine may evaluate encoded values efficiently, but execution details
+  depend on the encoding and implementation.`}</CodeBox>
+        <Output>{`Dictionary encoding can replace repeated values with compact identifiers plus a dictionary.
+Measure the encoded file: dictionary overhead, cardinality, page boundaries, and codec all matter.`}</Output>
 
-        <SubSubTitle>Delta encoding, bit packing, and letting Snowflake choose for you</SubSubTitle>
-        <CodeBox label="Delta encoding, bit packing, and automatic encoding selection">{`DELTA ENCODING:
-  Best for: monotonically increasing numeric columns (IDs, timestamps)
+        <SubSubTitle>Delta encoding, bit packing, and format-specific choices</SubSubTitle>
+        <CodeBox label="Delta encoding, bit packing, and format-specific examples">{`DELTA ENCODING:
+  Can suit ordered integer values with small differences between neighbors.
   Example: order_id column:
     [9284751, 9284752, 9284753, 9284754, 9284755]
-  Instead of: store each 8-byte integer
-  Delta encode: [9284751, +1, +1, +1, +1]
-  The base + small deltas compress further with RLE
-  Created_at timestamps: store base + deltas in seconds (small ints)
+  A compatible delta encoding can represent a starting value and packed
+  differences. Parquet's DELTA_BINARY_PACKED supports INT32 and INT64.
+  A codec or further compression may reduce bytes, but no ratio is promised.
+  For timestamps, the physical integer unit and encoding depend on the format
+  and writer; do not assume timestamps are stored as seconds.
 
 BIT PACKING:
   Best for: small integer columns
   order_hour (0-23): requires only 5 bits, not 32/64 bits
   is_promo (0 or 1): 1 bit
 
-SNOWFLAKE AUTOMATIC ENCODING:
-  Snowflake selects optimal encoding per column automatically.
-  No manual configuration needed. During COPY INTO / INSERT: Snowflake
-  samples data to determine encoding. View the chosen encoding with:
-    SELECT column_name, data_type, compression
-    FROM information_schema.columns
-    WHERE table_name = 'ORDERS';
+PARQUET ENCODINGS (format-level examples):
+  Parquet defines PLAIN, dictionary, run-length/bit-packing hybrid,
+  delta encodings, and other encodings for supported physical types.
+  A writer chooses supported encodings for pages; do not assume every
+  writer or engine uses the same encoding for every column.
+
+MANAGED WAREHOUSE STORAGE:
+  Snowflake manages its storage representation and compression. Do not
+  infer a physical Parquet file, chosen codec, or inspectable encoding
+  from a logical Snowflake table unless the provider documents it.
 
 PRACTICAL IMPLICATION FOR DATA ENGINEERS:
-  Choose data types correctly — they determine compression effectiveness.
-  Numeric types for amounts (not VARCHAR): enables numeric encoding.
-  TIMESTAMPTZ for timestamps: enables delta encoding.
-  BOOLEAN for flags: bit packing.
-  Never store numbers as strings — loses all numeric compression and
-  query-time numeric comparison performance.`}</CodeBox>
+  Choose types that express the domain: numeric amounts as numeric values,
+  timestamps with the intended time-zone semantics, and flags as booleans
+  when the engine and contract support them. This avoids repeated parsing,
+  supports correct comparison, and can give the engine useful encodings.
+  A type alone does not promise a specific compression codec or ratio.
+  Keep digit-only identifiers as identifiers when arithmetic is not intended.`}</CodeBox>
       </section>
 
       <Divider />
@@ -366,158 +409,185 @@ PRACTICAL IMPLICATION FOR DATA ENGINEERS:
         <SectionTitle>Snowflake Internals — Micro-Partitions, Pruning, and Caching</SectionTitle>
 
         <Para>
-          Snowflake is the most widely used cloud data warehouse in 2026. Its
-          architecture differs fundamentally from traditional warehouses —
-          understanding its three-layer design (storage, query processing,
-          cloud services) explains both why it is fast and where it can be slow.
+          Snowflake documents a three-layer architecture: Cloud Services,
+          Query Processing, and Database Storage. This is a useful logical
+          model, not a complete description of the provider's underlying
+          cloud infrastructure. The service abstracts those implementation
+          details, and behavior or billing should be checked against the
+          current documentation and account configuration.
         </Para>
 
         <SubTitle>Snowflake's three-layer architecture</SubTitle>
 
         <SubSubTitle>What each layer owns</SubSubTitle>
-        <CodeBox label="Snowflake architecture — three layers and what each does">{`LAYER 1: CLOUD SERVICES LAYER (always running)
+        <CodeBox label="Snowflake architecture — three logical layers">{`LAYER 1: CLOUD SERVICES
   ─────────────────────────────────────────────────────────────────────
-  • Query parser and optimizer
-  • Metadata repository (table stats, partition info, access control)
-  • Transaction management
-  • Result cache (query results stored here, not in compute)
-  • Runs 24/7 — always available even when warehouses are suspended
-  • No per-query cost — included in Snowflake's base fee
+  • Coordinates services such as authentication, query compilation and
+    optimization, metadata, and other account operations.
+  • Snowflake separately tracks Cloud Services compute usage. Billing and
+    any adjustments follow the account's current service-consumption rules;
+    do not treat this layer as universally free or part of storage pricing.
 
-LAYER 2: QUERY PROCESSING LAYER (virtual warehouses)
+LAYER 2: QUERY PROCESSING (VIRTUAL WAREHOUSES)
   ─────────────────────────────────────────────────────────────────────
-  • Virtual warehouse: a cluster of EC2 nodes (Snowflake manages them)
-  • Each warehouse is independent — no resource sharing between warehouses
-  • Local SSD disk cache (data reads from S3 are cached here)
-  • Auto-suspend after idle time (no compute cost when idle)
+  • A virtual warehouse supplies compute for queries and supported DML/load
+    work. Warehouses provide independently managed compute resources.
+  • A running warehouse can retain a cache of table data for its queries.
+  • Suspending a warehouse drops its warehouse data cache; it also stops
+    warehouse credit consumption while suspended.
 
-LAYER 3: STORAGE LAYER (micro-partitions on S3)
+LAYER 3: DATABASE STORAGE
   ─────────────────────────────────────────────────────────────────────
-  • All table data stored as encrypted Parquet files in Snowflake-managed S3
-  • Organised into micro-partitions (50-500 MB compressed)
-  • Each micro-partition has column-level metadata (min, max, count, null%)
-  • Immutable: new writes create new micro-partitions, old ones marked deleted`}</CodeBox>
+  • Snowflake manages the persisted table representation in cloud storage.
+  • Standard tables are organized in compressed, columnar micro-partitions.
+  • Snowflake records per-partition metadata used for optimization, including
+    column value ranges and distinct-value information.
+  • Do not assume a particular customer-visible file format, cloud vendor,
+    virtual-machine family, or physical storage path from this logical model.`}</CodeBox>
 
         <SubSubTitle>How a query moves through the three layers, and what it costs</SubSubTitle>
-        <CodeBox label="Query execution path and cost breakdown">{`QUERY EXECUTION PATH:
-  1. Query submitted → Cloud Services parses and optimises
-  2. Cloud Services checks RESULT CACHE
-     → If cache hit: return cached result instantly (no warehouse needed)
-  3. Cloud Services evaluates METADATA to prune micro-partitions
-     → "WHERE date = '2026-03-17'" — prune all partitions without March 17
-  4. Virtual warehouse reads only surviving micro-partitions from S3
-     → SSD cache hit: data already on local disk from previous query
-     → S3 read: fetch from storage (slower)
-  5. Warehouse executes operators (filter, join, aggregate)
-  6. Result returned, written to result cache
+        <CodeBox label="A query path and the separate cost categories">{`QUERY PATH (SIMPLIFIED):
+  1. Cloud Services validates, compiles, and optimizes the statement.
+  2. If persisted-result reuse is eligible, Snowflake can return a saved
+     result instead of executing the query again. Eligibility is conditional.
+  3. Otherwise a virtual warehouse executes the plan. The optimizer can use
+     micro-partition metadata to exclude partitions that cannot match.
+  4. The warehouse reads needed data from managed storage or from its own
+     data cache when eligible blocks are available there.
+  5. Operators filter, join, aggregate, sort, and produce the result.
+  6. Query results may be persisted for later reuse, subject to documented
+     conditions and retention.
 
-COST BREAKDOWN:
-  Idle warehouse (auto-suspended): $0/hour compute
-  Active warehouse: each credit costs roughly $2-$4 depending on your
-    Snowflake plan tier (Standard/Enterprise/Business-Critical) and cloud
-    provider/region. A running warehouse consumes credits based on its size
-    — e.g. an X-Small consumes 1 credit/hour, a Medium consumes 4
-    credits/hour (see Part 05 for the full size-to-credit table).
-  Storage: ~$40/TB/month (compressed)
-  Cloud services queries (metadata only): included in storage cost`}</CodeBox>
+COST CATEGORIES (NOT A UNIVERSAL PRICE QUOTE):
+  Virtual warehouse compute: credits depend on warehouse size and active time.
+  Storage: billed under the account's storage terms and measured storage use.
+  Cloud Services and serverless features: separately tracked service usage;
+    billing/adjustments depend on Snowflake's current consumption rules.
+  Credit prices vary by contract, edition, cloud, and region. Use account
+  metering and billing views for an actual charge, not an assumed dollar rate.`}</CodeBox>
 
         <SubTitle>Micro-partitions — Snowflake's storage unit</SubTitle>
 
         <SubSubTitle>How pruning decides which partitions to skip</SubSubTitle>
         <CodeBox label="Micro-partition properties and pruning">{`MICRO-PARTITION PROPERTIES:
-  Size:         50–500 MB compressed (16–512 MB uncompressed)
-  Organisation: data written to micro-partitions in arrival order
-                (not sorted unless CLUSTER BY is configured)
-  Metadata:     each micro-partition has column-level statistics:
-                  - min value per column, max value per column
-                  - null count per column, distinct count (approximate)
+  Size:         50–500 MB of uncompressed data per micro-partition;
+                the stored representation is smaller because it is compressed.
+  Organisation: Snowflake automatically creates micro-partitions as data is
+                loaded. Their order reflects the data's organization at load;
+                a clustering key can improve co-location when justified.
+  Metadata:     Snowflake records column value ranges, distinct-value counts,
+                and other properties used for optimization and query processing.
 
 MICRO-PARTITION PRUNING:
-  When a query has a WHERE clause, Snowflake compares it to micro-partition
-  metadata BEFORE reading any data. Partitions that cannot contain matching
-  rows are skipped entirely.
+  For a supported predicate, Snowflake can compare the predicate with
+  micro-partition metadata and skip partitions whose recorded ranges cannot
+  contain a match. This is metadata-guided exclusion, not a guarantee that
+  every filter or expression will prune effectively.
 
   Example: SELECT * FROM orders WHERE order_date = '2026-03-17'
+
   Micro-partition A: min_order_date=2026-03-15, max_order_date=2026-03-16
     → PRUNE: max is before 2026-03-17, cannot contain matching rows
   Micro-partition B: min_order_date=2026-03-16, max_order_date=2026-03-18
     → KEEP: range includes 2026-03-17
   Micro-partition C: min_order_date=2026-03-18, max_order_date=2026-03-20
-    → PRUNE: min is after 2026-03-17`}</CodeBox>
-        <Output>{`If 99% of micro-partitions are pruned: 1% of data read — dramatic speedup.
-If data is randomly distributed: no pruning possible, full scan.`}</Output>
+    → PRUNE: min is after 2026-03-17
 
-        <SubSubTitle>When pruning helps, when it silently doesn't, and how to check</SubSubTitle>
-        <CodeBox label="When pruning works, when it doesn't, and checking effectiveness">{`WHEN PRUNING WORKS WELL:
-  ✓ Querying by order_date when data was loaded daily (natural ordering)
-  ✓ Querying recent data when recent = last rows loaded
-  ✓ Range filters on monotonically increasing columns (IDs, timestamps)
+  A kept partition can still contain many non-matching rows. A filter that
+  overlaps every partition can yield little pruning even if it is selective
+  at the row level. Measure partitions and bytes in the actual query profile.`}</CodeBox>
+        <Output>{`If a profile reports that 99% of partitions were pruned, that is a partition-count result,
+not necessarily 1% of bytes or elapsed time: partition sizes and operator work can differ.`}</Output>
 
-WHEN PRUNING DOES NOT WORK:
-  ✗ Querying by customer_id (random ordering — no correlation with load order)
-  ✗ Querying by status (random distribution across all partitions)
-  ✗ Applying functions to columns: WHERE YEAR(order_date) = 2026
-    → Snowflake cannot use date metadata for YEAR() function
-    → Use: WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01'
+        <SubSubTitle>When pruning may help and how to measure it</SubSubTitle>
+        <CodeBox label="When pruning works, when it may be limited, and checking effectiveness">{`WHEN PRUNING MAY WORK WELL:
+  ✓ A predicate aligns with the min/max ranges recorded for partitions.
+  ✓ Load order or clustering creates useful co-location for a common filter.
+  ✓ A direct range predicate makes the intended bounds clear.
+
+WHEN PRUNING MAY BE LIMITED:
+  • A filter column's values overlap broadly across many partition ranges.
+  • A predicate or expression does not align with metadata the optimizer can
+    use. Optimizer behavior is engine-specific; do not infer a full scan from
+    SQL syntax alone.
+  • A highly selective row predicate can still touch many partitions if its
+    matching values are spread across them.
+
+  For a date window, a half-open range is explicit and avoids end-of-day
+  boundary ambiguity:
+    WHERE order_date >= '2026-01-01' AND order_date < '2027-01-01'
+  Compare its profile with the original expression rather than assuming a
+  particular function always disables pruning.
 
 CHECKING PRUNING EFFECTIVENESS:
-  After running a query, check the query profile in Snowflake UI:
-  "Partitions scanned" vs "Partitions total"
-  Good: 100 of 10,000 partitions scanned (1%)
-  Bad:  9,800 of 10,000 partitions scanned (98%) → consider CLUSTER BY`}</CodeBox>
+  After a representative query, inspect its Snowsight Query Profile:
+  • Partitions scanned and total partitions, where available
+  • Bytes scanned and bytes scanned from the warehouse cache
+  • Operator time, rows, and any spill
+  There is no universal "good" partition percentage. Compare equivalent
+  queries on the same data and workload, and investigate what dominates cost.`}</CodeBox>
 
-        <SubTitle>Cluster keys — forcing good pruning on any column</SubTitle>
+        <SubTitle>Clustering keys — a measured option, not a pruning guarantee</SubTitle>
 
         <SubSubTitle>A table with poor natural ordering for the column analysts actually filter on</SubSubTitle>
-        <CodeBox label="CLUSTER BY — the problem and the fix">{`PROBLEM: orders table loaded daily, 500M rows, 10,000 micro-partitions
-  natural order = order in which rows arrived (mostly date-ordered by luck)
-  Queries by order_date: good pruning (data is mostly date-ordered)
-  Queries by store_id: poor pruning (stores randomly distributed)
+        <CodeBox label="A clustering hypothesis to test against a representative workload">{`SCENARIO (ILLUSTRATIVE, NOT A GUARANTEED RESULT):
+  An orders table receives data over time. Several recurring reports filter
+  by store_id, while the data's natural load order is not correlated with it.
 
   Query: SELECT * FROM orders WHERE store_id = 'ST001'
-  Without CLUSTER BY:
-    ST001 rows spread randomly across all 10,000 partitions
-    Snowflake must scan all 10,000 partitions
-    Partitions scanned: 10,000 of 10,000 (100%) — full table scan
+  HYPOTHESIS:
+    If this filter is frequent and meaningful warehouse work is spent scanning
+    partitions that cannot be excluded, clustering by a suitable expression
+    might improve locality for this workload.
 
-SOLUTION: ALTER TABLE silver.orders CLUSTER BY (store_id, order_date);
-  Snowflake runs a background reclustering process:
-    Reads existing micro-partitions
-    Re-sorts data by (store_id, order_date)
-    Writes new micro-partitions where each contains similar store_id values`}</CodeBox>
-        <Output>{`Before CLUSTER BY: partitions scanned for store_id='ST001' → 10,000 of 10,000 (100%)
-After reclustering:  partitions scanned for store_id='ST001' → ~100 of 10,000 (1%)`}</Output>
+  EXAMPLE DDL (REVIEW THE KEY AND COST FIRST):
+    ALTER TABLE silver.orders CLUSTER BY (store_id, order_date);
+
+  Automatic Clustering manages reclustering for eligible clustered tables.
+  Reorganization is conditional, consumes separately tracked resources, and
+  does not promise a specific number of partitions scanned or query duration.
+  Check the target account's current clustering implementation and billing.`}</CodeBox>
+        <Output>{`Record a before measurement: query text, data/version, partitions and bytes scanned,
+elapsed/queued time, and workload frequency. Compare again after the change has settled.
+If scan work does not improve enough to justify maintenance and storage effects, reconsider the key.`}</Output>
 
         <SubSubTitle>Choosing a cluster key, its ongoing cost, and monitoring depth</SubSubTitle>
-        <CodeBox label="Cluster key selection rules, cost, and checking depth">{`CLUSTER KEY SELECTION RULES:
-  ✓ Columns most frequently used in WHERE clauses
-  ✓ High-cardinality columns where equality or range queries are common
-  ✓ For event tables: (tenant_id, event_date) or (store_id, order_date)
-  ✗ Don't cluster by a timestamp to microsecond precision (too many distinct values)
-  ✗ Don't cluster by a boolean (only 2 values — poor co-location)
-  ✗ Don't cluster small tables (< 1 TB) — overhead exceeds benefit
+        <CodeBox label="Choosing, measuring, and paying for a clustering key">{`KEY-SELECTION QUESTIONS:
+  • Which recurring predicates and sort/group patterns dominate the workload?
+  • Are their values already well grouped by natural load order?
+  • Does the table's size and query frequency make better pruning valuable?
+  • Will high write volume, cardinality, skew, or key width make maintenance
+    or storage costs outweigh the observed query benefit?
+  • Would a different query, ingestion order, table design, or warehouse
+    setting address the measured bottleneck more simply?
 
-CLUSTER KEY COST:
-  Reclustering is a background compute operation — has a cost.
-  Monitor via: SELECT * FROM snowflake.account_usage.automatic_clustering_history;
-  For high-write tables: disable automatic clustering, run manual clustering
-  during maintenance windows to control cost:
-  ALTER TABLE silver.orders SUSPEND RECLUSTER;
-  -- Trigger manually:
-  ALTER TABLE silver.orders RESUME RECLUSTER;
+  Do not apply a universal size cutoff or choose a key from cardinality alone.
+  Low-cardinality and high-cardinality expressions can each be useful or poor
+  choices depending on predicates, data distribution, and workload.
 
-CHECKING CLUSTER DEPTH:
-  SELECT SYSTEM\$CLUSTERING_INFORMATION('silver.orders', '(store_id, order_date)');
-  Returns: average_depth (lower = better co-location, 1.0 = perfect)
-  Good: average_depth < 2
-  Needs reclustering: average_depth > 5`}</CodeBox>
+MEASUREMENT TOOLS:
+  SELECT SYSTEM\$CLUSTERING_INFORMATION(
+      'SILVER.ORDERS', '(store_id, order_date)');
+  -- Treat depth/overlap information as diagnostic context, not a universal
+  -- pass/fail threshold or an instruction to recluster automatically.
+
+  Review automatic clustering history and current service documentation for
+  the table's implementation and incurred usage. Snowflake's documentation
+  distinguishes Clustering Classic from Optima Clustering; rollout and
+  billing behavior are version/date/account dependent.
+
+  CLUSTER BY AUTO can ask Snowflake to select a key in supported accounts.
+  A declared key is not a free index and does not force a particular scan
+  ratio. Validate query benefit against maintenance, storage, and ingestion.`}</CodeBox>
 
         <TryThis>
           Pick a table you query daily and run it through the checks in this Part: after
-          your next filtered SELECT, open the query profile and compare &quot;Partitions
-          scanned&quot; to &quot;Partitions total.&quot; If a heavily-filtered query is still
-          scanning more than 20% of partitions, that column is a real CLUSTER BY candidate —
-          confirm it with SYSTEM$CLUSTERING_INFORMATION before you commit to it.
+          your next filtered SELECT, record the query profile's partitions, bytes,
+          operator times, and spills. Then identify a recurring filter whose data
+          locality is poor. Use SYSTEM$CLUSTERING_INFORMATION and the query history
+          as evidence, compare the expected maintenance cost, and write down a
+          hypothesis before proposing a key. A partition percentage alone is not
+          a universal threshold for clustering.
         </TryThis>
       </section>
 
@@ -529,81 +599,109 @@ CHECKING CLUSTER DEPTH:
         <SectionTitle>Caching Layers — Why Some Queries Are Instantaneous</SectionTitle>
 
         <Para>
-          Snowflake has three distinct caching layers, each with different
-          scope and lifetime. Understanding them explains why some queries
-          return in milliseconds and others take minutes — and why the same
-          query run twice in quick succession may have wildly different
-          execution times.
+          Snowflake exposes two different query-performance reuse mechanisms
+          that are often conflated: persisted query results and a running
+          warehouse's cache of table data. Micro-partition metadata is a third
+          concept used by query optimization, not simply another user-facing
+          cache with a guaranteed lifetime. Distinguish the mechanism before
+          diagnosing a fast or slow repeat query.
         </Para>
 
         <SubTitle>Cache layer 1 — the result cache</SubTitle>
-        <CodeBox label="Result cache — cloud services layer">{`What:     The complete result set of a query
-Where:    Cloud services layer (not in the virtual warehouse)
-Duration: 24 hours (reset to 24h on each access of the same result)
-Scope:    Per user per query — exact SQL match required
-Cost:     Zero compute — result cache queries do not use a warehouse
+        <CodeBox label="Persisted query results — eligibility, retention, and interpretation">{`WHAT IT IS:
+  Snowflake can persist a query's result and reuse it instead of executing
+  an eligible identical query again. This is result reuse, not a cache of
+  table blocks in a running warehouse.
 
-WHEN RESULT CACHE HITS:
-  - Same exact SQL text (including whitespace and case)
-  - Same session parameters, same user access permissions
-  - Underlying data has NOT changed since the result was cached
+RETENTION:
+  A persisted result normally expires after 24 hours. Each reuse resets the
+  retention period, up to a maximum of 31 days after the first execution.
+  For large results, the access token has its own expiration rules.
 
-INVALIDATION:
-  - Data in any referenced table changes (DML or new micro-partitions)
-  - 24-hour expiry without access, or table structure changes (ALTER TABLE)
+REUSE CONDITIONS INCLUDE:
+  • The new statement matches the previously executed statement exactly.
+    Syntax differences can prevent reuse; do not reduce this to a whitespace
+    or case-only rule.
+  • Referenced table data and micro-partitions remain eligible/unchanged.
+  • The result is still retained, relevant session/configuration settings
+    have not changed, and the executing role has the needed privileges.
+  • The statement does not use a non-reusable function or another excluded
+    object/feature. See Snowflake's current eligibility list.
 
-CHECKING IF RESULT CACHE WAS USED:
-  SELECT query_type, total_elapsed_time, result_from_cache
-  FROM snowflake.account_usage.query_history
-  WHERE query_text ILIKE '%SELECT%' LIMIT 20;`}</CodeBox>
-        <Output>{`Daily analytics query, run at 8 AM and again at 9 AM:
-  8 AM run: 45 seconds (full execution)
-  9 AM run: < 1 second (result cache hit) — if no new data was loaded
-  If Silver pipeline ran at 8:30 AM: 9 AM run = 45 seconds (cache invalidated)`}</Output>
+IMPORTANT:
+  Result reuse is enabled by default, but account, user, or session settings
+  can override it. Satisfying the documented conditions does not guarantee
+  reuse; USE_CACHED_RESULT can disable persisted-result reuse.
+
+OBSERVABILITY:
+  Test with controlled USE_CACHED_RESULT settings and consult the current
+  persisted-result documentation. Query History metrics such as bytes scanned
+  and PERCENTAGE_SCANNED_FROM_CACHE describe scan work/data cache; do not
+  treat them as a generic result-reuse flag or infer a hit from elapsed time.`}</CodeBox>
+        <Output>{`Controlled example: run the same deterministic SELECT twice with no relevant data or
+configuration changes, then compare the history details. A second run may reuse its
+persisted result; it may also execute again if any eligibility condition is not met.`}</Output>
 
         <SubTitle>Cache layer 2 — the local disk cache</SubTitle>
-        <CodeBox label="Local disk cache — virtual warehouse layer">{`What:     Raw micro-partition data read from S3
-Where:    SSD disk on virtual warehouse nodes
-Duration: Until the warehouse is suspended (cache evicted on suspend)
-Scope:    Per virtual warehouse (all users on same warehouse benefit)
+        <CodeBox label="Warehouse data cache — scoped to a running warehouse">{`WHAT IT IS:
+  A running Snowflake warehouse can cache table data for later queries
+  executing on that warehouse. This can reduce storage reads for a workload
+  that revisits the same data while the cache is available.
 
-HOW IT WORKS:
-  First query reads micro-partitions from S3 → stores on local SSD
-  Subsequent queries needing same partitions: reads from SSD (10× faster)
-  Cache is managed with LRU (least recently used) eviction
+SCOPE AND LIFETIME:
+  • Cache benefit is associated with the running warehouse/cluster doing
+    the work; do not assume another independent warehouse has the same cache.
+  • Suspending the warehouse drops its cache. Resizing, cluster activity,
+    working-set size, and eviction can also affect what remains useful.
+  • There is no universal cache capacity or fixed speedup to apply to every
+    warehouse size and workload.
 
-IMPLICATION: do not suspend-and-resume too aggressively
-  Auto-suspend after 10 minutes: cache lost every 10 minutes
-  Cold queries take longer after resume (S3 reads, not SSD reads)
-  Balance: suspend when genuinely idle, but not after every single query`}</CodeBox>
+MEASURE:
+  QUERY_HISTORY exposes PERCENTAGE_SCANNED_FROM_CACHE for scan data.
+  Compare this together with BYTES_SCANNED, elapsed and queued time, and the
+  Query Profile. A higher cache percentage alone does not prove an overall
+  latency improvement if queueing, joins, spills, or result volume dominate.
 
-        <SubTitle>Cache layer 3 — the metadata cache, and designing around all three</SubTitle>
-        <CodeBox label="Metadata cache and architecting queries around caching">{`CACHE LAYER 3: METADATA CACHE (cloud services layer)
-  What:     Table statistics and micro-partition metadata
-  Where:    Cloud services layer (persistent), updated on every write
-  Cost:     Included in storage fees
+TRADE-OFF:
+  Keeping a warehouse running may preserve useful cache state, but a running
+  warehouse consumes credits even when it is idle. Choose auto-suspend by
+  comparing workload cadence, measured cache benefit, latency requirements,
+  and idle usage—not by following a fixed timer for every warehouse.`}</CodeBox>
 
-  WHAT IT ENABLES:
-    SHOW TABLES, COUNT(*), MAX(id): answered from metadata alone
-    SELECT COUNT(*) FROM large_table  → returns instantly from metadata
-    SELECT MAX(updated_at) FROM silver.orders  → metadata-only query
-    These appear with result_from_cache=TRUE and elapsed time < 100ms
-    regardless of table size
+        <SubTitle>Metadata is an optimizer input, not a guaranteed third query cache</SubTitle>
+        <CodeBox label="Metadata, cache behavior, and freshness boundaries">{`MICRO-PARTITION METADATA:
+  Snowflake records metadata about stored micro-partitions. The optimizer
+  can use supported metadata to plan queries and prune partitions. This is
+  distinct from reusing a complete persisted query result and from reading
+  table data out of a running warehouse's cache.
 
-ARCHITECT YOUR QUERIES AROUND CACHING:
-  BI tool scheduled refreshes: refresh at fixed intervals AFTER pipeline runs,
-    not before — otherwise analysts get cached stale results
-  Warm-up queries: some teams run a "warm-up" script after each pipeline run
-    to pre-populate the disk cache for common dashboard queries
-  Avoid cache busting: parameterised queries with user-specific WHERE clauses
-    never hit the result cache — each user's variation is a different SQL text`}</CodeBox>
+DO NOT ASSUME:
+  • Every COUNT(*), MAX(), SHOW, or aggregate is answered from metadata.
+  • A metadata-based optimization has a fixed latency such as 100 ms.
+  • A query-history cache percentage means that the complete result was reused.
+  • Persisted-result reuse remains eligible after referenced table data
+    changes. Data state is part of the documented eligibility conditions.
+  • A faster response alone proves that persisted-result reuse occurred.
+
+FRESHNESS CHECKLIST:
+  1. Confirm that the pipeline committed to the exact relation queried.
+  2. Check the source watermark/version and the warehouse's query result.
+  3. Inspect the BI tool's own cache and refresh schedule separately.
+  4. For repeat-query tests, control USE_CACHED_RESULT and distinguish
+     result reuse from the warehouse data cache.
+
+Parameterized statements with different values are not automatically the
+same exact statement for persisted-result reuse. Driver parameterization,
+statement text, session settings, privileges, and object state all matter.`}</CodeBox>
 
         <TryThis>
-          Run the same non-trivial SELECT twice in a row in Snowflake, with no changes
-          to the underlying tables in between. Check <code>result_from_cache</code> in
-          query history for the second run — you should see near-zero elapsed time.
-          Now run a query that touches a table you know just received new rows, and
-          watch the cache miss instead.
+          Run a deterministic SELECT twice in a test session. First compare the
+          normal behavior, then set USE_CACHED_RESULT = FALSE and repeat to separate
+          persisted-result reuse from warehouse data caching. Inspect Query History
+          and the Query Profile rather than treating a warehouse-cache percentage
+          as a persisted-result reuse flag. Record the input state, scanned bytes,
+          cache-scan percentage,
+          queue time, and elapsed time; the result is workload- and eligibility-dependent.
         </TryThis>
       </section>
 
@@ -621,63 +719,87 @@ ARCHITECT YOUR QUERIES AROUND CACHING:
           problems and unexpectedly high Snowflake bills.
         </Para>
 
-        <SubTitle>Warehouse sizes, and scaling up vs scaling out</SubTitle>
+        <SubTitle>Warehouse sizes, credits, scaling up, and scaling out</SubTitle>
 
-        <SubSubTitle>The size table and what each credit buys</SubSubTitle>
-        <CodeBox label="Warehouse sizes — credits, nodes, and local cache">{`Size      Credits/Hour  Nodes  Local Cache  Best for
-─────────────────────────────────────────────────────────────────────
-X-Small   1             1      ~70 GB       Light queries, small tables, dev
-Small     2             2      ~140 GB      Moderate queries, staging
-Medium    4             4      ~280 GB      dbt production runs, typical analytics
-Large     8             8      ~560 GB      Large dbt jobs, complex SQL
-X-Large   16            16     ~1.1 TB      Very large joins, ML feature extraction
-2X-Large  32            32     ~2.2 TB      Batch processing, largest datasets
-3X-Large  64            64     ~4.4 TB      Extreme scale (rare — very expensive)
-4X-Large  128           128    ~8.8 TB      Almost never needed
+        <SubSubTitle>Documented Gen1 standard-warehouse credit rates are not dollar prices</SubSubTitle>
+        <CodeBox label="Reference rates for Snowflake Gen1 standard warehouses">{`Size       Credits per full hour (Gen1 standard warehouse)
+──────────────────────────────────────────────────────────
+X-Small    1
+Small      2
+Medium     4
+Large      8
+X-Large    16
+2X-Large   32
+3X-Large   64
+4X-Large   128
 
-Credit cost (US East, 2026 approximate): $2–$4/credit, depending on plan
-tier (Standard/Enterprise/Business-Critical) and cloud provider/region
-X-Small running 1 hour: 1 credit × $2 = $2
-2X-Large running 1 hour: 32 credits × $2 = $64`}</CodeBox>
+INTERPRETATION:
+  The size describes compute resources per warehouse cluster. Moving one
+  size up approximately doubles compute and the Gen1 full-hour credit rate.
+  This reference table is not a promise about every warehouse generation,
+  provider, region, cloud-service feature, or account contract. Snowflake
+  documents Gen2 separately; check the current service-consumption table.
+
+  Credits are usage units, not dollars. The credit's price comes from the
+  account's contract/pricing terms. Snowflake documents per-second billing
+  after a 60-second minimum each time a warehouse starts or resumes; resizing
+  also has documented billing behavior. Confirm the current rules before
+  estimating a bill.
+
+  Example unit calculation only: one hour on a Gen1 Medium standard
+  warehouse corresponds to 4 warehouse credits at the documented rate.
+  Dollar cost requires the applicable contract rate and may not represent
+  storage, Cloud Services, serverless features, or total account charges.`}</CodeBox>
 
         <SubSubTitle>Scale up for single-query performance, scale out for concurrency</SubSubTitle>
-        <CodeBox label="Scale up vs scale out">{`SCALE UP (larger warehouse): single-query performance
-  A complex dbt model that spills to disk on Medium: run it on Large
-  A join between two 10B-row tables: needs X-Large to fit in memory
-  Useful for: single-job batch transformations, ML feature computation
+        <CodeBox label="Scale up vs scale out — match the change to the evidence">{`SCALE UP (larger warehouse):
+  May provide more compute resources per cluster and can help some queries.
+  Test it when Query Profile evidence suggests compute/memory pressure, such
+  as significant spill, and compare elapsed time, credits, and result parity.
+  Spill can also reflect skew, join shape, or data volume; resizing is not
+  automatically the root-cause fix.
 
-SCALE OUT (multi-cluster warehouse): concurrency
-  Multiple small clusters serving many users simultaneously
-  Each cluster gets its own set of nodes
-  Incoming queries routed to least-busy cluster
-  Useful for: analyst-heavy workloads, BI tool dashboard loads
+SCALE OUT (multi-cluster warehouse):
+  Adds clusters to serve concurrent work and can reduce queuing when the
+  workload and scaling policy permit. It is primarily a concurrency control,
+  not a guarantee that one query will finish faster.
+  Each cluster has separate running compute and cache state. Consider the
+  added credit usage and workload isolation when evaluating the change.
 
   ALTER WAREHOUSE ANALYTICS_WH SET
       MIN_CLUSTER_COUNT = 1
       MAX_CLUSTER_COUNT = 5
       SCALING_POLICY = 'ECONOMY';  -- or 'STANDARD'
-  ECONOMY: scale out only when existing clusters are fully loaded
-  STANDARD: scale out proactively when queue starts building`}</CodeBox>
+  Scaling policy affects when clusters are started/stopped to balance
+  responsiveness and credit consumption. Check current Snowflake behavior
+  and observe queue history; do not interpret the setting as an exact
+  least-busy routing or capacity guarantee.`}</CodeBox>
 
-        <SubSubTitle>Auto-suspend defaults by warehouse purpose, and the sizing decision process</SubSubTitle>
-        <CodeBox label="Auto-suspend settings and the warehouse sizing decision process">{`AUTO-SUSPEND AND AUTO-RESUME:
-  Auto-suspend: warehouse turns off after N minutes idle (no compute cost)
-  Auto-resume: first query after suspend wakes the warehouse (1-5 second delay)
+        <SubSubTitle>Auto-suspend and a workload-based sizing experiment</SubSubTitle>
+        <CodeBox label="Choosing suspension, size, and concurrency settings from measurements">{`AUTO-SUSPEND AND AUTO-RESUME:
+  A suspended warehouse stops warehouse credit consumption and drops its
+  warehouse data cache. Auto-resume can restart it when work arrives, with
+  startup behavior that varies by configuration and service state.
 
-  RECOMMENDED SETTINGS BY WAREHOUSE PURPOSE:
-    dbt transformation warehouse:  AUTO_SUSPEND = 300  (5 min)
-    Analyst self-service:          AUTO_SUSPEND = 600  (10 min, keep warm for users)
-    Dashboard service account:     AUTO_SUSPEND = 60   (1 min, cache warms fast)
-    Dev/test warehouse:            AUTO_SUSPEND = 60   (minimise idle cost)
+  There is no universally correct 1-, 5-, or 10-minute setting. Compare:
+    • Idle intervals and resulting billed warehouse usage
+    • Cold-start and warm-query latency for representative workloads
+    • Warehouse cache reuse and whether it changes total elapsed time
+    • Freshness, availability, and service-level requirements
 
 WAREHOUSE SIZING DECISION PROCESS:
-  1. Run the query on Medium first
-  2. Check query profile: is it spilling to disk?
-     → Yes: memory is insufficient → size up to Large or X-Large
-  3. Check partitions scanned: is it scanning all partitions?
-     → Yes: cluster keys or query filter issue — sizing up won't help
-  4. Check queue time: are queries waiting for the warehouse?
-     → Yes: scale out (multi-cluster) or separate workloads into dedicated warehouses`}</CodeBox>
+  1. Capture a baseline query and workload: data version, query text,
+     warehouse size, concurrent load, queue time, execution time, bytes
+     scanned, partitions scanned, local/remote spill, and result parity.
+  2. If queue time dominates, investigate workload isolation and concurrency;
+     a larger single cluster may not resolve queueing.
+  3. If scan work dominates, investigate projection, pruning, join input,
+     and data layout before increasing compute.
+  4. If spill or operator time dominates, identify the spilling operator,
+     skew, join/aggregation shape, and resource pressure. Test a size change
+     against the same workload and compare credits as well as latency.
+  5. Keep the change only if it improves the target service objective at an
+     acceptable cost; re-check under representative concurrency.`}</CodeBox>
 
         <SubTitle>Warehouse isolation — separating workloads</SubTitle>
 
@@ -717,16 +839,24 @@ GRANT USAGE ON WAREHOUSE analyst_wh       TO ROLE analyst_role;
 GRANT USAGE ON WAREHOUSE dashboard_wh     TO ROLE metabase_service_role;
 
 -- Cost attribution: each warehouse's credit usage is separately trackable
-SELECT warehouse_name, SUM(credits_used) AS total_credits
+SELECT warehouse_name,
+       SUM(credits_used_compute) AS compute_credits,
+       SUM(credits_used_cloud_services) AS cloud_services_credits,
+       SUM(credits_used) AS total_metered_credits
 FROM snowflake.account_usage.warehouse_metering_history
 WHERE start_time >= DATEADD('day', -30, CURRENT_DATE)
 GROUP BY 1
 ORDER BY 2 DESC;`}</CodeBox>
-        <Output>{`WAREHOUSE_NAME     TOTAL_CREDITS
-DBT_PIPELINE_WH    420
-ANALYST_WH         190
-DASHBOARD_WH        65
-→ per-team compute cost, clear enough to chargeback to business units`}</Output>
+        <Output>{`WAREHOUSE_NAME     COMPUTE_CREDITS   CLOUD_SERVICES_CREDITS   TOTAL_METERED_CREDITS
+DBT_PIPELINE_WH    (measured)        (measured)                (measured)
+ANALYST_WH         (measured)        (measured)                (measured)
+DASHBOARD_WH       (measured)        (measured)                (measured)
+
+Use the view's documented latency and billing notes. CREDITS_USED includes
+compute and Cloud Services usage before any applicable Cloud Services billing
+adjustment; it is not necessarily the final billed credit amount. Query-level
+attributed compute also excludes warehouse idle usage. Reconcile account
+chargeback with the applicable metering/billing view and contract.`}</Output>
       </section>
 
       <Divider />
@@ -737,9 +867,12 @@ DASHBOARD_WH        65
         <SectionTitle>Snowflake vs BigQuery vs Redshift — Architectural Differences</SectionTitle>
 
         <Para>
-          These three warehouses dominate the market and appear in almost every
-          data engineering job. They are architecturally different in ways that
-          matter for performance tuning, cost management, and platform design.
+          Snowflake, BigQuery, and Amazon Redshift expose different storage,
+          compute, concurrency, and management models. The comparison below is
+          a starting map, not a ranking or an exhaustive feature list. Features,
+          service availability, limits, and prices vary by edition, region,
+          deployment model, and account configuration; verify the current
+          provider documentation for a design decision.
         </Para>
 
         <CompareTable
@@ -751,37 +884,44 @@ DASHBOARD_WH        65
           ]}
           keys={['dim', 'snowflake', 'bigquery', 'redshift']}
           rows={[
-            { dim: 'Storage model', snowflake: 'Managed S3 (micro-partitions)', bigquery: 'Capacitor columnar format on Colossus', redshift: 'Local attached storage per node (RA3: S3-backed)' },
-            { dim: 'Compute model', snowflake: 'Named virtual warehouses — you size them', bigquery: 'Serverless — you set slot reservations or on-demand', redshift: 'Named clusters — you provision node types and count' },
-            { dim: 'Scaling', snowflake: 'Scale up/down warehouse size; multi-cluster for concurrency', bigquery: 'Automatic — serverless, scales to terabytes per query', redshift: 'Manual cluster resize; Concurrency Scaling for bursts' },
-            { dim: 'Cost model', snowflake: 'Pay per second of warehouse time + storage', bigquery: 'On-demand: $6.25/TB scanned; or flat reservation slots', redshift: 'Pay per node-hour (provisioned) or per query (Serverless)' },
-            { dim: 'Performance tuning', snowflake: 'Cluster keys, warehouse sizing, result cache management', bigquery: 'Partition and cluster tables, avoid SELECT *, avoid cross-joins', redshift: 'Distribution keys, sort keys, VACUUM, ANALYZE, WLM queues' },
-            { dim: 'Concurrency', snowflake: 'Multi-cluster warehouse for concurrent users', bigquery: 'Unlimited — serverless handles concurrency automatically', redshift: 'WLM queues + Concurrency Scaling for bursts' },
-            { dim: 'JSON / semi-structured', snowflake: 'VARIANT type — native JSON with dot notation access', bigquery: 'JSON/RECORD types — nested and repeated fields', redshift: 'SUPER type (Redshift PartiQL) — less mature' },
-            { dim: 'Data sharing', snowflake: 'Native — share live data across accounts without copying', bigquery: 'Analytics Hub — publish/subscribe data exchange', redshift: 'Data sharing across clusters in same region' },
-            { dim: 'Cloud native', snowflake: 'Multi-cloud (AWS, Azure, GCP) — same experience', bigquery: 'Google Cloud native', redshift: 'AWS native (deep integration with S3, Glue, SageMaker)' },
-            { dim: 'Best for (2026)', snowflake: 'Multi-cloud, SQL-heavy platforms, strong data sharing', bigquery: 'Google Cloud, serverless simplicity, petabyte queries', redshift: 'AWS-native stack, Redshift-native ML, tight S3 integration' },
+            { dim: 'Storage model', snowflake: 'Provider-managed compressed, columnar micro-partitions; underlying storage details are abstracted', bigquery: 'Managed columnar storage; physical implementation is service-managed', redshift: 'Managed storage depends on node family; RA3 separates compute from managed storage' },
+            { dim: 'Compute model', snowflake: 'Virtual warehouses with configurable size and cluster settings', bigquery: 'On-demand query capacity or slot-based capacity using reservations/editions', redshift: 'Provisioned clusters or Redshift Serverless, with different capacity controls' },
+            { dim: 'Scaling', snowflake: 'Resize a warehouse; multi-cluster warehouses can address eligible concurrency workloads', bigquery: 'On-demand capacity is managed by Google; reservations and autoscaling have configured capacity/limits', redshift: 'Provisioned resize and concurrency features; Serverless capacity behavior differs' },
+            { dim: 'Cost model', snowflake: 'Credits for warehouse and other usage plus storage; contract price and service usage matter', bigquery: 'On-demand bytes processed or capacity/slot-hour pricing; storage and other operations may add charges', redshift: 'Provisioned node/capacity pricing or Serverless usage pricing; region and configuration matter' },
+            { dim: 'Performance tuning', snowflake: 'Projection, pruning, measured clustering, warehouse workload/cost settings', bigquery: 'Projection, partitioning/clustering, bytes estimates, reservations and job details', redshift: 'Distribution/sort design, workload management, automatic optimization and maintenance evidence' },
+            { dim: 'Concurrency', snowflake: 'Warehouse queues, isolation, and multi-cluster behavior depend on settings and workload', bigquery: 'Available slots, reservations, quotas, and contention shape concurrent work; not unlimited', redshift: 'Workload management, capacity, and configured concurrency features shape throughput' },
+            { dim: 'JSON / semi-structured', snowflake: 'VARIANT and supported semi-structured data operations', bigquery: 'JSON plus STRUCT/ARRAY data types and query operations', redshift: 'SUPER and PartiQL for supported semi-structured operations' },
+            { dim: 'Data sharing', snowflake: 'Provider-supported sharing features with eligibility and account/region constraints', bigquery: 'Analytics Hub and related sharing features subject to product configuration', redshift: 'Redshift data sharing subject to supported deployment and region constraints' },
+            { dim: 'Cloud availability', snowflake: 'Available on supported cloud providers and regions; capabilities can vary', bigquery: 'Google Cloud service with region-specific availability and behavior', redshift: 'AWS service with integrations and capabilities that vary by deployment' },
+            { dim: 'Selection questions', snowflake: 'Compare operating model, sharing, workload isolation, governance, and contract', bigquery: 'Compare bytes-based versus capacity pricing, slot needs, and Google Cloud fit', redshift: 'Compare AWS integration, managed/provisioned operations, and query workload fit' },
           ]}
         />
 
-        <SubTitle>Redshift distribution keys and sort keys — the manual tuning that matters</SubTitle>
+        <SubTitle>Redshift distribution and sort design — guided by workload evidence</SubTitle>
 
         <SubSubTitle>Matching distribution keys so joins don't move data across the network</SubSubTitle>
-        <CodeBox label="Distribution styles and matching DISTKEYs">{`# DISTRIBUTION STYLES:
-# EVEN:   rows distributed round-robin across nodes — good default for small tables
-# KEY:    rows with same distribution key value go to same node — good for joins
-# ALL:    entire table copied to every node — for small dimension tables
-# AUTO:   Redshift decides based on table size (modern default)
+        <CodeBox label="Distribution styles and a join-key hypothesis">{`# DISTRIBUTION STYLES:
+# AUTO: Redshift's default when no distribution style is specified; the
+#       service can choose and change a style based on table characteristics.
+# EVEN: distributes rows across slices without using a key value.
+# KEY:  distributes rows using a column's values; matching values can be
+#       co-located when the participating tables have compatible design.
+# ALL:  copies a table to each node, increasing storage and write/load work.
 
--- Tables joined on order_id should share the same distribution key:
+# Choosing KEY is a workload hypothesis, not a rule that every joined pair
+# must share a key. Evaluate join frequency, table sizes, distribution skew,
+# filters, and the redistribution shown by representative query plans.
+
+-- Illustrative design for tables frequently joined on order_id:
 CREATE TABLE silver.orders (
     order_id    BIGINT      NOT NULL,
     customer_id BIGINT,
+    order_date  DATE,
     amount      DECIMAL(10,2),
     ...
 ) DISTKEY(order_id) SORTKEY(order_date);
--- order_id is the join column → co-locate orders and order_items on same node
--- order_date is the most common filter → sort key enables range pruning
+-- Consider order_id only if the join workload and value distribution support it.
+-- A sort key can help supported range/filter workloads; verify the plan and scan.
 
 CREATE TABLE silver.order_items (
     order_id    BIGINT,
@@ -790,28 +930,37 @@ CREATE TABLE silver.order_items (
     ...
 ) DISTKEY(order_id);  -- same DISTKEY as orders → join without data movement
 
-# WITHOUT MATCHING DISTKEYS:
-# JOIN between orders (node 1,2,3) and order_items (node 4,5,6):
-# Redshift must REDISTRIBUTE one table across the network before joining
-# This is the most expensive join operation — 10-100× slower than co-located`}</CodeBox>
+# If distribution is not compatible for a join, the plan can show data
+# redistribution or broadcast. The cost depends on input sizes, network work,
+# skew, and other operators; no fixed slowdown multiplier applies.`}</CodeBox>
 
-        <SubSubTitle>Reading distribution in EXPLAIN, sort key types, and required maintenance</SubSubTitle>
-        <CodeBox label="Checking distribution, sort keys, and running VACUUM/ANALYZE">{`# CHECKING QUERY DISTRIBUTION:
-# In EXPLAIN output, look for:
-# DS_BCAST_INNER: broadcasting inner table to all nodes (expensive for large tables)
-# DS_DIST_BOTH:   redistributing both tables (most expensive)
-# DS_DIST_NONE:   co-located join (fastest — what you want)
+        <SubSubTitle>Reading distribution, choosing sort design, and understanding maintenance</SubSubTitle>
+        <CodeBox label="Plan signals, sort design, and automated maintenance">{`# DISTRIBUTION SIGNALS IN REDSHIFT EXPLAIN:
+# DS_DIST_NONE: the join does not require redistribution of those inputs.
+# DS_BCAST_INNER: an inner input is broadcast to nodes.
+# DS_DIST_BOTH: both inputs are redistributed.
+# These are plan clues, not a universal ranking. Check input rows/bytes,
+# skew, filters, and runtime evidence before changing table design.
 
-# SORT KEYS:
-# COMPOUND SORTKEY(col1, col2): efficient for filters on col1 or (col1, col2)
-# INTERLEAVED SORTKEY(col1, col2): equal efficiency for any subset — but VACUUM slower
-# For time-series data: SORTKEY(ingestion_date, event_date) — match your query patterns
+# SORT DESIGN:
+# SORTKEY AUTO lets Redshift's automatic table optimization choose where
+# supported. An explicit compound key is order-sensitive; its leading
+# columns matter for common filter patterns. Interleaved keys have different
+# trade-offs and should be selected only after checking current AWS guidance.
+# Match the sort design to observed queries, data changes, and maintenance.
 
-# VACUUM and ANALYZE:
-# Redshift does not auto-update table statistics — must run manually:
-VACUUM silver.orders;    -- reclaim deleted space, re-sort unsorted region
-ANALYZE silver.orders;   -- update table statistics for query optimizer
--- Run after large loads. Without current statistics: query planner makes poor choices.`}</CodeBox>
+# ANALYZE:
+# Automatic analyze is enabled by default and updates statistics in the
+# background; COPY into an empty table also analyzes it. Check table stats
+# and the workload before running an explicit ANALYZE after a large change.
+
+# VACUUM:
+# Redshift automatically sorts data and runs VACUUM DELETE in the background.
+# Manual VACUUM can still be appropriate when automatic maintenance has not
+# met the workload's needs; inspect maintenance status and query evidence.
+# Both commands have workload/locking/performance considerations.
+ANALYZE silver.orders;   -- example only when an explicit stats refresh is warranted
+VACUUM silver.orders;    -- example only when measured maintenance is needed`}</CodeBox>
       </section>
 
       <Divider />
@@ -822,67 +971,84 @@ ANALYZE silver.orders;   -- update table statistics for query optimizer
         <SectionTitle>Reading Query Plans — Finding the Bottleneck</SectionTitle>
 
         <Para>
-          A query plan is the execution strategy the database chose for your
-          SQL. Reading it tells you exactly what the warehouse is doing — which
-          operations take the most time, whether indexes or cluster keys are being
-          used, and where the bottleneck is. Every data engineer should be able
-          to read a basic query plan.
+          A query plan or profile exposes parts of an engine's chosen execution
+          strategy; it is evidence to interpret, not a guarantee that one
+          operator name identifies the root cause. Snowflake Query Profile,
+          PostgreSQL EXPLAIN, and Redshift EXPLAIN have different outputs.
+          Compare estimates with runtime evidence where the engine exposes it,
+          and check queueing, input volume, skew, cache behavior, and spills
+          before changing the physical design.
         </Para>
 
         <SubTitle>Snowflake query profile — what to look for</SubTitle>
 
         <SubSubTitle>The operators you'll see, and the metrics attached to each</SubSubTitle>
-        <CodeBox label="Snowflake query profile — operators and metrics">{`SNOWFLAKE QUERY PROFILE (accessed via UI after query runs):
-  Shows a node-by-node execution graph with time and data statistics.
+        <CodeBox label="Snowflake Query Profile — inspect the actual execution">{`SNOWFLAKE QUERY PROFILE:
+  Snowsight shows the executed query's operator graph and available runtime
+  statistics. The exact details vary with the statement and service version.
 
-OPERATOR TYPES YOU WILL SEE:
-  TableScan:       reading micro-partitions from S3 or local cache
-  Filter:          applying WHERE conditions
-  Join:            HASH JOIN, MERGE JOIN, or NESTED LOOP
-  Aggregate:       GROUP BY computation
-  Sort:            ORDER BY
-  WindowFunction:  OVER (PARTITION BY ... ORDER BY ...)
-  Exchange:        redistributing data between nodes for parallel ops
+AREAS TO INSPECT:
+  Table scan:      bytes and partitions scanned; cache information where shown
+  Filter:          rows entering/leaving the operator and predicate behavior
+  Join:            input sizes, join type, skew, and any redistribution/spill
+  Aggregate/sort:  rows, memory/spill evidence, and operator time
+  Queueing:        time waiting for resources, distinct from execution time
 
-KEY METRICS PER OPERATOR:
-  Time (ms):             how long this operator took
-  Rows / Bytes:          how much data this operator processed
-  Partitions scanned:    (TableScan only) vs total partitions`}</CodeBox>
+Use the Account Usage QUERY_HISTORY view for documented fields such as
+TOTAL_ELAPSED_TIME, QUEUED_OVERLOAD_TIME, BYTES_SCANNED, PARTITIONS_SCANNED,
+PARTITIONS_TOTAL, and local/remote bytes spilled. Check the field definitions,
+view latency, retention, and role privileges before using it operationally.`}</CodeBox>
 
-        <SubSubTitle>Four bottleneck patterns and their fixes</SubSubTitle>
-        <CodeBox label="Bottleneck patterns and fixes">{`1. TableScan reads most partitions:
-   Metric: "Partitions scanned: 9,800 / 10,000"
-   Cause:  No pruning — filter column not in cluster key
-   Fix:    ALTER TABLE CLUSTER BY (filter_column)
-           Or: check that filter uses column directly, not inside function
+        <SubSubTitle>Five bottleneck patterns, the evidence, and possible fixes</SubSubTitle>
+        <CodeBox label="Bottleneck hypotheses, evidence, and possible fixes">{`1. A scan reads many partitions or bytes:
+   Evidence: compare the profile's partitions/bytes scanned with the table,
+             predicate selectivity, and a comparable prior run.
+   Possible causes: weak locality, broad predicate, wide projection, or an
+                    expression the optimizer could not use effectively.
+   Next step: test projection, filter bounds, data layout, or clustering;
+              do not add a key from a partition percentage alone.
 
-2. Large HASH JOIN with spilling:
-   Metric: "Bytes written to local storage" > 0 (spill to disk)
-   Cause:  Join tables too large for memory at this warehouse size
-   Fix:    Size up the warehouse OR filter before joining to reduce size
+2. A join or aggregate spills:
+   Evidence: inspect local/remote spill, input rows/bytes, join keys, skew,
+             and which operator spills.
+   Possible causes: large or duplicated inputs, skew, join shape, resource
+                    pressure, or an unsuitable plan.
+   Next step: verify grain/cardinality and filter placement; benchmark a
+              size change only after checking the shape of the work.
 
 3. Slow Aggregate:
-   Metric: Aggregate node takes most of query time
-   Cause:  GROUP BY on many distinct values, many output rows
-   Fix:    Pre-aggregate in Silver/Gold dbt model if this runs frequently
+   Evidence: high operator time, large group cardinality, or substantial
+             repartitioning/input rows.
+   Possible next step: reduce unnecessary input, validate grouping grain, or
+                       consider a maintained aggregate when reuse justifies it.
 
-4. WindowFunction with many rows:
-   Metric: WindowFunction node is slow, large data volume
-   Cause:  OVER (PARTITION BY customer_id) when customer_id is unique
-   Fix:    Ensure PARTITION BY is on a selective column that groups rows`}</CodeBox>
-        <Output>{`Most query performance issues fall into one of three categories:
-partition pruning not working, join order wrong, or warehouse too small.
-Diagnose which one before applying any fix.`}</Output>
+4. Queueing dominates elapsed time:
+   Evidence: separate queued time from execution time and inspect concurrent
+             workloads and warehouse/slot/cluster capacity.
+   Possible next step: workload isolation, reservations, or concurrency
+                       scaling, depending on the provider and measured cause.
+
+5. A window or sort is expensive:
+   Evidence: inspect its input row count, partition/order keys, spill, and
+             whether the requested output requires the operation.
+   Possible next step: validate the result grain and order, then reduce
+                       unnecessary rows or benchmark an appropriate design.`}</CodeBox>
+        <Output>{`No single list of operator names diagnoses every warehouse. Tie the suspected
+cause to a measured symptom, choose one change, and rerun the same workload
+with the same data and comparable concurrency.`}</Output>
 
         <SubTitle>EXPLAIN in PostgreSQL — reading row estimates and scan types</SubTitle>
 
-        <SubSubTitle>A Hash Join query and its full EXPLAIN ANALYZE output</SubSubTitle>
-        <CodeBox label="PostgreSQL EXPLAIN ANALYZE — a Hash Join query">{`EXPLAIN ANALYZE
+        <SubSubTitle>A Hash Join query and an illustrative EXPLAIN ANALYZE plan</SubSubTitle>
+        <CodeBox label="Illustrative PostgreSQL EXPLAIN ANALYZE query">{`EXPLAIN ANALYZE
 SELECT o.order_id, c.name, o.amount
 FROM silver.orders o
 JOIN silver.customers c ON o.customer_id = c.customer_id
 WHERE o.order_date = '2026-03-17';`}</CodeBox>
-        <Output>{`Hash Join  (cost=12847.00..98432.00 rows=48234 width=28)
+        <Output>{`ILLUSTRATIVE OUTPUT — actual estimates, operators, and timings depend on the data,
+statistics, PostgreSQL version, configuration, and machine:
+
+Hash Join  (cost=12847.00..98432.00 rows=48234 width=28)
             (actual time=124ms..892ms rows=48109 loops=1)
   Hash Cond: (o.customer_id = c.customer_id)
   ->  Index Scan using idx_orders_date on orders o
@@ -898,27 +1064,33 @@ Planning Time: 1.2 ms
 Execution Time: 897 ms`}</Output>
 
         <SubSubTitle>What each line means, and the red flags to scan for</SubSubTitle>
-        <CodeBox label="Reading EXPLAIN output and red flags">{`WHAT TO READ:
-Index Scan (vs Seq Scan): orders is using an index on order_date ✓
-  → index was used for the WHERE filter — efficient
-Seq Scan on customers: full table scan — no index used
-  → 812,345 rows scanned just to build hash table — expected for large dim table
-Hash Join: one table (customers) loaded into hash table, other (orders) probed
-  → orders is the probe side (smaller matching set) — correct order ✓
-actual time vs cost: actual rows 48,109 vs estimated 48,234 — close ✓
-  if actual >> estimated: stale statistics, run ANALYZE
+        <CodeBox label="Reading PostgreSQL estimates and runtime evidence">{`WHAT TO READ:
+Index Scan: the plan chose an index path for this predicate. It is not
+  automatically faster; random heap access and selectivity affect the choice.
+Seq Scan: reads table pages sequentially. It can be appropriate for a large
+  fraction of a table, small tables, or a plan where sequential I/O is cheaper.
+Hash Join: one input is used to build a hash table and the other probes it;
+  check input sizes, memory, join cardinality, and actual rows.
+Estimated versus actual rows: large differences can point to skew, stale or
+  insufficient statistics, correlated predicates, or estimation limits.
+EXPLAIN ANALYZE: executes the statement and reports measured plan details;
+  use care with statements that have side effects and understand measurement
+  overhead. A plain EXPLAIN shows a proposed plan, not observed runtime.
 
-RED FLAGS IN EXPLAIN OUTPUT:
-Seq Scan on large table with filter → missing index
-Hash Join with very different estimated vs actual rows → stale stats → ANALYZE
-Nested Loop with large outer table → wrong join type for this size → HashJoin needed
-Sort on large data set without index → ORDER BY without index → add index or avoid`}</CodeBox>
+INVESTIGATION CLUES, NOT AUTOMATIC FIXES:
+• A sequential scan is not proof that an index is missing or needed.
+• An index scan is not proof the plan is optimal.
+• A row-estimate mismatch is a prompt to inspect statistics and data shape;
+  ANALYZE may help, but does not repair every estimation problem.
+• Sorts and nested loops can be correct for some input sizes and semantics.`}</CodeBox>
 
         <TryThis>
-          Take your slowest recurring query and open its Snowflake Query Profile (or run
-          EXPLAIN ANALYZE if it's Postgres/Redshift). Find the single most expensive
-          operator first, before changing anything — most engineers waste time optimizing
-          a step that was never the actual bottleneck.
+          Take a slow recurring query and use the provider's appropriate evidence:
+          Snowflake Query Profile and Query History; PostgreSQL EXPLAIN (ANALYZE
+          only when executing the statement is safe); or Redshift EXPLAIN plus
+          its query-monitoring/history tools. Separate queueing from execution,
+          identify the dominant scan/join/spill, and state one measurable
+          hypothesis before changing anything.
         </TryThis>
       </section>
 
@@ -932,23 +1104,23 @@ Sort on large data set without index → ORDER BY without index → add index or
         {[
           {
             wrong: '"Columnar storage is just better than row storage, full stop"',
-            right: 'Part 02 is explicit that this only holds for analytical queries reading a few columns from many rows. Row storage remains superior for OLTP workloads — a transactional UPDATE or a point lookup by primary key needs every column of one specific row, which row storage reads naturally and columnar storage has to reassemble.',
+            right: 'Columnar storage is often efficient for scans that read a subset of columns across many records. Row-oriented storage often suits point reads or transactional changes, but the best layout depends on the access pattern, indexes, page layout, and engine. Neither layout wins for every operation.',
           },
           {
             wrong: '"If a query is slow, the fix is always to size up the warehouse"',
-            right: 'Part 05\'s sizing decision process is explicit that sizing up only helps when the query profile shows spilling to disk — a memory problem. If Part 03\'s pruning check shows the query is scanning nearly every micro-partition, a bigger warehouse just scans the same 98% of data faster and more expensively; the fix is a cluster key, not more compute.',
+            right: 'A larger warehouse can help some compute- or memory-constrained queries, but spill can also come from skew or query shape. If scan work dominates, additional compute may not reduce the unnecessary input. Use the profile to distinguish scan, queue, join, and spill work; test the least costly change and measure it.',
           },
           {
-            wrong: '"The result cache means dashboard data is always current"',
-            right: 'Part 04 is specific about the opposite risk: the result cache serves a cached result for up to 24 hours as long as the underlying tables haven\'t changed and the SQL text matches exactly. A dashboard refresh scheduled before the pipeline finishes can silently serve yesterday\'s numbers — this exact scenario appears in this lesson\'s Error Library.',
+            wrong: '"A fast dashboard response proves Snowflake returned current persisted results"',
+            right: 'Part 04 distinguishes Snowflake persisted-result eligibility from warehouse data caching and BI-tool caching. A changed referenced table prevents persisted-result reuse under the documented conditions, but a BI cache, a query against the wrong relation, or an incomplete publication can still show stale data. Check each boundary rather than blaming Snowflake result reuse by default.',
           },
           {
-            wrong: '"CLUSTER BY works like an index — add it to any column you filter on"',
-            right: 'Part 03\'s cluster key selection rules explicitly warn against this: clustering a small table, a boolean, or a microsecond-precision timestamp adds ongoing reclustering compute cost for little or no pruning benefit. Unlike a free index in an OLTP database, a Snowflake cluster key is a background job that keeps running and keeps costing credits.',
+            wrong: '"CLUSTER BY is an index that guarantees fewer partitions are scanned"',
+            right: 'A Snowflake clustering key can improve co-location and pruning for some large-table workloads, but it is not an index and does not force a scan ratio. Reorganization is conditional and incurs service usage. Consider the query pattern, data order, maintenance and storage effects, and measured before/after profiles; no table-size or cardinality rule replaces that analysis.',
           },
           {
             wrong: '"Snowflake, BigQuery, and Redshift are interchangeable — it\'s all just SQL"',
-            right: 'Part 06\'s comparison table shows the compute and storage models are fundamentally different — Redshift\'s DISTKEY has no equivalent in Snowflake\'s micro-partition model, and treating the platforms as identical is exactly how teams end up with unmatched Redshift distribution keys and the expensive DS_DIST_BOTH joins covered in Part 06 and this lesson\'s Error Library.',
+            right: 'Part 06 compares different compute, storage, and management models. Redshift distribution choices affect data movement in some plans, while Snowflake uses a different storage/pruning model. A DS_DIST_BOTH plan is a clue to inspect inputs, skew, and workload cost; it is not by itself proof of a particular design error or runtime.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -970,7 +1142,7 @@ Sort on large data set without index → ORDER BY without index → add index or
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>Cutting a Snowflake Bill by 60% Without Losing Performance</SectionTitle>
+        <SectionTitle>Investigating Warehouse Spend With Measured Workload Evidence</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -983,86 +1155,101 @@ Sort on large data set without index → ORDER BY without index → add index or
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — FreshCart · CFO asks why Snowflake bill doubled in 3 months
+            Illustrative case — FreshCart · warehouse compute usage increased
           </div>
 
           <Para>
-            FreshCart's Snowflake bill grew from $4,200/month to $11,800/month
-            over three months. The data team is asked to investigate and reduce
-            the cost. Here is the systematic approach.
+            This is a synthetic teaching scenario, not a report about a real
+            company or a promised savings result. Suppose a team's measured
+            warehouse compute usage increased over several reporting periods.
+            The goal is to locate the source, form testable hypotheses, and
+            compare a controlled before/after workload. Warehouse credits are
+            not the same thing as the account's final invoice.
           </Para>
 
-          <CodeBox label="Snowflake cost investigation and optimisation">{`-- STEP 1: Find the top credit consumers
+          <CodeBox label="Snowflake cost investigation and workload optimization">{`-- STEP 1: Compare metered usage by warehouse for a fixed period
 SELECT warehouse_name,
-       SUM(credits_used)                                  AS total_credits,
-       SUM(credits_used) * 2                              AS approx_usd_cost,
-       COUNT(*)                                           AS query_count
+       SUM(credits_used_compute)                           AS compute_credits,
+       SUM(credits_used_cloud_services)                    AS cloud_services_credits,
+       SUM(credits_used)                                   AS total_metered_credits,
+       SUM(credits_attributed_compute_queries)             AS query_attributed_credits
 FROM snowflake.account_usage.warehouse_metering_history
 WHERE start_time >= DATEADD('month', -3, CURRENT_DATE)
 GROUP BY 1
-ORDER BY 2 DESC;
+ORDER BY compute_credits DESC;
 
--- Results:
--- COMPUTE_WH       4,890 credits  $9,780  182,433 queries  ← 83% of bill
--- DBT_PIPELINE_WH    420 credits    $840      284 queries
--- ML_WH               80 credits    $160        8 queries
+-- Illustrative metering results (credits, not dollars or invoice totals):
+-- COMPUTE_WH       4,890 compute credits
+-- DBT_PIPELINE_WH    420 compute credits
+-- ML_WH               80 compute credits
+-- Warehouse metering has documented latency and cloud-services adjustments.
+-- Reconcile billed usage with the appropriate account-level billing view.
 
--- COMPUTE_WH is the problem — one warehouse doing everything.
+-- COMPUTE_WH is the first investigation target, not automatically the cause.
 
--- STEP 2: Find the most expensive queries on COMPUTE_WH
-SELECT query_text,
+-- STEP 2: Find query and queue symptoms on COMPUTE_WH
+SELECT query_id,
+       start_time,
        total_elapsed_time / 1000 / 60           AS duration_min,
-       credits_used_cloud_services               AS cloud_credits,
+       queued_overload_time / 1000               AS queued_overload_seconds,
+       bytes_scanned / 1024 / 1024 / 1024       AS scanned_gib,
        partitions_scanned,
        partitions_total,
-       bytes_scanned / 1024 / 1024 / 1024       AS gb_scanned
+       bytes_spilled_to_local_storage / 1024 / 1024 / 1024  AS local_spill_gib,
+       bytes_spilled_to_remote_storage / 1024 / 1024 / 1024 AS remote_spill_gib
 FROM snowflake.account_usage.query_history
 WHERE warehouse_name = 'COMPUTE_WH'
   AND start_time >= DATEADD('month', -1, CURRENT_DATE)
-ORDER BY credits_used_cloud_services DESC
+ORDER BY total_elapsed_time DESC
 LIMIT 20;
 
--- Top 3 queries explain 60% of the cost:
--- 1. dbt gold.customer_ltv model: 28 min, 892 partitions/892 total (100% scan)
--- 2. Metabase dashboard refresh: 12 min, runs every 5 min (12× per hour)
--- 3. Analyst's ad-hoc explore: 45 min, ran 8 times today
+-- Runtime and scan fields diagnose work; QUERY_HISTORY does not assign the
+-- warehouse's total compute credits to each query by this ordering.
+-- Compare the query sample with warehouse-level metering and workload logs.
 
 -- STEP 3: Fix the top issues
 
--- Issue 1: dbt Gold model scanning all partitions
--- Check query profile → TableScan shows no pruning on customers table
--- customers table has no CLUSTER BY
+-- Issue 1: dbt Gold model scans many partitions on a recurring customer filter
+-- Confirm the profile, predicate, table growth, and query frequency first.
+-- If the data and workload justify it, test clustering with an explicit
+-- baseline and include automatic-clustering usage in the cost comparison.
 ALTER TABLE silver.customers CLUSTER BY (tier, city);
--- After reclustering: customer_ltv model scans 8% of partitions → 28min → 4min
+-- In this synthetic example, a later representative run showed fewer scanned
+-- partitions and lower elapsed time. This outcome is not guaranteed.
 
--- Issue 2: Metabase dashboard refreshing every 5 minutes
--- Gold metrics don't change more than once per hour (Silver pipeline is hourly)
--- Fix: change Metabase refresh to 60 minutes
--- Additionally: Metabase now hits result cache on most refreshes → near-instant
+-- Issue 2: a dashboard executes more often than its data-freshness contract
+-- Compare refresh cadence with publication time and user freshness needs.
+-- Reduce redundant runs only if consumers still receive the required update.
+-- Snowflake persisted-result reuse is conditional; inspect it separately
+-- from any Metabase/Tableau or application-level cache.
 
--- Issue 3: Analyst using X-Large warehouse for small queries
--- Query profile shows: 95% idle, 5% actual work
--- Analyst's connection string was set to use compute_wh (X-Large by mistake)
--- Fix: reassign analyst to analyst_wh (Small), add query timeout 10 minutes
+-- Issue 3: analysts and dashboards share a warehouse with batch jobs
+-- Check queue time, query patterns, warehouse sizes, and idle usage.
+-- Test workload isolation and right-size against representative queries;
+-- do not infer the correct size from row count or warehouse labels alone.
 ALTER USER analyst_priya SET DEFAULT_WAREHOUSE = 'ANALYST_WH';
 
 -- Issue 4: One warehouse for everything — separate workloads
--- Create dedicated warehouses (as shown in Part 05)
--- dbt_pipeline_wh (Medium), analyst_wh (Small+multi-cluster), dashboard_wh (X-Small)
+-- Consider dedicated warehouses where isolation, queueing, and attribution
+-- justify their additional operational and potential credit cost.
+-- Choose sizes and multi-cluster policies by measurement.
 
--- STEP 4: Verify improvement
--- After 30 days with all fixes:
--- Total credits: 1,840 (was 5,390) → 66% reduction
--- Query performance: unchanged or improved (better pruning for dbt model)
--- Analyst experience: better (dedicated warehouse, no contention with pipeline)`}</CodeBox>
+-- STEP 4: Verify with comparable windows and workload
+-- Illustrative aggregate compute usage: 5,390 credits before, 1,840 after.
+-- Difference: (5,390 - 1,840) / 5,390 ≈ 65.9% for this synthetic example.
+-- This is not a universal saving, a dollar amount, or the full account bill.
+-- Re-check query correctness, freshness, queueing, latency, idle usage,
+-- clustering/service usage, storage, and billed credits before claiming success.`}</CodeBox>
 
           <Para>
-            The cost reduction was entirely from better configuration — no query
-            rewrites, no architecture changes. Separating warehouses, fixing cluster
-            keys, adjusting dashboard refresh rates, and ensuring analysts used the
-            right warehouse size reduced the bill by 66%. Most Snowflake overspend
-            comes from these operational patterns rather than intrinsically expensive
-            queries.
+            The credit arithmetic is part of the synthetic exercise, not an
+            independently verified customer outcome. A team should report
+            the period, metering view, workloads, freshness and latency targets,
+            and non-warehouse charges used in its comparison. Separate
+            warehouses, clustering changes, and refresh schedules can help a
+            particular workload, but each also has trade-offs. Keep a proposed
+            change only when repeatable measurements show that its benefit
+            justifies its ongoing compute, storage, and operational cost.
           </Para>
         </div>
       </section>
@@ -1077,63 +1264,55 @@ ALTER USER analyst_priya SET DEFAULT_WAREHOUSE = 'ANALYST_WH';
         {[
           {
             q: 'Q1. Why is columnar storage faster than row storage for analytical queries?',
-            a: `Columnar storage stores all values of a single column contiguously on disk, while row storage stores all values of a single row contiguously. This difference has profound performance implications for analytical queries that read a small number of columns from a large table.
+            a: `Row-oriented storage places fields from a record together; columnar formats group values by column within their storage units. For an analytical query that references only a few columns, a columnar engine can often avoid reading unrelated columns. That is a reduction in potential input work, not a universal latency multiplier.
 
-Consider a query: SELECT SUM(amount) FROM orders WHERE status = 'delivered'. This query needs only two columns (amount and status) from a table with perhaps 200 columns. In row storage, every row's 200 columns must be read from disk to access the two needed columns — 99% of the data read is immediately discarded. In columnar storage, only the status column and amount column are read. For a 200-column table, this is a 100× reduction in I/O.
+For a simplified estimate, assume a table has 200 equal-width columns and 1.6 TB of uncompressed logical row payload. A query projecting three columns selects 3/200, or 1.5%, of that modeled payload: 24 GB. The arithmetic is useful only under those assumptions. Real I/O also depends on row/page or row-group boundaries, variable-width values, compression, metadata, filters, cache, and execution operators. In a row-oriented system, page reads and indexes affect the work; it is not accurate to describe every query as necessarily reading exactly every column of every row.
 
-The second advantage is compression. Columnar storage groups similar data together — all amounts in one block, all statuses in another. Compression algorithms work much better on homogeneous data. A status column with 5 distinct values out of 500 million rows compresses to nearly nothing with dictionary encoding. A row block containing amounts, statuses, IDs, and timestamps has low compressibility because the values are heterogeneous.
+Column groups can also expose repeated or correlated values to dictionary, run-length, delta, bit-packing, and general-purpose compression. The format, codec, cardinality, ordering, and values determine the actual result. For a five-value status column, dictionary encoding can store identifiers and dictionary entries rather than repeat full strings, but page and dictionary overhead remain. Neither a fixed compression ratio nor an exact reduction follows from the columnar layout alone.
 
-The combined effect is significant: a query that would read 1.6 TB in a 200-column row-oriented table might read 24 GB in a columnar store — 66× less I/O, 5-10× better compression, and the CPU operates on much smaller datasets. This is why Snowflake, BigQuery, Redshift, and Parquet all use columnar storage for analytical workloads. Row storage remains superior for OLTP workloads where you need all columns of a specific row — a transactional UPDATE or a point lookup by primary key reads the entire row naturally in row storage.`,
+The practical advantage is workload-dependent: projections, predicate pushdown, and pruning can reduce different parts of the work, while data layout and compression affect bytes. Measure scan bytes, elapsed time, cache use, and billed units with the target engine. Column stores are commonly suited to broad analytical scans; row stores often suit point reads and transactional changes. Neither layout is universally faster for every operation.`,
           },
           {
             q: 'Q2. What is a Snowflake virtual warehouse and how should you decide what size to use?',
-            a: `A Snowflake virtual warehouse is a named cluster of compute nodes (CPU and memory) that executes queries. Virtual warehouses are independent of each other and of storage — Snowflake's data lives in managed S3 and is queried by whichever warehouse you assign to the session. Each warehouse has its own local SSD cache and its own resource pool.
+            a: `A Snowflake virtual warehouse supplies compute for supported queries and data operations. It is logically separate from Snowflake's managed database storage. Snowflake documents warehouse sizes and credit-consumption rates, but those rates do not expose a universal node count, cache capacity, dollar price, or query-to-size guarantee. Gen1 and Gen2 standard warehouses, cloud availability, and account pricing must be distinguished.
 
-The sizes range from X-Small (1 credit per hour, 1 node) to 4X-Large (128 credits per hour, 128 nodes). Larger warehouses have more CPU, more memory, more nodes, and a larger local disk cache.
+Start with a representative workload and inspect its query history/profile. Separate queue time from execution; inspect bytes and partitions scanned, operator work, cache contribution, and local/remote spill. Spill can indicate resource pressure, but skew, join or aggregate shape, and input volume also matter. If scans dominate, check projection, pruning, and the predicate before resizing. If one operator spills, test a larger size against the same input and concurrency, then compare correctness, latency, and credit usage.
 
-The decision process for warehouse sizing starts with running the query on a Medium warehouse. Then examine the query profile. If the query shows spilling to local storage (bytes written to local storage > 0), the warehouse is running out of memory — size up to Large or X-Large. If the query is scanning all micro-partitions with no pruning, sizing up will not help — the bottleneck is I/O from a missing cluster key, not compute.
-
-A warehouse that is too large wastes money (you are paying for idle nodes). A warehouse too small causes queries to spill to disk and run slower than they would on a properly-sized warehouse.
-
-The other factor is workload type. Scale up (larger single warehouse) improves single-query performance — complex dbt models, large joins, memory-intensive operations. Scale out (multi-cluster warehouse) improves concurrency — when many analysts run queries simultaneously and queue for the warehouse. Use separate dedicated warehouses for different workload types: transformation pipelines on a Medium warehouse, analysts on a Small multi-cluster warehouse, dashboards on an X-Small warehouse. Separating workloads prevents contention, enables per-team cost attribution, and ensures a long dbt run does not block analyst queries.`,
+Resizing a warehouse changes compute resources per cluster and may improve some queries; it does not guarantee a speedup or fix every plan. A multi-cluster warehouse can address some concurrency/queueing patterns, but it is not a way to make one query intrinsically faster and can use additional credits. Workload-specific warehouses may improve isolation and attribution, while adding operational complexity and potentially separate running/idle usage. Choose size, scaling, and suspension from measured service objectives and account costs, not from row counts or a universal Medium/Small/X-Small recipe.`,
           },
           {
             q: 'Q3. What is Snowflake\'s result cache and when does it help vs when does it hurt?',
-            a: `Snowflake's result cache stores the complete result set of every query in the cloud services layer for 24 hours. When an identical query is run again within that window and the underlying data has not changed, Snowflake returns the cached result immediately — no warehouse time used, zero compute cost.
+            a: `Snowflake can persist a query result and reuse it rather than execute an eligible identical statement. Persisted results normally expire after 24 hours; reuse resets retention up to a maximum of 31 days after the original execution. Reuse depends on exact statement matching, unchanged eligible data/micro-partitions, applicable settings and privileges, retained results, and other documented conditions. Non-reusable functions and excluded objects can prevent a hit. Even when the conditions appear satisfied, reuse is not guaranteed; USE_CACHED_RESULT can disable it.
 
-The result cache helps dramatically for repeated queries on slowly-changing data. A BI dashboard that refreshes every 5 minutes showing daily revenue aggregates will hit the result cache on most refreshes (since the underlying Silver pipeline runs hourly, not every 5 minutes). The result is instant — sub-second responses for what would otherwise be a 30-second query.
+This is distinct from the warehouse data cache. That cache can make table reads faster for a running warehouse when needed data is available there; suspension drops it. Query History's PERCENTAGE_SCANNED_FROM_CACHE describes scanned table data from cache, not a universal persisted-result-hit flag. Inspect the appropriate Snowsight query details and current documentation rather than treating elapsed time or zero scanned bytes as conclusive by itself.
 
-The conditions for a cache hit are strict: the exact same SQL text (including whitespace and case), the same session parameters, the same user permissions, and no changes to the underlying tables since the result was cached. The cache is invalidated whenever any referenced table receives new data via DML or INSERT.
+Persisted-result reuse should not be blamed for stale data when a referenced table has changed, because changed data affects eligibility. If a dashboard shows old values after a pipeline completes, verify that the pipeline published to the queried relation, that the consumer uses the expected version, and that the BI/application has not served its own cached response. Schedule refreshes according to the data-freshness contract and verify the publication boundary.
 
-The result cache hurts when analysts expect fresh data but receive stale cached results. If the Silver pipeline ran at 08:00 and loaded new orders for March 17, but an analyst's query for March 17 revenue is cached from 07:45 before the pipeline ran, they see yesterday's answer. The fix is to schedule BI dashboard refreshes after the pipeline completes, not on a fixed interval that may run before the pipeline.
-
-The result cache also does not help for parameterised queries where different users pass different values. SELECT * FROM orders WHERE customer_id = 4201938 and SELECT * FROM orders WHERE customer_id = 4201939 are different SQL texts — neither hits the other's cache. For user-specific dashboards, the result cache is largely ineffective and the local disk cache (which caches the underlying micro-partition data) is what provides performance.`,
+Different literal values make different statement text and should not be assumed to share a persisted result. Driver parameters and session configuration can affect eligibility. Test parameterized workloads and user/role access in the actual client; the warehouse data cache may still help with repeated table reads even when persisted-result reuse does not occur.`,
           },
           {
             q: 'Q4. What is a distribution key in Redshift and why does it matter for join performance?',
-            a: `A distribution key in Redshift determines which node in the cluster stores each row. Rows with the same distribution key value are stored on the same node. This design decision profoundly affects join performance.
+            a: `A Redshift distribution style controls how rows are distributed across compute. With KEY distribution, a selected column influences row placement; a compatible design on frequently joined tables can co-locate matching key values and avoid some movement. AUTO is the default when no distribution style is specified and can change the style as table characteristics change.
 
-Redshift is a massively parallel database where data is distributed across multiple nodes. When a query joins two large tables, the most efficient execution is to have matching rows on the same node — the join happens locally without network transfer. When matching rows are on different nodes, Redshift must redistribute one or both tables across the network before joining. This redistribution is called a broadcast or hash redistribution and is one of the most expensive operations in a distributed system.
+EXPLAIN clues include DS_DIST_NONE, DS_BCAST_INNER, and DS_DIST_BOTH. They show distribution work in the proposed plan, not a fixed runtime ranking. Inspect table/input sizes, skew, filters, join frequency, and observed execution. A key that is unique but poorly balanced can create skew; matching keys are not automatically right for every pair of tables.
 
-When you set the same distribution key on two tables that are frequently joined — say, DISTKEY(order_id) on both orders and order_items — rows with the same order_id land on the same node. A join between them requires no data movement at all. In the EXPLAIN output, this shows as DS_DIST_NONE (no distribution needed) — the optimal case.
+DISTSTYLE ALL copies a table to each node and can avoid moving a small, relatively stable dimension for some joins, but multiplies storage and increases load/update work. AUTO or another style may be better. EVEN distributes without a selected key and can be reasonable when there is no useful distribution key, but it is not immune to workload costs.
 
-Without matching distribution keys, a join between orders (nodes 1-4) and order_items (also nodes 1-4, but different distribution) requires Redshift to redistribute order_items to match orders's distribution, or broadcast the smaller table to all nodes. The EXPLAIN output shows DS_DIST_BOTH or DS_BCAST_INNER — both are significantly more expensive.
-
-The practical rule: if two large tables are frequently joined, they should share the same distribution key on the join column. For small dimension tables (less than a few hundred MB), use DISTSTYLE ALL to copy the entire table to every node — this eliminates redistribution for any join to that table since every node has the full dimension locally. For tables with no clear join pattern, DISTSTYLE EVEN distributes rows round-robin and is a reasonable default that avoids any hotspots.`,
+Use the current automatic table optimization recommendations and query evidence before making an explicit design. On small or changing tables, the redistribution cost may be less than the cost of copying or maintaining data. Treat an explicit DISTKEY as a workload-specific trade-off, not a rule that all joins must use the same key.`,
           },
           {
             q: 'Q5. A Snowflake query that ran in 30 seconds last month now takes 8 minutes. No code changed. What would you check?',
-            a: `When a query degrades significantly without code changes, the cause is almost always in the data or the environment, not the SQL. I would investigate in this sequence.
+            a: `A slower query with unchanged SQL can have several causes. I would compare the exact workload and inspect evidence before changing the table or warehouse.
 
-First, check whether the underlying table grew significantly. More data means more partitions to scan. Query the partition count: SELECT TABLE_NAME, ACTIVE_BYTES, ROW_COUNT FROM information_schema.tables WHERE table_name = 'ORDERS'. If the table tripled in size, the query naturally takes longer even with good pruning.
+First, verify the query ID, session, warehouse, query text, parameters, and input/table version. Check whether the dashboard or application changed its refresh, filters, or cache behavior. Compare equivalent executions rather than a result-reused run with a cold execution.
 
-Second, check the query profile to see if micro-partition pruning is still working. Compare "Partitions scanned" to "Partitions total." If the ratio was previously 5% and is now 95%, something changed about data organisation. This can happen when new data was loaded in a different order than before (for example, a bulk historical backfill loaded old data after newer data, interleaving them in micro-partitions and breaking the natural date ordering that enabled pruning).
+Second, separate queue/compilation time from execution time. Use Query History and Query Profile to inspect QUEUED_OVERLOAD_TIME, total elapsed time, scanned bytes/partitions, cache-scan percentage, and local/remote spill. View history has documented latency and retention, so account for when the measurements become available.
 
-Third, check whether the CLUSTER BY was disrupted. A large out-of-order load can increase the average cluster depth significantly, degrading pruning. Check: SELECT SYSTEM\$CLUSTERING_INFORMATION('silver.orders', '(order_date, store_id)'). If average_depth jumped from 1.5 to 8, the cluster key needs re-application via ALTER TABLE.
+Third, check data growth and predicates. More input may increase work, but table growth alone does not prove why latency changed. Compare partition and byte metrics, filters, projections, and rows entering each operator.
 
-Fourth, check whether the warehouse local disk cache was lost. If the warehouse was suspended and resumed (perhaps due to a configuration change reducing auto-suspend time), it starts cold with no cached micro-partition data. The first runs after resume read from S3 rather than local SSD.
+Fourth, inspect data locality and clustering information if the filter workload depends on it. A backfill or changed ingestion pattern can increase overlap, but it does not necessarily make every partition span the whole history or eliminate pruning. Compare clustering diagnostics and before/after profiles; consider automatic clustering only if the expected performance benefit justifies its usage.
 
-Fifth, check if the result cache was invalidated more frequently. If the pipeline's load schedule changed and now loads data more often, the result cache that used to serve the query now frequently misses. This is especially relevant for a BI dashboard that went from 30 seconds to 8 minutes — if it was hitting the result cache 95% of the time before and now misses it, the apparent query time increases dramatically.`,
+Fifth, check warehouse state and workload concurrency. Suspension drops the warehouse data cache; a cold run may differ from a warm one. Also inspect queueing, concurrent jobs, size/cluster changes, spills, and service events. A result-cache miss can change how much work is executed, but it should not be treated as stale persisted results after table changes. Finally, compare the output for correctness before accepting a performance change.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1159,24 +1338,24 @@ Fifth, check if the result cache was invalidated more frequently. If the pipelin
 
         {[
           {
-            q: 'Wrapping the filter column in a function — WHERE YEAR(order_date) = 2026 — and being surprised pruning stopped working',
-            a: 'Part 03\'s pruning section and this lesson\'s Error Library both cover this exact anti-pattern: Snowflake\'s micro-partition metadata stores min/max on the raw column, not on the result of a function applied to it, so any function wrapping the filter column forces a full scan. Rewrite the filter as a direct range comparison on the column itself.',
+            q: 'Assuming a function-wrapped predicate either always prunes or always forces a full scan',
+            a: 'The optimizer may or may not be able to use available metadata for a particular expression. Compare the query profile for the expression and an equivalent half-open range predicate, while checking time-zone and boundary semantics. Prefer the direct range when it expresses the intended filter clearly, but verify rather than claiming every function disables pruning.',
           },
           {
             q: 'Sizing a warehouse up whenever a query is slow, without checking why it\'s slow first',
-            a: 'Part 05\'s sizing decision process is explicit that a bigger warehouse only fixes a memory problem (spilling to disk). If the real cause is Part 03\'s missing pruning, a bigger warehouse just scans the same near-100% of partitions faster and more expensively — check the query profile before reaching for a size increase.',
+            a: 'A larger warehouse can help some workloads but may add credits without fixing queueing, broad scans, skew, or an inefficient query shape. Separate queue and execution time, inspect scan/spill/operator metrics, and compare a controlled size change against the same workload before keeping it.',
           },
           {
-            q: 'Loading a large historical backfill in random or unsorted order, then being surprised query performance collapses afterward',
-            a: 'Part 03\'s cluster key section and this lesson\'s Error Library both describe this scenario: an out-of-order backfill interleaves old and new data across micro-partitions, destroying the natural date ordering that pruning depended on. Load historical data in chronological order, or recluster immediately after a large out-of-order load.',
+            q: 'Treating a historical backfill as proof that pruning is either intact or completely broken',
+            a: 'A backfill can change data locality and increase overlap between partition ranges, but the effect depends on load order, table state, filters, and existing clustering. Compare representative query profiles and clustering diagnostics before and after the load. Consider an ingestion or clustering change only when measured benefits justify maintenance usage.',
           },
           {
-            q: 'Assuming a frequently-joined dimension table\'s distribution key doesn\'t matter because the table is "small"',
-            a: 'Part 06 is specific that DISTSTYLE ALL exists exactly for this case — a small dimension table copied to every node eliminates redistribution entirely. Leaving it on DISTSTYLE EVEN or an unrelated key forces Redshift to redistribute it across the network on every join, which is the DS_DIST_BOTH pattern covered in Part 06 and the Error Library.',
+            q: 'Assuming every small Redshift dimension should use DISTSTYLE ALL',
+            a: 'ALL can avoid some join movement by copying a table to each node, but it multiplies storage and can increase load/update work. The current default AUTO may choose a suitable style, and redistributing a small table can be cheaper than maintaining copies. Compare the plan, table size/change rate, skew, and workload before overriding AUTO.',
           },
           {
-            q: 'Never running VACUUM or ANALYZE after a large Redshift load, then blaming the query for a bad join plan',
-            a: 'Part 06 states plainly that Redshift does not auto-update table statistics — a large load without a follow-up ANALYZE leaves the query planner working from stale row counts, which produces exactly the kind of poor join-order and join-type decisions this lesson\'s Error Library shows for Redshift.',
+            q: 'Running VACUUM and ANALYZE after every Redshift load without checking automatic maintenance',
+            a: 'Redshift automatically analyzes tables by default and automatically sorts data and runs VACUUM DELETE in the background. Automatic work may skip small changes or already-current statistics; use table/statistics and workload evidence to decide whether manual ANALYZE or VACUUM is needed. Do not assume either that all maintenance is manual or that automatic maintenance always meets a particular workload objective.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1194,33 +1373,33 @@ Fifth, check if the result cache was invalidated more frequently. If the pipelin
       {/* ── Error Library ────────────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }} data-toc-kind="plain">
         <SectionTag text="// Error Library" />
-        <SectionTitle>Errors You Will Hit — And Exactly Why They Happen</SectionTitle>
+        <SectionTitle>Warehouse Errors and Surprises — Evidence, Causes, and Fixes</SectionTitle>
 
         {[
           {
             error: `Snowflake query suddenly takes 45 minutes — query profile shows "Partitions scanned: 10,000 / 10,000" despite a WHERE clause on order_date`,
-            cause: 'The query uses a function on the partition column: WHERE DATE_TRUNC(\'day\', created_at) = \'2026-03-17\'. Snowflake cannot use micro-partition metadata for the column value when a function is applied to it. The metadata shows min/max of created_at (a timestamp), but the function result (a date) is not in the metadata. Snowflake must scan all partitions to evaluate the function.',
-            fix: 'Rewrite the filter to use the column directly without a function. For date truncation: WHERE created_at >= \'2026-03-17\'::TIMESTAMPTZ AND created_at < \'2026-03-18\'::TIMESTAMPTZ. For extracting year: WHERE created_at >= \'2026-01-01\' AND created_at < \'2027-01-01\'. This lets Snowflake compare the filter value directly to the min/max metadata in each micro-partition and prune correctly.',
+            cause: 'The profile shows many partitions scanned for a date-filtered query. A function-wrapped predicate is one hypothesis, but expression optimization, partition ranges, data locality, and other plan details determine whether metadata can help. The SQL expression alone does not prove that every partition must be read.',
+            fix: 'Compare the original with a semantically equivalent half-open range, using the correct timestamp/time-zone boundaries: WHERE created_at >= <start> AND created_at < <next_start>. Inspect bytes and partitions scanned for both runs on the same data. If pruning remains weak, review clustering/data locality, predicate selectivity, and the actual table scan rather than assuming the rewrite alone will fix it.',
           },
           {
             error: `Snowflake bill doubled after a bulk historical backfill — queries that previously ran in 30 seconds now take 8 minutes`,
-            cause: 'The bulk backfill loaded 2 years of historical data in random order (not chronologically sorted). This interleaved old and new data in micro-partitions, destroying the natural date ordering. Previously, a filter for "last 7 days" pruned 99% of partitions because recent data was in recent partitions. After the backfill, every partition has data from random dates, so the min/max range for each partition spans 2 years — no pruning is possible.',
-            fix: 'Run CLUSTER BY on the table after the backfill to re-organise micro-partitions by date: ALTER TABLE silver.orders CLUSTER BY (order_date). Snowflake runs a background reclustering job that re-sorts the data. Monitor progress with SYSTEM\$CLUSTERING_INFORMATION until average_depth returns below 2. For future backfills, load historical data in chronological order or load to a staging table first and insert with ORDER BY date.',
+            cause: 'The backfill changed the table\'s data locality, and the measured query profile now shows more overlapping partition ranges and scan work for the recent-date predicate. An out-of-order load can contribute, but does not necessarily make every partition span the entire history or eliminate pruning.',
+            fix: 'Compare the affected query profile and SYSTEM$CLUSTERING_INFORMATION with an earlier representative baseline. Check whether automatic clustering is configured and whether the table/account uses the current supported implementation. If a clustering key or different load strategy is justified by recurring workload measurements, test the change and include its usage, storage, and query-latency effects. Do not use a fixed depth threshold as an automatic command to recluster.',
           },
           {
             error: `Redshift query takes 45 minutes with DS_DIST_BOTH in EXPLAIN output — both tables being redistributed before the join`,
-            cause: 'The two tables being joined (orders and payments) have different distribution keys. Orders is distributed by order_id but payments is distributed by payment_id (its primary key, not the join column). To join them on order_id, Redshift must redistribute both tables across nodes so that matching order_ids land on the same node. DS_DIST_BOTH means both tables are being shuffled — the most expensive redistribution type.',
-            fix: 'Align distribution keys on the join column: ALTER TABLE silver.payments ALTER DISTKEY order_id. After the table is redistributed, the join executes with DS_DIST_NONE (no redistribution needed). If the table is very large and cannot be altered without significant downtime, consider CTAS (CREATE TABLE AS SELECT) to create a new properly-distributed table, then swap it in. Run VACUUM and ANALYZE after any large redistribution.',
+            cause: 'The plan indicates both inputs are redistributed for this join. Different distribution design is one possible cause; AUTO, skew, input size, join filters, and the selected plan can also affect movement. DS_DIST_BOTH is a useful diagnostic signal, not proof that one specific key is wrong or a fixed multiplier for runtime.',
+            fix: 'Inspect the join inputs, key distribution/skew, table sizes, and query frequency. Compare an explicit compatible distribution design with AUTO or other options using representative EXPLAIN output and runtime monitoring. Account for redistribution/rebuild cost and automatic table optimization. Check automatic vacuum/analyze status; run manual maintenance only when the measured need and current AWS guidance support it.',
           },
           {
-            error: `All analyst queries are returning stale data — dashboard shows yesterday's numbers despite pipeline completing successfully 2 hours ago`,
-            cause: 'The result cache is serving cached query results from before the pipeline ran. The pipeline ran at 06:00 and completed at 06:45. Analysts began querying at 07:00 and their queries hit the result cache from before 06:00. If the warehouse the analysts use has result cache enabled (the default) and the query text is identical to earlier cached queries, Snowflake returns the cached result even though newer data exists.',
-            fix: 'The result cache is only invalidated when a table\'s data changes. Check whether the pipeline\'s writes are reaching the correct table and schema: SELECT MAX(ingested_at) FROM silver.orders. If ingested_at is recent, the table was updated and the result cache should have been invalidated. If the pipeline wrote to a staging table but the final swap or MERGE did not complete, the analysts\' target table was not updated. Also check: SHOW PARAMETERS LIKE \'USE_CACHED_RESULT\' — if it was disabled for testing and not re-enabled, results will never cache. The more likely issue is that the BI tool itself has its own layer of caching separate from Snowflake.',
+            error: `A dashboard shows yesterday's values after the warehouse pipeline reports success`,
+            cause: 'Snowflake persisted-result reuse is conditional on unchanged eligible data, so a committed change to a referenced table should not be explained as stale Snowflake result reuse. More likely candidates include a pipeline that wrote to staging but did not publish the expected relation, a consumer querying another database/schema/version, a freshness watermark mismatch, a transaction/publication gap, or a separate BI/application cache.',
+            fix: 'Trace the exact dashboard query and relation. Verify the source watermark, target table/view version, successful publication/commit, and the role/session used by the consumer. Compare a direct warehouse query with the dashboard result, then inspect and invalidate the BI/application cache if appropriate. Check USE_CACHED_RESULT only when diagnosing whether persisted-result reuse is enabled; disabling it is not a fix for an incorrectly published or consumer-cached dataset.',
           },
           {
-            error: `BigQuery query costs $47 for a single run against a 500GB table — SELECT * on a partitioned table scans the entire table`,
-            cause: 'BigQuery bills by bytes scanned. SELECT * reads all columns — in a wide table with 200 columns, you pay for all 200 columns even if only 3 are needed. BigQuery\'s on-demand pricing is $6.25 per TB scanned, so a full scan of 500 GB × $6.25/TB = $3.13 per query. But $47 suggests 7.5 TB was scanned — the table may be much larger than expected, or the partition filter is not being applied. BigQuery requires partition filters on partitioned tables to enable pruning, but does not enforce them unless require_partition_filter = TRUE.',
-            fix: 'Never use SELECT * in BigQuery production queries — specify only the columns you need. BigQuery is columnar and bills only for columns read. For a 200-column table reading 3 columns: cost drops from $3.13 to $0.047 (66× cheaper). Enable partition filter enforcement: ALTER TABLE silver.orders SET OPTIONS (require_partition_filter = TRUE) — this forces queries to include a partition column filter or fail with an error rather than silently running a full scan. For the immediate $47 bill: verify partitions are being used with EXPLAIN SELECT ... and check for partition filter in the query plan.',
+            error: `A BigQuery on-demand query processes far more bytes than expected`,
+            cause: 'Under on-demand pricing, bytes processed are a key billing input; selecting unnecessary columns or scanning more partitions than intended can increase them. Capacity-based pricing is a different model, and a fixed USD-per-TB figure is not portable across locations, pricing changes, and billing terms. A partitioned table can still process substantial data if the filter is broad or does not match the partitioning design.',
+            fix: 'Check the dry-run estimate and completed job details for bytes processed, the selected columns, partition filters, and the job execution details. Replace unnecessary SELECT * with an explicit projection when appropriate. If the dataset contract requires partition predicates, consider require_partition_filter and test that expected queries still work. Compare the billed model, location, currency, and current price sheet before estimating cost; do not infer savings from column count alone.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1256,7 +1435,7 @@ Fifth, check if the result cache was invalidated more frequently. If the pipelin
       <DEWorkshop title="Separate scan cost from queue and join cost"
         objective="Use query-profile evidence to choose between reducing scanned data, fixing a join and changing compute."
         prerequisites="Columnar formats, partitions and basic aggregate queries.">
-        <p>A dashboard query is slow. Before buying larger compute, inspect elapsed time by phase. A query can spend most of its time waiting for resources, scanning irrelevant partitions, shuffling a skewed join or spilling intermediate data to storage. Each needs a different remedy.</p>
+        <p>A dashboard query is slow. Before buying larger compute, inspect elapsed time by phase. A query can spend most of its time waiting for resources, scanning irrelevant partitions, shuffling a skewed join or spilling intermediate data to storage. Each needs a different remedy. Use a non-production account or a workload whose cost is approved; do not create load on a production warehouse just to complete this exercise.</p>
         <WorkshopCode language="python" expectedOutput={"full_scan_GB=100.0\nprojected_GB=5.0\nprojected_and_pruned_GB=0.5"}>{`table_bytes = 100 * 10**9
 total_columns, selected_columns = 40, 2
 matching_partition_fraction = 0.1
@@ -1266,26 +1445,82 @@ print(f"full_scan_GB={table_bytes / 10**9:.1f}")
 print(f"projected_GB={projected / 10**9:.1f}")
 print(f"projected_and_pruned_GB={pruned / 10**9:.1f}")`}</WorkshopCode>
         <p>This is an illustrative equal-column-width estimate, not a warehouse billing formula. Real compression, metadata, caching and selected-column widths differ. Verify scan bytes and partition statistics in the engine's profile. A projection reduces input work; it does not guarantee an equivalent reduction in elapsed time or cost.</p>
+        <h3>Practice: separate the three causes</h3>
+        <p>Choose one representative query and record its query ID, data version, warehouse size, concurrency, elapsed time, queued time, bytes/partitions scanned, local/remote spill, and output checksum or row count. Then compare a repeat run with persisted-result reuse disabled. What changed: queueing, warehouse data-cache contribution, scan work, spill, or correctness?</p>
+        <WorkshopCode language="sql">{`-- In a test session, run this before the representative query:
+ALTER SESSION SET USE_CACHED_RESULT = FALSE;
+
+-- Then run the query under test as a separate statement and record its query ID.
+-- ACCOUNT_USAGE has documented latency; allow the record to arrive.
+SELECT query_id,
+       start_time,
+       total_elapsed_time,
+       queued_overload_time,
+       bytes_scanned,
+       percentage_scanned_from_cache,
+       partitions_scanned,
+       partitions_total,
+       bytes_spilled_to_local_storage,
+       bytes_spilled_to_remote_storage
+FROM snowflake.account_usage.query_history
+WHERE query_id = '<captured-query-id>';`}</WorkshopCode>
+        <p><code>PERCENTAGE_SCANNED_FROM_CACHE</code> describes scanned table data read from the warehouse cache; it is not a persisted-result-reuse flag. <code>QUEUED_OVERLOAD_TIME</code> measures one queue category, not every source of elapsed time. Interpret the fields with Snowsight Query Profile and the current schema documentation.</p>
         <h3>Practice: design a fair comparison</h3>
-        <p>Run A finishes instantly from a result cache. Run B executes the query on cold compute. Can you use those two runs to prove one schema design is faster? Specify a fair test.</p>
+        <p>Run A returns quickly after a persisted-result reuse. Run B executes on a suspended/resumed warehouse with an empty data cache. Can those runs prove that one schema is faster? Design separate tests for result reuse, cold/warm warehouse data cache, queueing, and spill.</p>
         <WorkshopAnswer>
-          <p>Control result reuse, compute size, concurrency, input version and workload. Measure cold and warm behavior separately and include queue delay. Compare repeated representative queries, scanned bytes, spill and output correctness. For concurrency pressure, workload isolation or scaling out may help; for one skewed join, larger compute may only hide the design problem temporarily.</p>
-          <p>Assessment: state the observed bottleneck, the proposed change and the metric expected to move. Include the maintenance cost of clustering or materialized results.</p>
+          <p>Keep data version, query text, warehouse configuration, session settings, and input/output semantics fixed. For a warehouse-cache test, set <code>USE_CACHED_RESULT = FALSE</code> for both runs, suspend/resume only when measuring a cold cache, and record <code>PERCENTAGE_SCANNED_FROM_CACHE</code> for the warm run. For persisted-result reuse, test separately with <code>USE_CACHED_RESULT = TRUE</code> and the documented eligibility conditions satisfied; do not infer a hit from elapsed time alone. A query-history view may be delayed, so allow for its documented latency.</p>
+          <p>To diagnose queueing, compare an approved single-query baseline with a controlled, low-concurrency test in a non-production environment; capture queued time separately. To diagnose spill, use a representative query and inspect the operator plus local/remote spill, then test a size or query-shape change without changing both at once. Compare repeated runs and output correctness. Do not extrapolate the result to a different workload or assume that more cache percentage, a larger warehouse, or a cluster key must improve end-to-end latency.</p>
+          <p>Assessment: state the measured bottleneck, one proposed change, the metric expected to move, the result-validation method, the resource limit for the experiment, and the ongoing cost/maintenance trade-off. A production recommendation needs representative concurrency and an approved cost budget.</p>
         </WorkshopAnswer>
         <p>Further implementation: <a href="/learn/snowflake/performance-tuning">Snowflake performance tuning</a> and <a href="/learn/gcp/bigquery">BigQuery</a>.</p>
       </DEWorkshop>
 
+      <section style={{ marginTop: 40 }} aria-label="Official references">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Primary Documentation for Platform-Specific Behavior</SectionTitle>
+        <Para>
+          Warehouse behavior and pricing change over time and differ by service,
+          generation, region, edition, and account configuration. These official
+          references support the provider-specific examples above; use the
+          documentation and metering views for the deployment you actually run.
+        </Para>
+        <ul style={{ color: 'var(--muted)', lineHeight: 2, paddingLeft: 22 }}>
+          <li><a href="https://docs.snowflake.com/en/user-guide/tables-clustering-micropartitions" target="_blank" rel="noreferrer">Snowflake: Micro-partitions and data clustering</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/tables-clustering-keys" target="_blank" rel="noreferrer">Snowflake: Clustering keys and clustered tables</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/tables-auto-reclustering" target="_blank" rel="noreferrer">Snowflake: Automatic Clustering</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/querying-persisted-results" target="_blank" rel="noreferrer">Snowflake: Using persisted query results</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/performance-query-warehouse-cache" target="_blank" rel="noreferrer">Snowflake: Optimizing the warehouse cache</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/warehouses-overview" target="_blank" rel="noreferrer">Snowflake: Warehouse sizes and overview</a></li>
+          <li><a href="https://docs.snowflake.com/en/user-guide/cost-understanding-compute" target="_blank" rel="noreferrer">Snowflake: Understanding compute cost and credits</a></li>
+          <li><a href="https://docs.snowflake.com/en/sql-reference/account-usage/query_history" target="_blank" rel="noreferrer">Snowflake: ACCOUNT_USAGE QUERY_HISTORY fields</a></li>
+          <li><a href="https://docs.snowflake.com/en/sql-reference/account-usage/warehouse_metering_history" target="_blank" rel="noreferrer">Snowflake: Warehouse metering and credit attribution</a></li>
+          <li><a href="https://docs.snowflake.com/en/sql-reference/account-usage/metering_daily_history" target="_blank" rel="noreferrer">Snowflake: Daily metering and billed usage</a></li>
+          <li><a href="https://cloud.google.com/bigquery/pricing" target="_blank" rel="noreferrer">Google Cloud: BigQuery pricing models</a></li>
+          <li><a href="https://cloud.google.com/bigquery/docs/best-practices-costs" target="_blank" rel="noreferrer">Google Cloud: Estimate and control BigQuery costs</a></li>
+          <li><a href="https://docs.aws.amazon.com/redshift/latest/dg/c_choosing_dist_sort.html" target="_blank" rel="noreferrer">AWS: Redshift distribution styles</a></li>
+          <li><a href="https://docs.aws.amazon.com/redshift/latest/dg/c_ato-enabling-disabling-monitoring.html" target="_blank" rel="noreferrer">AWS: Redshift automatic table optimization</a></li>
+          <li><a href="https://docs.aws.amazon.com/redshift/latest/dg/t_Analyzing_tables.html" target="_blank" rel="noreferrer">AWS: Redshift table statistics and automatic analyze</a></li>
+          <li><a href="https://docs.aws.amazon.com/redshift/latest/dg/r_VACUUM_command.html" target="_blank" rel="noreferrer">AWS: Redshift VACUUM</a></li>
+          <li><a href="https://docs.aws.amazon.com/redshift/latest/dg/r_EXPLAIN.html" target="_blank" rel="noreferrer">AWS: Redshift EXPLAIN</a></li>
+          <li><a href="https://parquet.apache.org/docs/file-format/data-pages/encodings/" target="_blank" rel="noreferrer">Apache Parquet: Data-page encodings</a></li>
+          <li><a href="https://www.postgresql.org/docs/current/using-explain.html" target="_blank" rel="noreferrer">PostgreSQL: Using EXPLAIN</a></li>
+        </ul>
+      </section>
+
       <KeyTakeaways items={[
-        'Columnar storage is faster for analytics because queries only read the columns they need. A query using 3 of 200 columns reads 1.5% of the data vs 100% in row storage. Columnar also compresses better — homogeneous column data enables run-length encoding, dictionary encoding, and delta encoding that mixed-type row blocks cannot match.',
-        'Choose correct data types for maximum compression: DECIMAL for amounts (not VARCHAR), TIMESTAMPTZ for timestamps (enables delta encoding), BOOLEAN for flags (bit packing), properly-sized VARCHAR lengths. Never store numbers as strings — loses all numeric compression and comparison performance.',
-        'Snowflake has three layers: Cloud Services (query planner, metadata, result cache — always on), Virtual Warehouse (compute with local SSD cache — pay per second), Storage (micro-partitions on S3 — cheap). Understanding which layer a bottleneck is in determines the fix.',
-        'Snowflake micro-partition pruning works by comparing filter values to per-partition min/max metadata without reading any data. Pruning requires: filter on a column whose ordering is correlated with partition boundaries, no function applied to the filter column. Never apply functions to filter columns in WHERE clauses.',
-        'Cluster keys (CLUSTER BY) re-organise data so rows with similar values in the cluster key columns are co-located in the same micro-partitions. Use cluster keys for columns frequently used in WHERE filters where natural loading order does not provide pruning. Monitor clustering depth — values above 5 indicate reclustering is needed.',
-        'Snowflake\'s result cache returns query results instantly if the exact same SQL was run within 24 hours and no underlying data changed. Schedule BI dashboard refreshes after pipeline completion (data-driven), not on a fixed interval that may run before the pipeline and serve stale cached results.',
-        'Use separate virtual warehouses for separate workload types. dbt transformation pipeline, analyst self-service, and BI dashboard service accounts all have different resource needs and should not compete on the same warehouse. Dedicated warehouses enable per-team cost attribution and prevent pipeline runs from blocking analyst queries.',
-        'In Redshift, distribution keys (DISTKEY) determine which node stores each row. Tables frequently joined together should share the same distribution key on the join column — this enables DS_DIST_NONE (no redistribution at join time). DS_DIST_BOTH in EXPLAIN means both tables are being redistributed — the most expensive join type.',
-        'For Redshift performance: always run VACUUM after large loads (reclaims deleted space, re-sorts data) and ANALYZE (updates query planner statistics). Without current statistics, the query planner makes poor join order and join type choices. These must be run manually — Redshift does not auto-update statistics.',
-        'Read query profiles after any slow query. In Snowflake: check partitions scanned vs total (pruning), spill to disk (warehouse too small), and the slowest operator (bottleneck). In PostgreSQL EXPLAIN ANALYZE: check for Seq Scan where Index Scan is expected, large discrepancy between estimated and actual rows (stale statistics), and DS_DIST_BOTH in Redshift (wrong distribution keys).',
+        'Columnar projection can avoid reading unrelated columns for many analytical queries. A 3-of-200 column estimate is 1.5% of logical payload only under equal-width assumptions; it is not a promise about physical I/O, billed bytes, elapsed time, or cost. Verify the plan in the target engine.',
+        'Columnar layout can help compression, but actual size depends on values, cardinality, ordering, page boundaries, encoding, codec, and format. Parquet defines multiple encodings; managed warehouses can use provider-controlled representations. Do not apply a universal compression ratio.',
+        'Choose types that preserve domain meaning and support correct comparison and aggregation. Numeric values should use appropriate numeric types, timestamps should encode intended time-zone semantics, and identifiers may remain strings. A type does not guarantee a codec or compression ratio.',
+        'Snowflake documents Cloud Services, Query Processing, and Database Storage as logical architecture layers. Its micro-partitions contain 50–500 MB of uncompressed data and are stored compressed. Do not infer a particular physical cloud vendor, file format, or billed dollar price.',
+        'Snowflake can prune micro-partitions when supported predicates are incompatible with their recorded metadata ranges. A high partition-pruning percentage is not automatically the same as an equal bytes-saved or latency percentage; inspect bytes, operators, and output.',
+        'A Snowflake clustering key is not an index and does not guarantee a scan ratio. Consider query frequency, locality, clustering diagnostics, and automatic-reclustering usage; test benefits against storage, maintenance, and ingestion trade-offs. No universal table-size or depth threshold decides for every workload.',
+        'Persisted query results and warehouse data caching are different mechanisms. Persisted results normally expire after 24 hours, with reuse extending retention up to 31 days; eligibility depends on the exact statement, data, settings, privileges, and other documented conditions. Warehouse cache reuse is tied to a running warehouse and is dropped on suspension.',
+        'Snowflake warehouse credits are usage units, not a universal dollar price. Gen1 standard-warehouse rates are a reference only; generations, region, cloud, contract, Cloud Services adjustments, serverless usage, and storage affect actual charges.',
+        'BigQuery offers on-demand bytes-processed and capacity/slot-hour pricing. Reservations, slots, autoscaling, quotas, and location affect cost and concurrency; there is no unlimited-concurrency guarantee. Estimate bytes and inspect completed job details.',
+        'Redshift AUTO is the default distribution style when none is specified, and it can change distribution based on table characteristics. Choose explicit KEY, EVEN, or ALL only after examining join patterns, skew, table changes, storage, and plan/runtime evidence.',
+        'Redshift automatically analyzes statistics by default and automatically sorts data and runs VACUUM DELETE. Manual ANALYZE or VACUUM can still be appropriate when evidence and current AWS guidance support them; neither “always manual” nor “never manual” is correct.',
+        'Use provider-specific plan tools: Snowflake Query Profile/History, PostgreSQL EXPLAIN or EXPLAIN ANALYZE, and Redshift EXPLAIN plus query monitoring. A sequential scan, index scan, spill, or redistribution is evidence to interpret, not an automatic verdict.',
+        'In the workshop, separate persisted-result reuse, warehouse data-cache warmth, queueing, scan work, and spill. Control input, compute, concurrency, session settings, and result correctness; measure each mechanism separately before recommending a change.',
       ]} />
 
 

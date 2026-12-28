@@ -195,22 +195,22 @@ export default function MessageBrokersQueuesModule() {
 
         <Para>
           A message broker is an intermediary that decouples producers from
-          consumers in time, space, and implementation. The producer sends
-          data to the broker and immediately continues. The broker stores it
-          durably. The consumer reads from the broker whenever it is ready.
+          consumers in time, space, and implementation. Producers may enqueue
+          asynchronously but must handle delivery results. Durability, retention
+          and consumer availability depend on the broker and configuration.
           The producer and consumer never talk to each other directly. Neither
           knows the other's address. Neither knows when the other is running.
         </Para>
 
         <HighlightBox>
           <Para>
-            <strong>The three guarantees a broker makes that direct connections cannot:</strong>
+            <strong>Three useful forms of decoupling a broker can provide:</strong>
           </Para>
           <Para>
             <strong>Temporal decoupling —</strong> the consumer does not need
             to be running when the producer sends. A Stripe payment event
-            written at 3 AM is still there for the analytics consumer that
-            starts processing at 6 AM. The broker held it safely in between.
+            written at 3 AM can remain available for a consumer starting at
+            6 AM, if the write succeeded and retention and durability permit it.
           </Para>
           <Para>
             <strong>Spatial decoupling —</strong> the producer does not know
@@ -221,11 +221,11 @@ export default function MessageBrokersQueuesModule() {
           <Para>
             <strong>Rate decoupling —</strong> the producer and consumer can
             run at completely different speeds. The broker absorbs the
-            difference. If DoorDash's order service produces 50,000 events per
+            difference temporarily. If a fictional order service produces 50,000 events per
             second during the dinner rush but the fraud detection consumer
             can only process 10,000 per second, the broker buffers 40,000
-            events per second of lag without the producer slowing down or
-            losing data.
+            events per second of lag, subject to finite storage, quotas,
+            retention, replication and failure behavior.
           </Para>
         </HighlightBox>
 
@@ -255,24 +255,26 @@ export default function MessageBrokersQueuesModule() {
         <SubTitle>Queues — competing consumers, destructive reads</SubTitle>
 
         <Para>
-          A queue is a first-in, first-out data structure. Messages enter at
-          the tail and leave from the head. When a consumer reads a message
-          from a queue, that message is removed from the queue — it is gone.
-          No other consumer can read it. This is called a destructive read.
+          Many work queues distribute messages among competing consumers.
+          Depending on the broker, a delivered message may remain unacknowledged
+          or temporarily invisible until it is acknowledged, rejected or its
+          visibility timeout expires. Retries can redeliver it; FIFO and completion
+          ordering depend on the queue type and configuration.
         </Para>
 
         <Para>
           If multiple consumers are connected to the same queue, they compete
           for messages. Message 1 goes to consumer A. Message 2 goes to
           consumer B. Message 3 goes to consumer A again. Each message is
-          delivered to exactly one consumer. This is the competing consumers
+          assigned to one worker at a time in this simplified example, but a
+          failed or unacknowledged delivery can be retried. This competing consumers
           pattern — it is how you scale out work processing. You have 10,000
           emails to send; you put them in a queue and run 20 worker processes
           that each pull messages and send emails. The work is distributed
           automatically.
         </Para>
 
-        <CodeBox label="queue — competing consumers, each message delivered once">
+        <CodeBox label="queue — competing consumers in a successful run">
 {`# Queue behaviour:
 # Producer sends 5 messages: M1 M2 M3 M4 M5
 # Two consumers A and B both connected to the queue
@@ -280,30 +282,32 @@ export default function MessageBrokersQueuesModule() {
 # Queue state after all messages arrive:
 # [M1] [M2] [M3] [M4] [M5]
 
-# Consumer A pulls M1 → queue state: [M2] [M3] [M4] [M5]   (M1 is gone)
-# Consumer B pulls M2 → queue state: [M3] [M4] [M5]         (M2 is gone)
+# Consumer A pulls and acknowledges M1 → remaining: [M2] [M3] [M4] [M5]
+# Consumer B pulls and acknowledges M2 → remaining: [M3] [M4] [M5]
 # Consumer A pulls M3 → queue state: [M4] [M5]
 # Consumer B pulls M4 → queue state: [M5]
 # Consumer A pulls M5 → queue state: []
 
 # Result: M1 M3 M5 processed by A | M2 M4 processed by B
-# No message was delivered twice. No message was skipped.
-# Neither consumer can go back and re-read M1. It is gone.
+# This is one successful run, not a delivery guarantee. A crash before
+# acknowledgement may cause redelivery; an acknowledged message may no longer
+# be replayable from this queue, depending on the service.
 
 # Real use case: Amazon order fulfilment
 # 10,000 orders sitting in a queue
 # 50 fulfilment worker threads all pulling from the same queue
-# Each order is processed by exactly one worker — no double fulfilment`}
+# Workers compete for tasks; idempotency protects against duplicate fulfilment.`}
         </CodeBox>
 
         <SubTitle>Topics — multiple independent subscribers, non-destructive reads</SubTitle>
 
         <Para>
-          A topic is a durable, ordered log. Messages are appended to the log
+          In Kafka, a topic contains partitioned logs. Messages are appended
           and stay there. Multiple consumers can read from the same topic
           independently, each at their own pace, each maintaining their own
-          position. Reading a message does not remove it. Every consumer sees
-          every message.
+          position. Reading a message does not remove it. Separate groups can
+          each read retained records; members within a group share partitions.
+          Other products use the word topic differently.
         </Para>
 
         <Para>
@@ -321,7 +325,7 @@ export default function MessageBrokersQueuesModule() {
 # Producer sends 3 messages: M1 M2 M3
 # Three subscribers: notification-service, inventory-service, analytics-service
 
-# Topic log (append-only, nothing is removed):
+# Topic log (one partition; retention or compaction may later remove records):
 # offset 0: M1
 # offset 1: M2
 # offset 2: M3
@@ -332,7 +336,7 @@ export default function MessageBrokersQueuesModule() {
 
 # Neither inventory-service nor analytics-service being slow affects anyone else
 # notification-service cannot "take" messages away from the others
-# analytics-service can reset to offset 0 and replay all history
+# analytics-service can replay from offset 0 if the records remain available
 
 # If a 4th service joins now, it can also start from offset 0
 # and read M1 M2 M3 — even though they were written days ago
@@ -342,14 +346,14 @@ export default function MessageBrokersQueuesModule() {
         <Table
           headers={['', 'Queue', { label: 'Topic', color: '#00e676' }]}
           rows={[
-            { '0': 'Read semantics', '1': 'Destructive — message removed after delivery', '2': 'Non-destructive — message stays after reading' },
-            { '0': 'Fan-out', '1': 'No — each message delivered to one consumer', '2': 'Yes — each subscriber gets every message' },
-            { '0': 'Replay', '1': 'Not possible — message is gone after delivery', '2': 'Yes — reset offset to any point in retained history' },
+            { '0': 'Read semantics', '1': 'Acknowledgment / visibility rules vary', '2': 'Kafka reads do not remove records' },
+            { '0': 'Fan-out', '1': 'Competing workers share work; redelivery possible', '2': 'Independent Kafka groups read retained records' },
+            { '0': 'Replay', '1': 'Depends on queue and retention configuration', '2': 'Reset to available retained positions' },
             { '0': 'Consumer competition', '1': 'Consumers compete for messages — parallelism by default', '2': 'Consumer groups compete within a group; groups are independent' },
             { '0': 'State', '1': 'Queue empties as messages are consumed', '2': 'Log grows until retention period expires' },
             { '0': 'Ordering', '1': 'FIFO within the queue; across competing consumers, no global order', '2': 'Strict order within a partition' },
             { '0': 'Use for', '1': 'Task distribution — email jobs, resize jobs, payment processing workers', '2': 'Event broadcasting — notify many systems of the same event' },
-            { '0': 'Real-world example', '1': 'Sephora image resize queue — 1 image, 1 worker, processed once', '2': 'DoorDash order topic — 1 event, consumed by 8 different services' },
+            { '0': 'Illustrative example', '1': 'Image resize jobs distributed across workers', '2': 'Order events consumed by independent services' },
           ]}
         />
 
@@ -357,9 +361,9 @@ export default function MessageBrokersQueuesModule() {
           Most modern brokers (Kafka, AWS Kinesis, Azure Event Hubs, Google
           Pub/Sub) are topic-based. Traditional queue systems include
           RabbitMQ, AWS SQS, and Azure Service Bus. The reason topic-based
-          systems dominate in data engineering is replay — you cannot rebuild
-          a downstream system from scratch using a queue, because the data
-          is gone. With a topic, you reset the offset and replay.
+          systems are useful for replay over retained history. Product terminology
+          differs: some queues support fan-out, retention or redrive, and a
+          Kafka topic cannot replay records already removed.
         </Callout>
 
         <TryThis>
@@ -465,7 +469,8 @@ export default function MessageBrokersQueuesModule() {
           log cleaner thread periodically scans segments and deletes those
           past the retention boundary. This is why you can't delete an
           individual message from a topic — you can only wait for its
-          entire segment to age out.
+          entire segment to age out. Size retention and administrative deletion
+          also matter; compaction rewrites segments and removes older keyed records.
         </Para>
 
         <Callout type="warning">
@@ -488,17 +493,18 @@ export default function MessageBrokersQueuesModule() {
 
         <Para>
           A message sitting on one machine is one disk failure away from being
-          lost forever. Durability means a message, once acknowledged to the
-          producer, will survive any single machine failure. Replication is
-          how brokers achieve this.
+          lost in a failure. Replication and acknowledgment configuration can
+          improve durability, but survival depends on in-sync replicas, failure
+          mode, leader election and the producer's delivery result.
         </Para>
 
         <SubTitle>Leaders and followers</SubTitle>
 
         <Para>
           Each partition has one leader replica and zero or more follower
-          replicas, each on a different broker machine. All reads and writes
-          go through the leader. Followers continuously replicate the leader's
+          replicas, each on a different broker. Writes go through the leader;
+          follower fetching may be configured for consumers in supported setups.
+          Followers continuously replicate the leader's
           log — they fetch new messages as fast as the network allows and
           append them to their own local copy of the partition.
         </Para>
@@ -534,7 +540,7 @@ export default function MessageBrokersQueuesModule() {
 # With acks=1: producer only waits for broker-1 to confirm
 # → broker-1 crashes BEFORE broker-2 and broker-3 replicate offset 10,001
 # → offset 10,001 is LOST — producer thinks it was written, broker says it wasn't
-# → this is called unclean leader election + data loss
+# → acknowledged data can be lost if the leader fails before replication
 
 # The ISR list contract:
 # acks=all means "wait until all replicas in the current ISR confirm"
@@ -566,8 +572,8 @@ export default function MessageBrokersQueuesModule() {
           rows={[
             {
               '0': 'RF=3, min.isr=2, acks=all',
-              '1': 'Strong — survives any single broker failure',
-              '2': 'Unavailable if 2 brokers fail simultaneously',
+              '1': 'Stronger with healthy in-sync replicas and safe election',
+              '2': 'acks=all writes fail if fewer than 2 replicas are in sync',
               '3': 'Orders, payments, transactions — anything where data loss is unacceptable',
             },
             {
@@ -579,7 +585,7 @@ export default function MessageBrokersQueuesModule() {
             {
               '0': 'RF=1, acks=0',
               '1': 'None — single point of failure, fire and forget',
-              '2': 'Data loss on any broker restart',
+              '2': 'No producer acknowledgment; loss possible on failure',
               '3': 'Application logs, debug traces — no business consequence if lost',
             },
           ]}
@@ -591,7 +597,7 @@ export default function MessageBrokersQueuesModule() {
       {/* ── Part 05 — Log Compaction ─────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 05 — Log Compaction" />
-        <SectionTitle>Log Compaction — Keeping the Latest Value Forever</SectionTitle>
+        <SectionTitle>Log Compaction — Retaining the Latest Keyed State</SectionTitle>
 
         <Para>
           Retention deletes old segments entirely. But sometimes you need the
@@ -603,11 +609,11 @@ export default function MessageBrokersQueuesModule() {
         </Para>
 
         <Para>
-          Log compaction solves this. A compacted topic retains at least the
-          most recent message for every key, forever. The log cleaner
-          periodically scans old segments and removes duplicate keys —
-          keeping only the message with the highest offset for each key and
-          discarding all earlier versions.
+          In a compact-only topic, log compaction eventually removes older
+          records for a key while retaining its latest state, subject to
+          tombstone and deletion rules. Cleaning is asynchronous: older
+          versions can coexist. A combined delete,compact policy can also
+          delete old segments, so it is not indefinite historical storage.
         </Para>
 
         <CodeBox label="log compaction — before and after">
@@ -631,8 +637,8 @@ export default function MessageBrokersQueuesModule() {
 
 # What a new consumer reading from offset 0 sees:
 # → starts from the earliest surviving offset (3)
-# → sees the latest value for every key that has ever existed
-# → has a complete and current view of all products — a "changelog"
+# → can rebuild a view from retained records, including deletion policy
+# → does not recover all historical values or keys removed by tombstones
 
 # Tombstones — how to "delete" a key from a compacted topic:
 # Produce a message with key=P1001 and value=null
@@ -645,9 +651,8 @@ export default function MessageBrokersQueuesModule() {
           table — a topic that represents the current state of a database table.
           Every time a row changes, a new event is produced with the row's
           primary key as the partition key and the new row state as the value.
-          New consumers can read the compacted topic from the beginning and
-          reconstruct the full table in memory — a complete read-through cache
-          that rebuilds itself on restart.
+          Consumers can reconstruct retained keyed state if routing, tombstone
+          handling, retention and bootstrap time satisfy the source contract.
         </Para>
 
         <Callout type="info">
@@ -675,12 +680,10 @@ export default function MessageBrokersQueuesModule() {
 
         <Para>
           The broker's ordering guarantee is: messages written to the same
-          partition are delivered in the order they were written. This is
-          absolute. If message A reaches the leader before message B and
-          both go to partition 3, consumers of partition 3 will always see A
-          before B. This is backed by the sequential nature of the commit log —
-          there is no mechanism by which a later write can appear before an
-          earlier one in the same log.
+          partition have an append order. A consumer reads available records
+          in offset order for that partition, but retries, seeking, compaction,
+          transactional isolation, concurrent processing and rebalances affect
+          which records are visible and when their effects complete.
         </Para>
 
         <SubTitle>How ordering breaks even when partitions are correct</SubTitle>
@@ -704,7 +707,8 @@ export default function MessageBrokersQueuesModule() {
 
 # Fix: set max.in.flight.requests.per.connection=1 (serialises requests)
 # Better fix: enable.idempotence=true (Kafka handles deduplication + ordering)
-# enable.idempotence=true forces max.in.flight=5 to be safe using sequence numbers
+# Idempotence requires compatible settings, including max.in.flight <= 5,
+# acks=all and retries enabled; check the deployed client version.
 
 # ── Break 2: Consumer reading multiple partitions, merging by arrival order ──
 
@@ -724,15 +728,15 @@ export default function MessageBrokersQueuesModule() {
 {`# ── Break 3: Leader failover during write ────────────────────────────────────
 
 # Producer sends message M to partition leader (broker-1).
-# broker-1 writes M to its local log but crashes before replicating to followers.
-# (This only happens with acks=1 or acks=0 — with acks=all, this cannot happen)
-# broker-2 is elected new leader. Its log does not contain M.
-# Producer retries M to broker-2 (new leader). M is written at a new, higher offset.
-# If there were messages after M that DID replicate before the crash,
-# M now appears AFTER those messages. Ordering is violated for any consumer
-# that already read those messages.
-
-# Fix: acks=all + min.insync.replicas=2. Non-negotiable for ordered data.`}
+# broker-1 appends M locally but crashes before followers replicate it.
+# With acks=1, the producer may already have seen success; a cleanly elected
+# follower may not contain that unreplicated record. With acks=all, an
+# unacknowledged append can still occur; the producer must handle failure.
+# Unclean leader election can introduce additional data-loss risks.
+#
+# Use appropriate acks, min.insync.replicas and idempotence; handle uncertain
+# delivery outcomes and test failover. They do not establish business-event
+# order across independent producers or make downstream effects atomic.`}
         </CodeBox>
 
         <SubTitle>Strict global ordering — when you truly need it</SubTitle>
@@ -800,22 +804,19 @@ export default function MessageBrokersQueuesModule() {
         </CodeBox>
 
         <Para>
-          The broker does not apply backpressure to the producer automatically
-          — it keeps accepting messages until it runs out of disk. This is
-          correct behaviour for temporal decoupling, but it means you must
-          monitor consumer lag and act before lag growth exhausts your
-          retention window. If your consumer falls behind by more than
-          your retention period's worth of data, the oldest events in the lag
-          start aging out of retention — you permanently lose the ability to
-          process them.
+          Kafka consumer lag does not automatically throttle a producer.
+          Broker quotas, client buffers, failures and resource limits can
+          nevertheless throttle or reject writes. Monitor consumer lag and
+          act before lag growth exhausts your
+          retention window. Records may age out or be compacted before the
+          consumer reads them; an independent archive may enable recovery.
         </Para>
 
         <Callout type="warning">
-          Lag exceeding the retention window causes permanent data loss for
-          the lagging consumer — not just delay. If your retention is 7 days
-          and your consumer is 8 days behind, the oldest day's events are
-          already deleted. Monitor lag relative to your retention period, not
-          just in absolute event count.
+          Monitor the oldest unprocessed event's age and earliest available
+          offset, not just an offset-count lag. Time and size retention,
+          segment cleanup and compaction affect the actual recovery window.
+          Once records are unavailable, recover from an archive if one exists.
         </Callout>
 
         <TryThis>
@@ -845,9 +846,9 @@ export default function MessageBrokersQueuesModule() {
         </Para>
 
         <Para>
-          A dead letter queue (DLQ) is the escape valve. When a message fails
-          processing after N retries, the consumer writes it to a separate
-          DLQ topic and commits the offset, allowing processing of subsequent
+          A dead letter queue (DLQ) can be an escape valve. When a classified
+          record fails after N retries, the consumer confirms its write to a
+          separate DLQ topic before committing the offset, allowing subsequent
           messages to continue. The DLQ is monitored separately — engineers
           can inspect the failed messages, understand why they failed, fix
           the issue, and optionally replay them.
@@ -856,60 +857,79 @@ export default function MessageBrokersQueuesModule() {
         <CodeBox label="dead letter queue — the retry loop">
 {`import json
 import logging
+from datetime import datetime, timezone
 from typing import Callable
 
 logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
 
+class RecordProcessingError(Exception):
+    """A record-specific failure eligible for the DLQ."""
+
 def process_with_dlq(
     event: dict,
     process_fn: Callable,
     dlq_producer,
     dlq_topic: str,
+    source_topic: str,
+    source_partition: int,
+    source_offset: int,
 ):
     """
-    Attempt to process an event. On repeated failure, route to DLQ.
-    Caller must commit offset AFTER this function returns — whether success or DLQ.
+    Use a dedicated Confluent producer configured for durable acknowledgments.
+    The caller commits the source position only after this function succeeds.
     """
     last_exception = None
-
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             process_fn(event)
-            return  # Success — caller will commit offset
-        except Exception as exc:
+            return
+        except RecordProcessingError as exc:
             last_exception = exc
             logger.warning(
-                f"Processing failed (attempt {attempt}/{MAX_RETRIES}): "
-                f"event_id={event.get('event_id')} error={exc}"
-            )`}
-        </CodeBox>
-        <CodeBox label="dead letter queue — writing the failed event once retries are exhausted">
-{`    # All retries exhausted — send to DLQ
+                "Record processing failed: attempt=%s/%s event_id=%s",
+                attempt, MAX_RETRIES, event.get("event_id"),
+            )
+
     dlq_event = {
-        "original_event":   event,
-        "failed_at":        "2026-03-20T14:23:11Z",  # use datetime.utcnow().isoformat()
-        "error_message":    str(last_exception),
-        "error_type":       type(last_exception).__name__,
-        "retry_count":      MAX_RETRIES,
-        "source_topic":     "freshcart.orders",
-        "source_partition": event.get("_partition"),
-        "source_offset":    event.get("_offset"),
+        "original_event": event,
+        "failed_at": datetime.now(timezone.utc).isoformat(),
+        "error_type": type(last_exception).__name__,
+        "retry_count": MAX_RETRIES,
+        "source_topic": source_topic,
+        "source_partition": source_partition,
+        "source_offset": source_offset,
     }
+    delivery = []
+    def on_delivery(error, message):
+        delivery.append(error)
 
     dlq_producer.produce(
         topic=dlq_topic,
         key=event.get("partition_key"),
-        value=json.dumps(dlq_event).encode(),
+        value=json.dumps(dlq_event).encode("utf-8"),
+        on_delivery=on_delivery,
     )
-    dlq_producer.flush()
-
-    logger.error(
-        f"Event sent to DLQ: event_id={event.get('event_id')} "
-        f"dlq_topic={dlq_topic}"
-    )
-    # Return normally — caller commits offset, processing continues`}
+    remaining = dlq_producer.flush(10)
+    if remaining or len(delivery) != 1 or delivery[0] is not None:
+        raise RuntimeError("DLQ delivery not confirmed; do not commit source offset")
+    logger.error("Record sent to DLQ: event_id=%s", event.get("event_id"))`}
+        </CodeBox>
+        <CodeBox label="dead letter queue — writing the failed event once retries are exhausted">
+{`# Caller outline for one sequentially processed source record:
+process_with_dlq(event, process_fn, dedicated_dlq_producer, "freshcart.orders.dlq",
+                 source_topic, source_partition, source_offset)
+# Only after success: commit source_offset + 1 for the owned partition.
+# On any exception: stop, do not advance the offset, and use the consumer's
+# restart or explicit seek/rebalance policy. A later poll does not rewind.
+#
+# A crash after DLQ confirmation but before offset commit can duplicate the
+# DLQ record. Deduplicate using source topic + partition + offset, or use a
+# Kafka transaction to coordinate DLQ output and source offsets.
+# RecordProcessingError is only for classified record-specific failures.
+# Transient outages and unexpected bugs propagate; do not quarantine them all.
+# Add bounded backoff, alerting, access controls and data-retention policy.`}
         </CodeBox>
         <CodeBox label="dead letter queue — topic naming and what to monitor">
 {`# DLQ topic naming convention:
@@ -929,17 +949,17 @@ def process_with_dlq(
           A DLQ is not a permanent graveyard. Once the root cause of failure
           is fixed — a schema change deployed, a downstream service patched,
           a bug in the consumer fixed — messages in the DLQ can be replayed.
-          You write a small replay script that reads from the DLQ topic and
-          produces each message back to the original source topic. The fixed
-          consumer then processes them successfully.
+          Design an audited replay workflow: validate the fix, preserve the
+          original identity, choose an isolated or replay-safe destination,
+          and account for ordering and duplicates. Republishing to the source
+          topic can affect every subscriber, so it requires an explicit plan.
         </Para>
 
         <Callout type="tip">
-          In the DLQ event, always store the source topic, partition, and
-          offset of the original message. This lets you look up the original
-          event in the source topic log for debugging — the DLQ message is the
-          investigation starting point, the source topic contains the full
-          context around that offset.
+          Store the source topic, partition, offset and a stable event identity
+          when appropriate. The source record might already be removed by
+          retention. Protect original payloads and minimize sensitive data in
+          errors and logs; set access controls and an explicit retention policy.
         </Callout>
       </section>
 
@@ -973,7 +993,7 @@ def process_with_dlq(
         <CodeBox label="idempotent producer — what sequence numbers prevent">
 {`# Without idempotent producer (enable.idempotence=false):
 
-# Producer sends batch [M1, M2, M3] with sequence numbers [101, 102, 103]
+# Producer sends batch [M1, M2, M3] without idempotent retry protection
 # Network delivers batch. Broker writes M1 M2 M3. Sends ack.
 # Network drops the ack. Producer never receives it.
 # Producer retries: sends [M1, M2, M3] again.
@@ -989,9 +1009,7 @@ def process_with_dlq(
 # Broker discards M1 M2 M3 silently. Sends success ack.
 # Partition has: M1 M2 M3 — exactly once, no duplicates
 
-# The broker maintains a per-(PID, partition) window of 5 sequence numbers
-# Sequences outside this window (too old) are rejected — not deduplicated
-# This means idempotent producer only deduplicates retries within one producer session
+# Idempotent producer retry deduplication is scoped to a producer session.
 # Producer restart = new PID = no deduplication for messages from the old session
 # → This is why idempotent producer alone is not enough for crash recovery
 # → You also need consumer-side idempotency (as covered in Lesson 22)`}
@@ -1000,8 +1018,8 @@ def process_with_dlq(
         <SubTitle>Transactions — atomic writes across partitions and topics</SubTitle>
 
         <Para>
-          An idempotent producer handles one producer instance writing to one
-          partition. Transactions handle a more complex case: a consumer reads
+          An idempotent producer tracks sequences per partition for its session
+          and can write to multiple partitions. Transactions handle a more complex case: a consumer reads
           from topic A, does some processing, and writes the result to topic B,
           while committing its offset in topic A — all as a single atomic
           operation. Either all three happen, or none happen.
@@ -1019,12 +1037,16 @@ def process_with_dlq(
 {`# Read from freshcart.orders, transform, write to freshcart.orders.enriched
 # All in one transaction — either all succeed or none
 
-from confluent_kafka import Producer, Consumer, KafkaError
+import json
+import logging
+from confluent_kafka import Producer, Consumer, KafkaException, TopicPartition
+
+logger = logging.getLogger(__name__)
 
 # Producer configured with transactional.id
 producer = Producer({
     'bootstrap.servers': 'broker:9092',
-    'transactional.id': 'order-enrichment-service-1',  # unique per producer instance
+    'transactional.id': 'order-enrichment-service-1',  # stable per logical producer, unique among active instances
     'enable.idempotence': True,  # required for transactions
 })
 producer.init_transactions()
@@ -1034,40 +1056,42 @@ consumer = Consumer({
     'group.id': 'order-enrichment-group',
     'isolation.level': 'read_committed',  # CRITICAL — only read committed messages
     'enable.auto.commit': False,           # CRITICAL — we commit inside the transaction
+    'auto.offset.reset': 'earliest',        # applies only when no valid committed position exists
 })
 consumer.subscribe(['freshcart.orders'])`}
         </CodeBox>
         <CodeBox label="kafka transaction — the atomic read-process-write loop">
 {`while True:
     msg = consumer.poll(timeout=1.0)
-    if msg is None or msg.error():
+    if msg is None:
         continue
+    if msg.error():
+        raise KafkaException(msg.error())
 
+    event = json.loads(msg.value())
+    enriched = enrich_order(event)  # pure transformation; external effects need separate handling
+    producer.begin_transaction()
     try:
-        event = json.loads(msg.value())
-        enriched = enrich_order(event)  # your transformation logic
-
-        producer.begin_transaction()
-
         # Write enriched event to output topic
-        producer.produce('freshcart.orders.enriched', value=json.dumps(enriched))
+        producer.produce('freshcart.orders.enriched', value=json.dumps(enriched).encode('utf-8'))
 
         # Commit consumer offset INSIDE the transaction
         # This is what makes it atomic — offset moves only when write succeeds
-        offsets = [{
-            'topic': msg.topic(),
-            'partition': msg.partition(),
-            'offset': msg.offset() + 1,
-        }]
+        offsets = [TopicPartition(msg.topic(), msg.partition(), msg.offset() + 1)]
         producer.send_offsets_to_transaction(offsets, consumer.consumer_group_metadata())
 
         producer.commit_transaction()
         # ↑ Either both the write AND the offset commit happened, or neither did
 
-    except Exception as e:
-        producer.abort_transaction()
-        # Consumer offset was NOT committed — event will be reprocessed
-        logger.error(f"Transaction aborted: {e}")`}
+    except Exception:
+        # Stop rather than poll again with an advanced local consumer position.
+        # The outcome of a timed-out commit may be unknown; do not assume abort.
+        logger.exception("Transactional processing failed; stop and recover")
+        raise
+
+# Production recovery must classify retriable, abortable and fatal Kafka errors,
+# handle rebalances and fencing, and restart using the correct transactional ID.
+# Follow the client documentation; this teaching loop does not implement retries.`}
         </CodeBox>
 
         <Para>
@@ -1075,8 +1099,8 @@ consumer.subscribe(['freshcart.orders'])`}
           the other half of the guarantee. Without it, the consumer would read
           messages from aborted transactions — seeing partial results from
           failed processing attempts. With <code>read_committed</code>, the
-          consumer only sees messages from successfully committed transactions.
-          Messages from in-flight or aborted transactions are invisible.
+          consumer sees committed transactional records and non-transactional
+          records; in-flight or aborted transactional records are not returned.
         </Para>
 
         <TryThis>
@@ -1103,7 +1127,7 @@ consumer.subscribe(['freshcart.orders'])`}
           },
           {
             wrong: '"Queues and topics are basically the same thing with different names"',
-            right: 'Part 02\'s comparison table is the reference here: a queue read is destructive (the message is gone after one consumer takes it) while a topic read is non-destructive (every subscriber sees every message). Using a queue where a topic is needed silently drops the event for every consumer after the first.',
+            right: 'Part 02 distinguishes competing workers from independent subscriptions. A queue can redeliver unacknowledged work, and broker products vary in fan-out and replay features. Kafka groups independently read retained records while members within a group share partitions.',
           },
           {
             wrong: '"acks=all guarantees a message can never be lost"',
@@ -1134,22 +1158,20 @@ consumer.subscribe(['freshcart.orders'])`}
 
         <HighlightBox>
           <Para>
-            <strong>At a fintech (Stripe / Venmo):</strong> A production
+            <strong>Illustrative fintech scenario:</strong> A production
             incident — the payment reconciliation job is showing duplicate
             transactions in its output. You are asked to investigate. You
             check the producer configuration: <code>enable.idempotence=false</code>
-            and <code>retries=3</code>. Every network blip causes duplicate
-            messages. The fix is two lines of config change. But before you
-            can make that change, you need to understand why idempotence works,
-            what sequence numbers the broker tracks, and why it's safe to
-            enable without changing application logic. This lesson is the
-            prerequisite for that conversation.
+            and <code>retries=3</code>. A lost acknowledgment can cause a
+            duplicate, but application resends and consumer retries are other
+            possibilities. Check compatible producer settings, test the change,
+            and add replay-safe consumer effects and reconciliation as needed.
           </Para>
         </HighlightBox>
 
         <HighlightBox>
           <Para>
-            <strong>At an e-commerce company (Sephora / Ulta):</strong>
+            <strong>Illustrative e-commerce scenario:</strong>
             You are asked to design a new notification system. Orders topic
             already exists. Inventory, fraud, loyalty, and analytics services
             all need to react to new orders. The architecture decision is:
@@ -1188,11 +1210,11 @@ consumer.subscribe(['freshcart.orders'])`}
         {[
           {
             q: 'Q1. What is the difference between a queue and a topic, and how would you decide which one to use for a new integration?',
-            a: `A queue delivers each message to exactly one consumer and then removes it — a destructive read. A topic is a durable, ordered log that multiple independent subscribers can each read at their own pace without affecting each other — a non-destructive read, covered in Part 02.
+            a: `A work queue typically distributes deliveries among competing workers and may redeliver when acknowledgments fail. A Kafka topic contains partitioned logs that independent consumer groups can read at their own pace while records remain retained. Products differ in naming, acknowledgement, fan-out and replay.
 
 I would ask one question to decide: does more than one independent system need to react to this event? If the answer is "no, I just need this specific work item processed by any one of a pool of workers," that's a queue — the competing-consumers pattern for work distribution. If the answer is "yes, several unrelated services each need to know this happened," that's a topic — the pub-sub pattern for event broadcasting.
 
-The other deciding factor is replay. If I might need to rebuild a downstream system from scratch by reprocessing history, I need a topic — a queue's messages are gone the moment they're delivered, so there's nothing to replay.`,
+Replay is another factor: verify the broker's actual retention, redrive and compaction policies. A Kafka topic cannot replay records already removed, and some queue products offer redrive or other replay features.`,
           },
           {
             q: 'Q2. Your team sets replication.factor=3 and assumes that guarantees no data loss. Is that assumption correct?',
@@ -1208,17 +1230,17 @@ I'd also flag that min.insync.replicas creates an availability trade-off: with R
 
 Diagnosis: check whether the consumer group has fewer consumers than partitions — that caps parallelism regardless of processing speed. Check per-partition lag, not just the aggregate, since one slow partition can hide inside a healthy-looking average. Check what the consumer is actually doing per message — a slow downstream call (a database write, an external API) inside the processing loop is the most common root cause.
 
-Fix, in order of preference: scale out the consumer group up to the partition count first, since that's free parallelism. If already at the partition limit, optimise the per-event processing time. If neither is enough, increase the partition count — which requires repartitioning and is more disruptive. Throttling the producer is the last resort since it pushes the problem upstream.
+Fix the measured bottleneck: consider scaling consumers where partitions and resources permit, optimizing processing and sink capacity, or throttling upstream when necessary. Increasing partitions can remap keys and needs a migration plan.
 
-Critically, I'd also check the lag against the retention window, not just against zero — if lag ever exceeds retention, the oldest lagged events are permanently gone, not just delayed.`,
+Check event age and earliest available offsets against time- and size-based retention. If records are missing, recover from an independent archive if available.`,
           },
           {
             q: 'Q4. What is a poison message, and how does a dead letter queue prevent it from taking down your pipeline?',
             a: `A poison message is an event that fails processing every time it's retried — a malformed payload, a value the consumer's logic can't handle, or a downstream dependency that consistently rejects that specific record. Without a DLQ, the consumer can't advance past that offset, so every message behind it in the partition is blocked indefinitely.
 
-The DLQ pattern, from Part 08, is: retry a bounded number of times, and if all retries fail, write the event (plus its error, source topic, partition, and offset) to a separate DLQ topic, then commit the original offset so processing continues. The failure is isolated to one message instead of stalling the whole partition.
+The DLQ pattern, from Part 08, is to classify record-specific failures, retry within policy, and write the event and source position to a protected DLQ. Verify broker delivery before committing the source offset. A crash between those actions can duplicate the DLQ record; use idempotency or a Kafka transaction.
 
-The part candidates often miss: a DLQ is not a resolution, it's a deferral. It needs monitoring — alerting on any DLQ depth greater than zero — and a replay mechanism so that once the root cause is fixed, the failed messages can be reproduced back to the original topic and processed correctly.`,
+The DLQ is a deferral, not a resolution. Monitor it, control access and retention, and plan an audited replay. Republishing to the source can affect every subscriber, so check ordering, duplicates and downstream effects first.`,
           },
           {
             q: 'Q5. Explain how Kafka\'s idempotent producer prevents duplicate messages, and why it isn\'t sufficient on its own for exactly-once processing.',
@@ -1293,7 +1315,7 @@ That broader case — read from topic A, process, write to topic B, and commit t
           {
             error: `Duplicate orders appear in the downstream analytics table — investigation shows the same order_id written twice with different offsets`,
             cause: 'The producer has enable.idempotence=false and retries=3 (or similar). A network blip caused the broker\'s acknowledgement to be lost even though the write succeeded — the producer, having no proof the write landed, retried the same message, which the broker happily wrote again as a new, unrelated record at a new offset.',
-            fix: 'Set enable.idempotence=true on the producer. This assigns a Producer ID and per-partition sequence numbers, so the broker recognises and silently discards a retried write it has already committed, per Part 09. This is a config change, not an application-logic change — safe to enable without touching business code.',
+            fix: 'Verify compatible producer idempotence, acks, retries and in-flight settings against the client version. This prevents supported producer retry duplicates within its session, not arbitrary application resends or consumer replays. Use stable IDs, replay-safe downstream effects and reconciliation.',
           },
           {
             error: `A consumer group is stuck — one partition shows lag climbing steadily while every other partition in the same group sits at zero`,
@@ -1302,7 +1324,7 @@ That broader case — read from topic A, process, write to topic B, and commit t
           },
           {
             error: `A downstream service reports receiving order events "from the past" — timestamps up to a day old showing up interleaved with current events`,
-            cause: 'The consumer restarted after being down, and is replaying from its last committed offset — which, correctly, includes everything it missed while it was offline. This is not corruption; it is the broker doing exactly what temporal decoupling promises: nothing is lost while a consumer is down.',
+            cause: 'A restarted consumer may replay retained records from its committed offset. Delayed producers or replay from elsewhere can also create old event timestamps. Retention and compaction may mean some older records are unavailable.',
             fix: 'The downstream service needs to handle this as expected behaviour, not an error — either by being idempotent to reprocessing, or by checking the event\'s embedded timestamp rather than assuming arrival order reflects recency. If genuinely stale events must be discarded, filter explicitly on event_time in the consumer logic rather than treating broker replay as a bug.',
           },
           {
@@ -1358,7 +1380,7 @@ INSERT INTO total VALUES (0);
 deliveries = [("p1", 100), ("p1", 100), ("p2", 250)]
 for event_id, amount in deliveries:
     with db:
-        fresh = db.execute("INSERT OR IGNORE INTO inbox VALUES (?)", (event_id,)).rowcount
+        fresh = db.execute("INSERT INTO inbox VALUES (?) ON CONFLICT(event_id) DO NOTHING", (event_id,)).rowcount
         if fresh:
             db.execute("UPDATE total SET amount = amount + ?", (amount,))
     # Acknowledge only after commit. A crash here causes a safe redelivery.
@@ -1371,20 +1393,42 @@ print(f"deliveries={len(deliveries)} unique_effects={count} total_minor={amount}
         <WorkshopAnswer>
           <p>Use independent subscriptions or consumer groups when each application needs every event. Sharing a competing-consumer group divides work instead. Recovery is bounded by retained messages/log entries and the broker's acknowledgement/retention rules. A durable broker cannot recover events that were never successfully published or are no longer retained.</p>
         </WorkshopAnswer>
+        <h3>Practice: a DLQ delivery times out</h3>
+        <p>A consumer retries a malformed order three times. It enqueues the
+          DLQ record, but its producer flush times out before a delivery
+          callback confirms success. Is it safe to commit the original offset?
+          What if the callback later reports success and the consumer crashes
+          before its offset commit?</p>
+        <WorkshopAnswer>
+          <p>Do not commit an offset merely because a producer accepted a record
+            into its local buffer. Treat a timeout or missing delivery callback as
+            an unconfirmed outcome, stop and recover without advancing the source
+            position. The record may still have reached the broker, so retries
+            can create duplicate DLQ entries. Use source topic, partition and
+            offset as a stable deduplication identity and alert an operator.</p>
+          <p>If the DLQ write succeeded but the process crashes before the source
+            commit, the source event may be replayed and the DLQ write repeated.
+            A Kafka transaction can coordinate Kafka output and group offsets
+            when configured and handled correctly. It does not automatically
+            include an external database or an email notification. Preserve the
+            failed record securely, inspect the cause and choose a replay plan
+            that accounts for every downstream subscriber and ordering effects.</p>
+        </WorkshopAnswer>
+        <p>Official references: <a href="https://kafka.apache.org/37/generated/topic_config.html">Kafka topic configuration</a>, <a href="https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html">Kafka producer semantics</a>, and <a href="https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html">Confluent Python client API</a>. Check the exact broker and client versions used by your deployment.</p>
         <p>Further reading: <a href="/learn/apache-kafka">the Kafka track</a>; verify the selected broker's redelivery, dead-letter and ordering behavior.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'A broker decouples producers and consumers in three ways: temporal (consumer does not need to be running when producer writes), spatial (producer does not know consumer\'s address), and rate (producer and consumer can run at different speeds).',
-        'A queue is destructive — each message is delivered to one consumer and then gone. A topic is non-destructive — every subscriber sees every message, and messages stay until retention expires. Use queues for work distribution, topics for event broadcasting.',
+        'Work queues distribute deliveries among competing workers and can redeliver. Kafka consumer groups independently read retained topic records; product-specific queue and topic behavior varies.',
         'The commit log is an append-only, sequential file on disk. Its sequential write pattern is what makes brokers fast — no seeking, no in-place updates. Segments are fixed-size chunks of the log with a companion index file for fast offset lookup.',
-        'Retention deletes entire old segments after a time or size threshold. Log compaction retains the latest value per key forever — the right choice for changelog topics that represent current state.',
-        'Durability comes from replication. With replication.factor=3, min.insync.replicas=2, and acks=all, a message survives any single broker failure. Lowering any of these settings trades durability for throughput or availability.',
-        'Consumer lag = log-end-offset minus committed offset. A growing lag means the consumer is slower than the producer and will eventually fall behind the retention window, causing permanent data loss for that consumer.',
-        'Poison messages block all processing at their offset. Dead letter queues are the solution — after N retries, route the failing message to a DLQ topic, commit the offset, and continue. Monitor DLQ depth and build a replay mechanism.',
+        'Retention and compaction operate on broker segments; tombstones and combined cleanup policies affect which keyed state remains available.',
+        'Replication.factor=3, min.insync.replicas=2 and acks=all can strengthen durability with an availability trade-off; actual guarantees depend on healthy replicas and failure modes.',
+        'Committed-offset lag measures offset distance, not necessarily event count or freshness. Monitor its trend, event age and retention headroom together.',
+        'Classify poison records, confirm DLQ delivery before advancing the source, monitor and protect the DLQ, and plan replay and duplicate handling.',
         'Idempotent producers attach sequence numbers per (PID, partition). The broker discards duplicates from retries within the same session. This prevents the most common source of duplicates — unacknowledged successful writes being retried.',
         'Kafka transactions make read-process-write atomic across topics and offset commits. Consumers reading the output topic must use isolation.level=read_committed to filter out messages from aborted transactions.',
-        'Ordering is guaranteed within a partition, not across partitions or across the whole topic. The three most common ordering violations in production are: in-flight producer retries, merging events from multiple partitions by arrival time, and unclean leader election with acks=1.',
+        'Kafka provides partition append order, not business-event or cross-partition order. Producer retries, asynchronous consumers, rebalances and failure recovery all affect observed effects.',
       ]} />
 
     

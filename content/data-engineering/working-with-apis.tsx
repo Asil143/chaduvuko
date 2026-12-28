@@ -196,7 +196,7 @@ export default function WorkingWithAPIsModule() {
         </Para>
 
         <Para>
-          This lesson is built around one real, ongoing example: FreshCart needs
+          This lesson is built around one illustrative, ongoing example: FreshCart needs
           a pipeline that pulls transaction data from its payment gateway into
           the warehouse. Every technique below — auth, pagination, rate limits,
           webhooks — is a piece of that one pipeline, built up incrementally, not
@@ -246,7 +246,7 @@ export default function WorkingWithAPIsModule() {
         <SectionTitle>HTTP and REST — What Actually Happens When You Call an API</SectionTitle>
 
         <Para>
-          Every API call is an HTTP request. Understanding its anatomy — method,
+          The REST API calls in this lesson use HTTP. Understanding their anatomy — method,
           headers, status code, body — lets you diagnose problems instantly and
           write code that handles every response correctly, instead of only the
           happy path.
@@ -254,7 +254,7 @@ export default function WorkingWithAPIsModule() {
 
         <SubSubTitle>What your code actually sends</SubSubTitle>
 
-        <CodeBox label="A real request to the FreshCart payment gateway">{`GET /v1/payments?from=1710633000&to=1710719400&count=100 HTTP/1.1
+        <CodeBox label="An illustrative request to the FreshCart payment gateway">{`GET /v1/payments?from=1710633000&to=1710719400&count=100 HTTP/1.1
 Host: api.payment-gateway.example.com
 Authorization: Bearer sk_live_xxxxxxxxxxxx
 Accept: application/json
@@ -264,9 +264,8 @@ User-Agent: FreshCart-Pipeline/1.0`}</CodeBox>
           Five pieces make up every request: the <strong>method</strong> (GET —
           read without side effects), the <strong>path</strong> (the resource
           being accessed), the <strong>query string</strong> (filter and
-          pagination parameters), <strong>headers</strong> (metadata about the
-          request), and a <strong>body</strong> — empty here, since GET requests
-          don't carry one.
+          pagination parameters), and <strong>headers</strong> (metadata about the
+          request). Some requests also have a body; this GET example does not.
         </Para>
 
         <SubSubTitle>What comes back</SubSubTitle>
@@ -301,11 +300,11 @@ X-RateLimit-Reset: 1710720000
           ]}
           keys={['method', 'meaning', 'body', 'idempotent']}
           rows={[
-            { method: 'GET', meaning: 'Read a resource — no side effects', body: 'No', idempotent: 'Yes — same result every time' },
-            { method: 'POST', meaning: 'Create a new resource or trigger an action', body: 'Yes', idempotent: 'No — creates something new each call' },
-            { method: 'PUT', meaning: 'Replace a resource entirely', body: 'Yes', idempotent: 'Yes — replaces to the same state' },
-            { method: 'PATCH', meaning: 'Partially update specific fields', body: 'Yes', idempotent: 'Usually yes' },
-            { method: 'DELETE', meaning: 'Delete a resource', body: 'Rarely', idempotent: 'Yes — deleting twice still succeeds' },
+            { method: 'GET', meaning: 'Retrieve a representation; safe by HTTP semantics', body: 'Normally no', idempotent: 'Yes — responses may differ over time' },
+            { method: 'POST', meaning: 'Submit data or request processing', body: 'Common', idempotent: 'Not guaranteed; check the API contract' },
+            { method: 'PUT', meaning: 'Replace a resource representation', body: 'Common', idempotent: 'Yes — intended effect of repeats is the same' },
+            { method: 'PATCH', meaning: 'Apply partial modifications', body: 'Common', idempotent: 'Depends on the patch and API' },
+            { method: 'DELETE', meaning: 'Request resource removal', body: 'Uncommon', idempotent: 'Yes — repeat responses may differ' },
           ]}
         />
 
@@ -319,10 +318,10 @@ X-RateLimit-Reset: 1710720000
           ]}
           keys={['code', 'meaning', 'action']}
           rows={[
-            { code: '200 / 201', meaning: 'Success — data in the response body', action: 'Process the data' },
+            { code: '200 / 201', meaning: 'Success; body depends on the endpoint', action: 'Validate and process the response' },
             { code: '202 Accepted', meaning: 'Request received, processing async', action: 'Poll for the result' },
             { code: '400 Bad Request', meaning: 'Your request is malformed', action: 'Log and send to DLQ — do not retry' },
-            { code: '401 Unauthorized', meaning: 'Credentials missing or invalid', action: 'Alert — do not retry' },
+            { code: '401 Unauthorized', meaning: 'Credentials missing, invalid or expired', action: 'Refresh if supported; otherwise alert' },
             { code: '404 Not Found', meaning: 'Resource does not exist', action: 'Log a warning, may have been deleted' },
             { code: '429 Too Many Requests', meaning: 'Rate limit exceeded', action: 'Back off and retry (Part 05)' },
             { code: '5xx', meaning: "Something failed on their end", action: 'Retry with exponential backoff' },
@@ -330,11 +329,10 @@ X-RateLimit-Reset: 1710720000
         />
 
         <Callout type="tip">
-          The single most useful line in that table is the split between 4xx and
-          5xx: a 4xx means <em>your</em> request is wrong and retrying the exact
-          same request will fail identically every time — fix the request
-          instead. A 5xx means the problem is on their end and is usually
-          transient — retrying with backoff is the correct response.
+          Retry decisions depend on the method, provider contract and error.
+          For example, 429 can require a delay and 401 may require a token
+          refresh. Some 5xx and network failures are transient, but retries
+          must be bounded; do not blindly repeat non-idempotent operations.
         </Callout>
 
         <SubSubTitle>REST vs GraphQL vs gRPC</SubSubTitle>
@@ -388,7 +386,9 @@ API_KEY = os.environ['GATEWAY_API_KEY']   # never hardcode
 response = requests.get(
     'https://api.payment-gateway.example.com/v1/payments',
     headers={'Authorization': f'Bearer {API_KEY}'},
-)`}</CodeBox>
+    timeout=30,
+)
+response.raise_for_status()`}</CodeBox>
 
         <Para>
           Some APIs use their own header name instead of the standard{' '}
@@ -418,10 +418,10 @@ requests.get(url, params={'api_key': API_KEY})`}</CodeBox>
         <Para>
           OAuth 2.0 is the standard for delegated authorisation — your pipeline
           gets a limited, time-boxed token instead of ever seeing a real
-          password. It's required for APIs serving user-specific data:
-          Salesforce, Google Analytics, HubSpot. The variant a data pipeline
-          uses most is <strong>Client Credentials</strong> — server-to-server,
-          no human involved.
+          password. Providers such as Salesforce, Google Analytics and HubSpot
+          offer OAuth-based access. <strong>Client Credentials</strong> is a
+          server-to-server grant when the provider supports it; other resources
+          can require user consent or another provider-specific flow.
         </Para>
 
         <CodeBox label="Step 1 — request a token">{`import requests, time
@@ -467,7 +467,9 @@ def fetch_token(token_url, client_id, client_secret, scope=''):
 
         data = fetch_token(self.token_url, self.client_id, self.client_secret, self.scope)
         self._token = data['access_token']
-        self._expires_at = time.time() + data.get('expires_in', 3600)
+        expires_in = data.get('expires_in')
+        # If expiry is not provided, do not assume a token lifetime.
+        self._expires_at = time.time() + float(expires_in) if expires_in is not None else 0
         return self._token
 
     def auth_header(self):
@@ -483,10 +485,9 @@ def fetch_token(token_url, client_id, client_secret, scope=''):
           The other OAuth variant, <strong>Authorization Code</strong>, is for
           accessing a specific <em>user's</em> data and needs a browser in the
           loop once: the user logs in and approves access, your app receives a
-          code, and exchanges it for an access token plus a long-lived{' '}
-          <strong>refresh token</strong>. The part your pipeline actually
-          automates is using that refresh token to get new access tokens
-          indefinitely, with no user involved again:
+          code, and exchanges it for an access token and, when supported, a{' '}
+          <strong>refresh token</strong>. Refresh tokens can expire, be rotated
+          or revoked, requiring secure replacement or renewed consent.
         </Para>
 
         <CodeBox label="Refreshing an access token from a stored refresh token">{`def refresh_access_token(refresh_token, client_id, client_secret):
@@ -498,6 +499,7 @@ def fetch_token(token_url, client_id, client_secret, scope=''):
             'client_id': client_id,
             'client_secret': client_secret,
         },
+        timeout=30,
     )
     response.raise_for_status()
     return response.json()   # a new access_token (sometimes a new refresh_token too)`}</CodeBox>
@@ -505,10 +507,10 @@ def fetch_token(token_url, client_id, client_secret, scope=''):
         <SubSubTitle>Pattern 3 — HMAC Signature</SubSubTitle>
 
         <Para>
-          HMAC signs each request with a shared secret instead of sending a
-          token at all — the server recomputes the signature and compares. Used
-          by AWS, and by most providers for verifying <em>incoming</em> webhooks
-          (Part 06).
+          Some providers authenticate requests or webhooks using an HMAC based
+          on a shared secret. The exact signed bytes, headers, timestamp rules
+          and encoding are provider-specific; the examples below are a simple
+          teaching protocol, not AWS SigV4 or a particular provider's format.
         </Para>
 
         <CodeBox label="Signing an outgoing request">{`import hmac, hashlib, time
@@ -533,14 +535,11 @@ def sign_request(method, path, body, secret):
     return hmac.compare_digest(expected, signature_header)`}</CodeBox>
 
         <Callout type="warning">
-          Use <code style={inlineCode}>hmac.compare_digest</code>, never{' '}
-          <code style={inlineCode}>expected == signature_header</code>. A plain
-          equality check exits the moment it finds the first mismatched
-          character — which means the exact time the comparison takes leaks
-          information about how much of the signature was correct. An attacker
-          measuring response times can use that to guess a valid signature one
-          byte at a time. <code style={inlineCode}>compare_digest</code> always
-          takes the same time no matter where (or whether) the strings differ.
+          Use the provider's maintained verification library and exact protocol,
+          including raw bytes and timestamp/replay rules. For this illustrative
+          format, <code style={inlineCode}>hmac.compare_digest</code> is the
+          appropriate comparison helper. Do not treat this example as a drop-in
+          implementation for a real provider.
         </Callout>
 
         <SubSubTitle>Pattern 4 — JWT (JSON Web Tokens)</SubSubTitle>
@@ -548,26 +547,30 @@ def sign_request(method, path, body, secret):
         <Para>
           A JWT is a self-contained token — three base64 pieces joined by dots
           (<code style={inlineCode}>header.payload.signature</code>) that encode
-          claims like user ID and expiry directly in the token itself, no
-          server-side lookup needed to check them.
+          claims such as user ID and expiry. Decoding is not validation: use a
+          maintained library to verify the signature, allowed algorithms,
+          issuer, audience and expiry according to the provider's contract.
         </Para>
 
         <CodeBox label="Reading the expiry claim out of a JWT, without verifying its signature">{`import base64, json, time
 
 def decode_jwt_payload(token):
     parts = token.split('.')
-    payload_b64 = parts[1] + '=' * (4 - len(parts[1]) % 4)   # restore stripped base64 padding
+    payload_b64 = parts[1] + '=' * (-len(parts[1]) % 4)   # restore base64url padding
     return json.loads(base64.urlsafe_b64decode(payload_b64))
 
 def is_jwt_expired(token, buffer_seconds=60):
     exp = decode_jwt_payload(token).get('exp')
-    return exp is not None and time.time() > (exp - buffer_seconds)`}</CodeBox>
+    if type(exp) not in (int, float):
+        raise ValueError('unverified token has no numeric exp claim')
+    return time.time() > (exp - buffer_seconds)`}</CodeBox>
 
         <TryThis>
-          Paste any JWT you have (or generate a throwaway one at jwt.io) into{' '}
+          Use a locally generated, non-sensitive example JWT with{' '}
           <code style={inlineCode}>decode_jwt_payload</code> above and print the
           result. Seeing the claims come out as a plain dict — no library, no
-          server call — makes the "self-contained token" idea click immediately.
+          server call — demonstrates encoding, not trustworthy claims. Never
+          upload real access tokens to a third-party decoder.
         </TryThis>
       </section>
 
@@ -579,9 +582,9 @@ def is_jwt_expired(token, buffer_seconds=60):
         <SectionTitle>Pagination — Three Styles, and Which One to Actually Use</SectionTitle>
 
         <Para>
-          No API returns a million records in one response. Every data engineer
-          who pulls from APIs meets all three pagination styles, and they fail
-          in genuinely different ways — worth understanding before you pick one.
+          APIs often paginate large responses. Offset, cursor, and next-URL
+          styles have different failure modes; follow the particular provider's
+          contract, including ordering, page size and termination conditions.
         </Para>
 
         <SubSubTitle>Style 1 — Offset/limit</SubSubTitle>
@@ -593,20 +596,21 @@ def is_jwt_expired(token, buffer_seconds=60):
           straight to "page 50 of 100." It has two real problems on a live
           dataset, though. First, <strong>performance</strong>: an{' '}
           <code style={inlineCode}>OFFSET 50000</code> forces the database to
-          read and discard 50,000 rows just to reach your page — pages get
-          slower the deeper you go. Second, and more dangerous,{' '}
+          skip earlier rows in a typical SQL implementation; deep offsets may
+          be costly, depending on the backend. Second, and more dangerous,{' '}
           <strong>correctness</strong>: if a new record is inserted while you're
-          mid-pagination, every offset after it silently shifts by one, and a
-          record that would have been on page 2 quietly disappears from your
-          results with no error at all.
+          mid-pagination, positions can shift and records may be skipped or
+          duplicated without an error, depending on ordering and the change.
         </Para>
 
         <CodeBox label="A minimal offset-paginated fetch loop">{`def fetch_all_offset(base_url, headers, limit=100):
     page = 1
     while True:
-        resp = requests.get(base_url, headers=headers, params={'page': page, 'limit': limit})
+        resp = requests.get(base_url, headers=headers, params={'page': page, 'limit': limit}, timeout=30)
         resp.raise_for_status()
-        items = resp.json().get('items', [])
+        items = resp.json()['items']  # required by this example's API contract
+        if not isinstance(items, list):
+            raise ValueError('items must be a list')
         if not items:
             break
         yield from items
@@ -618,24 +622,24 @@ def is_jwt_expired(token, buffer_seconds=60):
           Reach for offset pagination only for small, largely static datasets,
           or when an API simply doesn't offer anything better. For anything
           large or actively changing, cursor pagination (next) is the correct
-          default.
+          default when the provider offers appropriate stable ordering and
+          snapshot semantics. A cursor alone does not guarantee completeness.
         </Callout>
 
         <SubSubTitle>Style 2 — Cursor pagination</SubSubTitle>
 
         <Para>
           Instead of a position, the API hands back an opaque cursor pointing at
-          a specific record — typically its ID or timestamp, base64-encoded.
-          The next request sends that cursor back, and the API executes
-          something closer to <code style={inlineCode}>WHERE id {'>'} cursor_value
-          ORDER BY id LIMIT 100</code> — an index lookup, not a scan-and-discard.
-          Both of offset's problems disappear: a new insertion elsewhere in the
-          table doesn't shift where your cursor points, and the lookup stays
-          fast no matter how deep you are.
+          a continuation position. Treat it as opaque: it need not encode an ID
+          or timestamp, and the implementation may not use a database index.
+          Keyset-style implementations can avoid offset shifts, but concurrent
+          changes, cursor expiry, ordering ties and provider-specific snapshot
+          guarantees still matter. Measure performance and reconcile results.
         </Para>
 
-        <CodeBox label="A cursor-paginated fetch loop, with a checkpoint you'll extend in Part 08">{`def fetch_all_cursor(url, headers, params, checkpoint_path=None):
+        <CodeBox label="A cursor-paginated fetch loop, with a checkpoint you'll extend in Part 08">{`def fetch_all_cursor(url, headers, params):
     cursor = None  # extraction-only example; caller owns durable checkpoints
+    seen_cursors = set()
 
     while True:
         request_params = {**params, **({'cursor': cursor} if cursor else {})}
@@ -643,14 +647,19 @@ def is_jwt_expired(token, buffer_seconds=60):
         resp.raise_for_status()
         data = resp.json()
 
-        items = data.get('items', [])
+        items = data['items']
+        if not isinstance(items, list):
+            raise ValueError('items must be a list')
         yield from items
 
         cursor = data.get('cursor')
         # Never persist a cursor before the caller commits the page's output.
 
-        if not cursor or not items:
-            break`}</CodeBox>
+        if not cursor:
+            break
+        if cursor in seen_cursors:
+            raise RuntimeError('pagination cursor did not progress')
+        seen_cursors.add(cursor)`}</CodeBox>
 
         <Para>
           This generator fetches records but does not know whether the caller has committed them.
@@ -668,23 +677,42 @@ def is_jwt_expired(token, buffer_seconds=60):
           you don't construct the next request at all, you just follow it.
         </Para>
 
-        <CodeBox label="Following whichever form the API uses">{`import re
+        <CodeBox label="Following whichever form the API uses">{`from urllib.parse import urljoin, urlsplit
 
-def parse_link_header(link_header):
-    if not link_header:
-        return {}
-    return dict(re.findall(r'<([^>]+)>;\\s*rel="([^"]+)"', link_header))
+def trusted_origin(url):
+    parts = urlsplit(url)
+    if parts.scheme != 'https' or not parts.hostname or parts.username or parts.password:
+        raise ValueError('expected an HTTPS URL without userinfo')
+    return (parts.scheme, parts.hostname, parts.port or 443)
 
 def fetch_all_next_url(start_url, headers):
     url = start_url
+    origin = trusted_origin(start_url)
+    seen = set()
     while url:
-        resp = requests.get(url, headers=headers, timeout=30)
+        if trusted_origin(url) != origin or url in seen:
+            raise ValueError('untrusted or repeated next URL')
+        seen.add(url)
+        resp = requests.get(url, headers=headers, timeout=30, allow_redirects=False)
+        if 300 <= resp.status_code < 400:
+            raise ValueError('unexpected redirect; inspect provider contract')
         resp.raise_for_status()
         data = resp.json()
 
-        yield from data.get('items', [])
+        items = data['items']  # this example expects an object containing a list
+        if not isinstance(items, list):
+            raise ValueError('items must be a list')
+        yield from items
 
-        url = data.get('next') or parse_link_header(resp.headers.get('Link')).get('next')`}</CodeBox>
+        next_url = data.get('next') or resp.links.get('next', {}).get('url')
+        url = urljoin(resp.url, next_url) if next_url else None`}</CodeBox>
+        <Para>
+          Requests exposes parsed Link relations as <code style={inlineCode}>response.links</code>.
+          This illustrative endpoint returns an object with <code style={inlineCode}>items</code>;
+          real APIs, including GitHub endpoints, can return other shapes. Validate
+          continuation URLs before forwarding credentials. This example restricts
+          them to the original HTTPS origin and rejects redirects.
+        </Para>
 
         <Table3 />
       </section>
@@ -697,8 +725,8 @@ def fetch_all_next_url(start_url, headers):
         <SectionTitle>Rate Limiting — Staying Under Quota Instead of Just Reacting to 429</SectionTitle>
 
         <Para>
-          Every production API caps how many requests you can make per second,
-          minute, or day. The right approach is two layers: proactive
+          Many APIs cap how many requests you can make per second,
+          minute, or day. A common approach uses two layers: proactive
           throttling that stays under the limit, and reactive handling for the
           occasional 429 that gets through anyway.
         </Para>
@@ -711,29 +739,58 @@ def fetch_all_next_url(start_url, headers):
           informational, it's the input to a real decision:
         </Para>
 
-        <CodeBox label="Slowing down before you actually get rate-limited">{`def check_rate_limit_headers(response):
+        <CodeBox label="Slowing down before you actually get rate-limited">{`import logging, time
+
+def check_rate_limit_headers(response):
     limit = response.headers.get('X-RateLimit-Limit')
     remaining = response.headers.get('X-RateLimit-Remaining')
     reset = response.headers.get('X-RateLimit-Reset')
 
-    if limit and remaining and int(remaining) < int(limit) * 0.1:
-        wait = max(0, int(reset) - int(time.time())) if reset else 5
+    try:
+        if limit is None or remaining is None:
+            return  # the provider may not expose these optional headers
+        limit, remaining = int(limit), int(remaining)
+        reset_at = int(reset) if reset is not None else None
+    except ValueError:
+        logging.warning('Invalid rate-limit headers; using configured pacing')
+        return
+    if limit > 0 and remaining < limit * 0.1:
+        wait = max(0, reset_at - int(time.time())) if reset_at is not None else 5
+        if wait > 300:
+            raise RuntimeError('rate-limit reset exceeds job policy')
         print(f'Approaching rate limit — waiting {wait}s for window reset')
         time.sleep(wait + 1)`}</CodeBox>
+        <Para>
+          This example assumes <code style={inlineCode}>X-RateLimit-Reset</code> is
+          Unix seconds. Header names and units vary by provider; confirm its
+          documentation before using the calculation. A long wait raises an
+          error instead of silently exceeding this example's job policy.
+        </Para>
 
         <SubSubTitle>Handling a 429 that happens anyway</SubSubTitle>
 
-        <CodeBox label="Reading how long to wait from the response itself">{`def handle_rate_limit_response(response):
+        <CodeBox label="Reading how long to wait from the response itself">{`import logging, math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+
+def handle_rate_limit_response(response):
     retry_after = response.headers.get('Retry-After')
     if retry_after:
         try:
-            return float(retry_after)          # most common: seconds
+            seconds = float(retry_after)
         except ValueError:
-            from email.utils import parsedate_to_datetime
-            from datetime import datetime, timezone
-            retry_dt = parsedate_to_datetime(retry_after)   # rarer: an HTTP date
-            return max(0, (retry_dt - datetime.now(timezone.utc)).total_seconds())
-    return 5.0   # no header at all — a sane default`}</CodeBox>
+            try:
+                retry_dt = parsedate_to_datetime(retry_after)
+                if retry_dt.tzinfo is None:
+                    raise ValueError('Retry-After date has no timezone')
+                seconds = (retry_dt - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                logging.warning('Invalid Retry-After header; using fallback')
+                return 5.0
+        if math.isfinite(seconds):
+            return max(0.0, seconds)
+        logging.warning('Non-finite Retry-After header; using fallback')
+    return 5.0   # missing or malformed header`}</CodeBox>
 
         <SubSubTitle>Proactive throttling — a token bucket</SubSubTitle>
 
@@ -745,12 +802,16 @@ def fetch_all_next_url(start_url, headers):
           waiting if none are available.
         </Para>
 
-        <CodeBox label="A minimal token bucket limiter">{`import threading
+        <CodeBox label="A minimal token bucket limiter">{`import math, threading, time
 
 class TokenBucketRateLimiter:
     def __init__(self, calls_per_second, burst_size=None):
+        if not math.isfinite(calls_per_second) or calls_per_second <= 0:
+            raise ValueError('calls_per_second must be finite and positive')
         self.rate = calls_per_second
-        self.capacity = burst_size or int(calls_per_second)
+        self.capacity = max(1, math.ceil(calls_per_second)) if burst_size is None else burst_size
+        if not math.isfinite(self.capacity) or self.capacity < 1:
+            raise ValueError('burst_size must be finite and at least 1')
         self.tokens = float(self.capacity)
         self.last_refill = time.monotonic()
         self._lock = threading.Lock()
@@ -772,6 +833,8 @@ class TokenBucketRateLimiter:
           instantly; if not, it blocks just long enough for the bucket to
           refill — the pipeline naturally paces itself to the rate you configured,
           instead of firing requests as fast as possible and hoping.
+          This limiter is per process; workers sharing a provider quota need a
+          coordinated limiter or a conservative shared budget.
         </Para>
 
         <TryThis>
@@ -810,9 +873,9 @@ class TokenBucketRateLimiter:
           ]}
         />
 
-        <SubSubTitle>A production webhook handler, one requirement at a time</SubSubTitle>
+        <SubSubTitle>A reliable webhook handler, one requirement at a time</SubSubTitle>
 
-        <Para>A real webhook receiver has four jobs, in this exact order:</Para>
+        <Para>A webhook receiver can separate verification, durable acceptance, acknowledgement and processing:</Para>
 
         <CodeBox label="1 — Verify the signature before trusting anything in the body">{`if not verify_webhook_signature(body, signature, WEBHOOK_SECRET):
     raise HTTPException(status_code=401)`}</CodeBox>
@@ -824,29 +887,33 @@ class TokenBucketRateLimiter:
           pipeline treat an unpaid order as paid.
         </Para>
 
-        <CodeBox label="2 — Check whether you've already processed this exact event">{`if event_id in processed_event_ids:
-    return {'status': 'already_processed'}   # still 200 — do not reprocess`}</CodeBox>
+        <CodeBox label="2 — Persist or deduplicate the event atomically">{`# Pseudocode: implement this with a durable inbox and a UNIQUE event_id.
+# The function returns only after its transaction commits; errors propagate.
+inserted = store_event_durably(event_id, body)
+if not inserted:
+    return {'status': 'already_accepted'}  # an earlier durable insert exists`}</CodeBox>
 
         <Para>
-          This matters because of requirement 3 below: providers retry
-          deliveries, so the same event can arrive more than once, by design.
+          Providers retry deliveries, and duplicates can arrive concurrently.
+          An in-memory set or a separate check-then-insert is not sufficient:
+          enforce uniqueness atomically in durable storage.
         </Para>
 
-        <CodeBox label="3 — Respond 200 immediately, process afterward">{`background_tasks.add_task(process_event, event)
+        <CodeBox label="3 — Acknowledge after durable acceptance">{`# A worker also polls the durable inbox; this wakeup is only an optimization.
+background_tasks.add_task(wake_inbox_worker)
 return {'status': 'accepted'}`}</CodeBox>
 
         <Callout type="warning">
-          This ordering is not a style preference. Most providers retry a
-          webhook if they don't receive a 200 within 5–10 seconds. If your
-          handler does real work — a database write, a downstream API call —{' '}
-          <em>before</em> responding, and that work takes longer than the
-          provider's timeout, you will receive the same event a second time
-          while the first one is still running. Respond first, then process in
-          the background — which is exactly why the idempotency check in
-          step 2 is not optional.
+          Acknowledge promptly, but only after durable acceptance: responding
+          before saving the event can lose it if the process crashes. Provider
+          timeouts and retry policies vary. If persistence fails, return a failure
+          so the provider can retry according to its policy. A durable worker must
+          retry failed processing and apply effects idempotently.
         </Callout>
 
-        <CodeBox label="4 — the actual processing, run as a background task">{`def process_event(event):
+        <CodeBox label="4 — process a durable inbox event with an idempotent worker">{`def process_event(event):
+    # The worker claims a persisted event and retries failures.
+    # Writes below must be idempotent under concurrent delivery and replay.
     if event.get('event') == 'payment.captured':
         write_payment_to_db(event['payload']['payment']['entity'])
     elif event.get('event') == 'order.paid':
@@ -855,10 +922,9 @@ return {'status': 'accepted'}`}</CodeBox>
         <SubSubTitle>The hybrid pattern — webhooks are not enough alone</SubSubTitle>
 
         <Para>
-          Webhook delivery is not guaranteed — if your server was down during a
-          provider's retry window, that event is simply gone. The production
-          pattern pairs webhooks (for low latency) with an hourly reconciliation
-          poll (for completeness):
+          Delivery and retry windows vary by provider; a long outage can exceed
+          them. One production pattern pairs webhooks (for low latency) with a
+          reconciliation poll (for completeness within its chosen lookback):
         </Para>
 
         <CodeBox label="An hourly job that catches anything a webhook missed">{`def reconcile_missed_payments(lookback_hours=2):
@@ -875,9 +941,9 @@ return {'status': 'accepted'}`}</CodeBox>
         <Para>
           Because <code style={inlineCode}>upsert_payment</code> is idempotent
           (Part 07 covers exactly why), running this on a 2-hour lookback every
-          hour is safe even though it re-checks payments the webhook path
-          already processed — anything already recorded is a no-op update, not
-          a duplicate.
+          hour can be safe when writes are truly idempotent and protect against
+          stale updates. A two-hour lookback is illustrative, not a guarantee:
+          define a backfill and reconciliation policy for later arrivals.
         </Para>
       </section>
 
@@ -912,14 +978,14 @@ return {'status': 'accepted'}`}</CodeBox>
           payment method. Handle it once, in one place:
         </Para>
 
-        <CodeBox label="A parser that accepts every format a real API actually sends">{`from decimal import Decimal, InvalidOperation
+        <CodeBox label="A contract-specific parser for integer minor units">{`from decimal import Decimal
 
 def parse_amount(raw):
     # This example's source contract is USD integer cents.
     # Other endpoints/currencies need their own explicit unit/scale mapping.
     if type(raw) is not int:
         raise ValueError("amount must be integer minor units for this endpoint")
-    return Decimal(raw) / Decimal(100)`}</CodeBox>
+    return Decimal(raw).scaleb(-2)`}</CodeBox>
 
         <CodeBox label="Command">{`>>> parse_amount(3800)      # Stripe-style integer cents
 Decimal('38.00')
@@ -958,21 +1024,33 @@ def parse_timestamp(raw, epoch_unit="seconds"):
         </Para>
 
         <CodeBox label="Combining both into one record parser">{`def parse_payment(raw):
+    payment_id = raw.get('id') or raw.get('payment_id')
+    currency = raw.get('currency')
+    status = raw.get('status')
+    if not isinstance(payment_id, str) or not payment_id:
+        raise ValueError('payment ID is required')
+    if not isinstance(currency, str) or currency.upper() != 'USD':
+        raise ValueError('this example expects USD')
+    if not isinstance(status, str) or not status:
+        raise ValueError('payment status is required')
+    created = raw.get('created_at') if raw.get('created_at') is not None else raw.get('created')
+    if created is None:
+        raise ValueError('creation timestamp is required')
     return {
-        'payment_id': raw.get('id') or raw.get('payment_id'),
+        'payment_id': payment_id,
         'amount': parse_amount(raw.get('amount')),
-        'currency': raw.get('currency'),  # validate against the endpoint contract
-        'status': (raw.get('status') or '').lower() or None,
-        'created_at': parse_timestamp(raw.get('created_at') or raw.get('created')),
-        '_raw': raw,   # keep the original — never silently discard unknown data
+        'currency': currency.upper(),
+        'status': status.lower(),
+        'created_at': parse_timestamp(created),
+        '_raw': raw,   # caller must explicitly persist this if required
     }`}</CodeBox>
 
         <Para>
           That last field, <code style={inlineCode}>_raw</code>, is a habit
-          worth keeping even once a pipeline feels stable: when the provider
-          eventually adds a field you'll want later, it's already sitting in
-          every historical row, instead of lost forever from records ingested
-          before you noticed.
+          can help investigate schema changes, but returning it does not persist
+          it. The simplified SQL below does not store raw payloads. If retaining
+          them is justified, configure a separate access-controlled store,
+          redaction and retention policy before relying on them for replay.
         </Para>
 
         <CodeBox label="A lightweight tripwire for a schema change you didn't expect">{`def detect_schema_changes(sample, expected_fields):
@@ -1018,24 +1096,39 @@ log = logging.getLogger('payment_ingestion')`}</CodeBox>
 
         <SubSubTitle>Step 2 — an authenticated fetch with retry, rate limiting, and backoff</SubSubTitle>
 
-        <CodeBox label="Combining Part 03's auth, Part 05's limiter, and status-code handling from Part 02">{`limiter = TokenBucketRateLimiter(calls_per_second=8)   # stay under a 10/s API limit
+        <CodeBox label="Combining Part 03's auth, Part 05's limiter, and status-code handling from Part 02">{`import random, requests
+
+limiter = TokenBucketRateLimiter(calls_per_second=8)   # illustrative per-process budget
 
 def api_get(path, params, max_retries=5):
+    if max_retries < 1:
+        raise ValueError('max_retries must be at least one attempt')
     url = f'{API_BASE}{path}'
 
     for attempt in range(1, max_retries + 1):
         limiter.acquire()
-        resp = requests.get(url, headers=auth_header(), params=params, timeout=30)
-
-        if resp.status_code == 200:
-            check_rate_limit_headers(resp)
-            return resp.json()
-        elif resp.status_code == 429:
-            time.sleep(handle_rate_limit_response(resp))
-        elif resp.status_code in (500, 502, 503, 504):
-            time.sleep(min(60, 2 ** attempt))
+        try:
+            resp = requests.get(url, headers=auth_header(), params=params,
+                                timeout=30, allow_redirects=False)
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            if attempt == max_retries:
+                raise RuntimeError('API request failed after retries') from exc
+            delay = min(60, 2 ** attempt) + random.uniform(0, 1)
         else:
-            resp.raise_for_status()   # a 4xx — do not retry, something is genuinely wrong
+            if resp.status_code == 200:
+                check_rate_limit_headers(resp)
+                return resp.json()
+            if resp.status_code == 429:
+                delay = handle_rate_limit_response(resp) + random.uniform(0, 1)
+            elif resp.status_code in (500, 502, 503, 504):
+                delay = min(60, 2 ** attempt) + random.uniform(0, 1)
+            else:
+                resp.raise_for_status()
+                raise RuntimeError(f'unexpected HTTP status: {resp.status_code}')
+        if attempt < max_retries:
+            if delay > 300:
+                raise RuntimeError('server retry delay exceeds job policy')
+            time.sleep(delay)
 
     raise RuntimeError(f'API call failed after {max_retries} attempts')`}</CodeBox>
 
@@ -1055,14 +1148,17 @@ def api_get(path, params, max_retries=5):
         params = {'from': from_ts, 'to': to_ts, 'count': 100, **({'cursor': cursor} if cursor else {})}
         data = api_get('/payments', params)
 
-        yield from data.get('items', [])
+        items = data['items']
+        if not isinstance(items, list):
+            raise ValueError('items must be a list')
+        yield from items
 
         cursor = data.get('cursor')
         if cursor:
             if cursor in seen_cursors:
                 raise RuntimeError("pagination cursor did not progress")
             seen_cursors.add(cursor)
-        if not cursor or not data.get('items'):
+        if not cursor:
             break
 
     # A failed run restarts this fixed interval. Idempotent writes absorb replay.
@@ -1070,13 +1166,13 @@ def api_get(path, params, max_retries=5):
 
         <SubSubTitle>Step 4 — parse defensively, route failures to a dead-letter queue</SubSubTitle>
 
-        <CodeBox label="Every bad record gets logged, not silently dropped and not crashing the run">{`def parse_payment_safe(raw):
+        <CodeBox label="Record invalid rows in a DLQ and mark the run incomplete">{`def parse_payment_safe(raw):
     try:
         record = parse_payment(raw)   # from Part 07
         if record['amount'] is None or record['amount'] < 0:
             raise ValueError(f"invalid amount: {raw.get('amount')}")
         return record
-    except Exception as e:
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
         with open(DLQ_PATH, 'a') as f:
             f.write(json.dumps({'error': str(e), 'record': raw}) + '\\n')
         log.warning('Record sent to DLQ: %s', e)
@@ -1085,8 +1181,10 @@ def api_get(path, params, max_retries=5):
         <Para>
           The dead-letter queue is what makes a bad record a Tuesday-afternoon
           investigation instead of a failed pipeline run at 6 AM — one
-          malformed row gets logged and skipped, and the other 47,999 good
-          rows still load on schedule.
+          malformed row can be recorded separately while good rows load. The
+          run must still report incomplete data, alert an operator, and provide
+          a remediation path. Protect DLQ contents and ensure the directory is
+          writable; a DLQ write failure must fail the run.
         </Para>
 
         <SubSubTitle>Step 5 — idempotent writes</SubSubTitle>
@@ -1095,11 +1193,14 @@ def api_get(path, params, max_retries=5):
 
 def upsert_batch(records, conn):
     rows = [(r['payment_id'], r['amount'], r['currency'], r['status'], r['created_at']) for r in records]
+    if len({row[0] for row in rows}) != len(rows):
+        raise ValueError('duplicate payment IDs in batch; resolve source ordering')
     with conn.cursor() as cur:
         execute_values(cur, """
-            INSERT INTO silver.payments (payment_id, amount, currency, status, created_at)
+            INSERT INTO silver.payments AS existing (payment_id, amount, currency, status, created_at)
             VALUES %s
             ON CONFLICT (payment_id) DO UPDATE SET status = EXCLUDED.status, updated_at = NOW()
+            WHERE existing.status IS DISTINCT FROM EXCLUDED.status
         """, rows)
     conn.commit()
     return len(rows)`}</CodeBox>
@@ -1107,7 +1208,8 @@ def upsert_batch(records, conn):
         <Para>
           <code style={inlineCode}>ON CONFLICT (payment_id) DO UPDATE</code> is
           one part of idempotency: it requires an enforced unique key and an intentional
-          update policy. Keep Decimal values exact through the database adapter. For changing
+          update policy. This example only updates status and does not persist raw
+          payloads or changes to amount or currency. Keep Decimal values exact through the database adapter. For changing
           records, compare source versions so a stale replay cannot overwrite newer state.
           This simplified query assumes one writer and authoritative ordered inputs.
         </Para>
@@ -1119,7 +1221,7 @@ def upsert_batch(records, conn):
     dt = datetime.strptime(run_date, '%Y-%m-%d').replace(tzinfo=timezone.utc)
     from_ts, to_ts = int(dt.timestamp()), int((dt + timedelta(days=1)).timestamp())
 
-    loaded, skipped, batch = 0, 0, []
+    processed, skipped, batch = 0, 0, []
 
     with psycopg2.connect(os.environ['DATABASE_URL']) as conn:
         for raw in fetch_payments(from_ts, to_ts):
@@ -1129,21 +1231,28 @@ def upsert_batch(records, conn):
                 continue
             batch.append(parsed)
             if len(batch) >= 5000:
-                loaded += upsert_batch(batch, conn)
+                processed += upsert_batch(batch, conn)
                 batch = []
         if batch:
-            loaded += upsert_batch(batch, conn)
+            processed += upsert_batch(batch, conn)
 
-    log.info('Pipeline complete: loaded=%d skipped=%d', loaded, skipped)`}</CodeBox>
+    if skipped:
+        raise RuntimeError(f'Pipeline incomplete: processed={processed} sent_to_dlq={skipped}')
+    log.info('Pipeline complete: processed=%d skipped=%d', processed, skipped)`}</CodeBox>
+        <Para>
+          The processed count is the number of records submitted to upsert, not
+          a count of inserted or changed rows. Measure those separately when
+          reconciling; an unchanged replay may perform no update.
+        </Para>
 
         <Callout type="tip">
           <code style={inlineCode}>from_ts</code>/<code style={inlineCode}>to_ts</code>{' '}
           are computed from the <code style={inlineCode}>run_date</code>{' '}
           argument, not from "right now." That single choice is what makes the
-          whole pipeline idempotent at the extraction level too — running it
-          three times for <code style={inlineCode}>2026-03-17</code> always
-          asks the API for exactly the same window, whether it's 6 AM or 6 PM
-          when you run it.
+          extraction window reproducible — reruns for the same date request
+          the same bounds. The source may change or receive late records, so
+          the returned data is not necessarily identical. Define window
+          boundaries and backfill policy from the provider's contract.
         </Callout>
       </section>
 
@@ -1176,7 +1285,8 @@ def upsert_batch(records, conn):
           </div>
 
           <Para>
-            FreshCart has just signed with a new delivery partner, ShipFast, and
+            In this fictional scenario, FreshCart has signed with a delivery partner
+            called ShipFast, and
             you're asked to ingest their daily delivery performance data. The
             payment pipeline just built is not reusable code here — it's a
             reusable <em>process</em>, applied to an entirely different API.
@@ -1190,8 +1300,9 @@ def upsert_batch(records, conn):
           </Para>
 
           <SubSubTitle>Step 2 — test with curl before writing any code</SubSubTitle>
-          <CodeBox label="Manual exploration, before any pipeline code exists">{`curl -s -H "X-API-Key: $SHIPFAST_API_KEY" \\
-     "https://api.shipfast.io/v2/deliveries?date=2026-03-17&limit=5"`}</CodeBox>
+          <CodeBox label="Manual exploration, before any pipeline code exists">{`          curl --fail --silent --show-error -H "X-API-Key: $SHIPFAST_API_KEY" \\
+               "https://api.shipfast.example/v2/deliveries?date=2026-03-17&limit=5"
+          # Illustrative URL: replace with the documented provider endpoint.`}</CodeBox>
           <Output label="response">{`{
   "data": [ ... ],
   "pagination": { "cursor": "eyJpZCI6MTI...", "has_more": true, "total": 48234 }
@@ -1199,38 +1310,42 @@ def upsert_batch(records, conn):
           <Para>
             One request, and three of Part 04's exact concepts are already
             confirmed: cursor-based, a <code style={inlineCode}>total</code>{' '}
-            field for validating counts, and a shape close enough to the
-            payment API that the same <code style={inlineCode}>fetch_all_cursor</code>{' '}
-            pattern applies with almost no changes.
+            field that may help validate counts if its meaning and snapshot
+            behavior are documented. Unlike the payment example, records are
+            under <code style={inlineCode}>data</code> and the cursor is nested
+            under <code style={inlineCode}>pagination</code>; adapt the parser,
+            termination rules and tests rather than running it unchanged.
           </Para>
 
           <SubSubTitle>Step 3 — identify the data quality risks</SubSubTitle>
           <Para>
             The <code style={inlineCode}>amount</code> field is sometimes an
-            integer, sometimes a float, exactly like Part 07's{' '}
-            <code style={inlineCode}>parse_amount</code> was built to handle.{' '}
+            integer and sometimes a decimal in this scenario. Confirm its unit
+            and currency contract before writing a separate parser; Part 07's{' '}
+            <code style={inlineCode}>parse_amount</code> accepts USD integer
+            minor units only.{' '}
             <code style={inlineCode}>delivered_at</code> is null for
             undelivered orders. <code style={inlineCode}>agent_id</code> refers
             to ShipFast's internal IDs, not FreshCart's — three things the
-            parser handles defensively, reusing Part 07's exact helpers.
+            parser must handle according to this vendor's own schema.
           </Para>
 
           <SubSubTitle>Steps 4–6 — build small, backfill, then layer on webhooks</SubSubTitle>
           <Para>
             Run for one day first, and compare the API's <code style={inlineCode}>total</code>{' '}
-            against rows actually written — any mismatch means a pagination or
-            parsing bug, caught immediately rather than in production. Backfill
-            90 days of history with the same checkpointed loop from Part 08's
-            Step 3, so a crash on day 47 resumes from day 47, not day 1.
+            against accepted, rejected and written counts. Investigate mismatches:
+            filters, mutable totals, duplicates or parsing can all matter. Backfill
+            90 days with fixed daily windows; Part 08 replays a failed window.
+            Add durable day-level checkpoints if resuming from day 47 is required.
             Finally, register a webhook endpoint for status changes, reusing
             Part 06's four-step handler (verify, dedupe, respond, process) and
-            Part 06's hourly reconciliation job to catch anything missed.
+            Part 06's reconciliation pattern with a suitable lookback and backfill.
           </Para>
 
           <Para>
-            Total time from task assignment to production: about two days.
-            Every step reused a pattern already built for the payment pipeline
-            — only the field names, endpoint URLs, and specific quirks changed.
+            This illustrative project might take days or longer depending on
+            access, volume and review. Reuse the payment pipeline's patterns,
+            while adapting field contracts, pagination and operational controls.
           </Para>
         </div>
       </section>
@@ -1245,19 +1360,19 @@ def upsert_batch(records, conn):
         {[
           {
             wrong: '"Cursor pagination is just a fancier, unnecessary version of offset pagination"',
-            right: 'On a live, actively-changing dataset, offset pagination can silently skip or duplicate records when rows are inserted mid-pagination — with no error raised anywhere. Cursor pagination is not a nicety; on production data it is frequently the difference between correct and silently wrong results.',
+            right: 'On a changing dataset, offset pagination can skip or duplicate records as positions shift. Cursor pagination can reduce this risk, but its correctness depends on stable ordering, cursor behavior and the provider’s consistency guarantees. Reconciliation remains important.',
           },
           {
             wrong: '"If an API call fails, the safe default is to just retry it"',
-            right: 'Only for 429 and 5xx responses. A 4xx means your own request is malformed or unauthorized — retrying the identical request produces the identical failure every time. Blindly retrying every failure wastes time and can mask a real bug as a transient one.',
+            right: 'Retry only when the error, method and provider contract permit it. 429, some 5xx responses and network timeouts may be retryable; an expired credential may require a refresh. Bound retries, use backoff and protect non-idempotent operations.',
           },
           {
             wrong: '"Webhooks are more reliable than polling because they\'re real-time"',
-            right: 'Real-time and reliable are different properties. Webhook delivery is not guaranteed — if your endpoint is briefly down during a provider\'s retry window, that event is gone. Production systems pair webhooks (for latency) with periodic reconciliation polling (for completeness) precisely because neither alone is sufficient.',
+            right: 'Real-time and reliable are different properties. Providers may retry temporarily failed deliveries, but an outage beyond their retry window can leave gaps. Pair webhooks with reconciliation and an appropriately sized backfill policy where the provider supports it.',
           },
           {
             wrong: '"Responding 200 to a webhook only after your database write completes is the safer, more correct order"',
-            right: 'It is the opposite: most providers retry if they don\'t receive 200 within 5-10 seconds, so slow synchronous processing before responding causes duplicate deliveries of the same event. Respond 200 immediately, then process in the background, with an idempotency check to safely absorb the resulting duplicates.',
+            right: 'Slow processing can trigger retries, but responding before durable acceptance risks losing events. Verify, atomically persist or deduplicate the event, acknowledge promptly, then process from durable storage with idempotent effects.',
           },
           {
             wrong: '"Once a pipeline works against an API, it will keep working unless you change your own code"',
@@ -1290,9 +1405,9 @@ def upsert_batch(records, conn):
 
 The more critical problem is correctness on a live dataset. If new records are inserted while you're paginating, offsets shift underneath you — a record at position 100 moves to 101, and your next request (still asking for "position 101-200" from before the shift) skips it entirely, with no error.
 
-Cursor pagination returns an opaque cursor encoding the last record's ID or timestamp. The next request sends it back, and the API executes something like WHERE id > cursor_value ORDER BY id LIMIT 100 — an index range scan, fast regardless of depth, and unaffected by insertions elsewhere in the table because the cursor points at a specific record, not a position.
+Cursor pagination returns an opaque continuation token. Some providers implement keyset pagination using a stable key, potentially avoiding offset shifts and expensive deep offsets; others use different mechanisms. Inserts, deletions, updates, tied ordering keys and cursor expiry can still affect completeness unless the provider guarantees an appropriate snapshot.
 
-Use offset for small, static datasets or when an API simply doesn't offer cursor pagination. Use cursor pagination for everything else — it's the correct default for production ingestion of any dataset that's large or actively changing.`,
+Use offset where the provider requires it or for suitable stable data. Consider cursors for large or changing datasets, but follow the API contract, preserve stable ordering and reconcile results rather than assuming any pagination scheme guarantees completeness.`,
           },
           {
             q: 'Q2. An API you\'re ingesting from starts returning 429 responses. Walk me through your handling strategy.',
@@ -1308,23 +1423,23 @@ Third, treat frequent 429s as a signal to fix the configuration, not just the re
             q: 'Q3. How do you verify the authenticity of incoming webhooks and why does it matter?',
             a: `A webhook endpoint is a public HTTPS URL — anyone on the internet can send it a request. Without verification, an attacker could send a fake payment.captured event and have your pipeline treat an unpaid order as paid.
 
-Most providers sign the raw request body with HMAC-SHA256 using a secret only you and the provider know, and include the resulting signature in a header. To verify: read the raw body as bytes before any JSON parsing, compute the same HMAC-SHA256 over it with your secret, and compare that to the signature header.
+Some providers sign webhooks using a shared secret. Follow the specific provider's documented signature format, signed bytes, timestamp and replay rules; use its maintained verification library where available. Preserve the raw body when required.
 
-The comparison must use hmac.compare_digest, not a plain equality check. A naive comparison returns as soon as it finds the first mismatched character, and that timing difference leaks information about how much of the signature was correct — an attacker measuring response times could reconstruct a valid signature byte by byte. compare_digest takes constant time regardless of where the strings diverge, closing that channel. If the signature doesn't match, return 401 immediately without processing anything in the body.`,
+For a compatible custom protocol, use hmac.compare_digest for the signature comparison. Reject invalid signatures without processing the event. Verification alone does not ensure durable processing: persist and deduplicate accepted events before acknowledging them.`,
           },
           {
             q: 'Q4. How would you design an API ingestion pipeline to be idempotent?',
             a: `Idempotent means running the pipeline once or a hundred times against the same input produces the same result — essential, because failures and reruns are a normal operational reality, not an edge case.
 
-Three things make that true. First, idempotent writes: upsert on the API's own business key (ON CONFLICT (payment_id) DO UPDATE) instead of a plain INSERT, so reprocessing a record updates it in place rather than duplicating it. Second, idempotent extraction: compute the time window from the run_date parameter, not from "now" — a fixed window like "2026-03-17 means midnight to midnight UTC" fetches identically no matter when the pipeline actually executes, whereas a relative window like "last 24 hours" fetches a different range every retry. Third, checkpoint-based resumability: save the pagination cursor after every successfully processed page, so a crash partway through resumes from the last checkpoint instead of reprocessing everything from page one — the upsert would make that safe anyway, but resuming correctly is far more efficient.`,
+Three things support it. First, use a unique business key and a deliberate upsert policy, including source-version ordering so stale replays cannot overwrite newer records. Second, derive fixed time bounds from run_date; the same bounds do not guarantee identical results if the source changes. Third, checkpoint only after durable page writes, ideally in the same transaction, or allow idempotent replay if a separate checkpoint write fails. Reconcile late data and report incomplete runs.`,
           },
           {
             q: 'Q5. What is OAuth 2.0, and when would a pipeline use it instead of a simple API key?',
             a: `OAuth 2.0 grants limited, time-boxed access without ever sharing a real password — a token represents a specific set of permissions instead.
 
-A pipeline reaches for it in two situations. The first is accessing user-specific data on a third-party platform — Salesforce, Google Analytics, HubSpot — where the data belongs to a specific user's account and the platform requires their explicit consent. The Authorization Code grant handles this: a one-time browser flow issues a long-lived refresh token, and the pipeline uses that refresh token indefinitely afterward to obtain short-lived access tokens with no further user interaction.
+A pipeline reaches for it in two situations. The first is accessing user-specific data on a third-party platform when user consent is required. An Authorization Code flow can issue a refresh token where supported; it may be rotated, revoked or expire, and renewed consent may be necessary.
 
-The second is server-to-server access to your own organization's resources — Google Cloud APIs, Salesforce connected apps — where the Client Credentials grant issues tokens directly from a client ID and secret, no user involved at all. This is more secure than a static API key specifically because the token expires quickly (often one hour), so a leaked token has a much smaller window of exposure than a leaked key that's valid indefinitely.
+The second is server-to-server access where the provider supports the Client Credentials grant. Short-lived tokens can limit exposure time, but the client credential itself remains sensitive; scope, storage, rotation and provider policy matter as well.
 
 The practical cost: an API-key pipeline sends the same string forever, while an OAuth pipeline must track token expiry and refresh proactively — more moving parts, but required whenever the API mandates it.`,
           },
@@ -1357,15 +1472,15 @@ The practical cost: an API-key pipeline sends the same string forever, while an 
           },
           {
             q: 'Treating all failed requests the same way and retrying everything',
-            a: 'A 4xx means your request itself is wrong — retrying the identical request produces the identical failure every time and just wastes time. Only 429 (rate limited) and 5xx (their problem, usually transient) are worth retrying; a 4xx needs the request fixed, not repeated.',
+            a: 'Classify failures using the provider contract: some 429, 5xx and network errors warrant bounded retries, while an expired token may need refresh. Avoid retrying non-idempotent actions without an appropriate idempotency mechanism.',
           },
           {
             q: 'Processing a webhook synchronously before returning a response',
-            a: "Providers retry if they don't get a 200 within a few seconds — slow synchronous processing (a database write, a downstream call) routinely causes the same event to be delivered twice. Respond 200 immediately, then process asynchronously, with an idempotency check to safely handle the resulting duplicate.",
+            a: 'Long processing can lead to redelivery. Verify and durably persist or deduplicate the event, then acknowledge promptly and let an idempotent worker process it. Acknowledging before persistence risks losing events.',
           },
           {
             q: 'Assuming a field will always be present and always be the same type',
-            a: 'A field that\'s always an integer today can become a string tomorrow after a vendor "improvement," and a field that\'s always present can become optional. Every field access should have an explicit fallback (.get() with a default), and numeric/date fields specifically should handle the 2-3 formats real APIs actually send.',
+            a: 'A field can change or become optional. Validate required fields explicitly, define defaults only for truly optional fields, and parse units and timestamp formats according to each endpoint contract. Quarantine unexpected input rather than guessing.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1389,12 +1504,12 @@ The practical cost: an API-key pipeline sends the same string forever, while an 
           {
             error: `requests.exceptions.JSONDecodeError: Expecting value: line 1 column 1`,
             cause: 'The API returned a non-JSON body: an HTML error page from a 429/5xx, a maintenance page from a CDN, or a redirect to a login page after the session expired. The network call succeeded, but the body is not JSON.',
-            fix: 'Always call response.raise_for_status() (or check status_code) before response.json(). Wrap the parse in try/except ValueError and log response.text[:500] on failure — it often contains the real error from a proxy or CDN.',
+            fix: 'Check the expected status and content type before parsing. Catch JSON decoding errors and log safe metadata such as status and request ID; response bodies can contain secrets or personal data, so only retain redacted samples under an approved policy.',
           },
           {
             error: `Pagination returns the same payment_id twice`,
             cause: "Almost always offset pagination on a live dataset — a new record was inserted between page 1 and page 2, shifting every subsequent offset, and the same record is served again. Less commonly, a cursor wasn't saved correctly and a page was re-fetched after a retry.",
-            fix: 'Switch to cursor pagination if the API supports it. If offset is unavoidable, add a UNIQUE constraint on the business key and upsert (ON CONFLICT DO UPDATE) so a duplicate becomes a no-op update instead of a duplicate row.',
+            fix: 'Investigate the provider ordering and consistency contract. A suitable cursor may help; enforce a unique business key and an intentional version-aware upsert policy, and reconcile missing records as well as duplicates.',
           },
           {
             error: `requests.exceptions.SSLError: [SSL: CERTIFICATE_VERIFY_FAILED]`,
@@ -1409,7 +1524,7 @@ The practical cost: an API-key pipeline sends the same string forever, while an 
           {
             error: `The same payment.captured webhook event creates two rows`,
             cause: "Your handler processed synchronously and took longer than the provider's delivery timeout, so it retried while the first attempt was still running — both completed, both inserted.",
-            fix: 'Return 200 immediately, before processing. Check an idempotency table/set keyed by event_id before doing any real work, and skip (returning 200 unchanged) if it\'s already been seen.',
+            fix: 'Verify the event, atomically insert it into a durable inbox with a unique event_id, then acknowledge promptly. Process with an idempotent worker; an in-memory set or a non-atomic check is not sufficient.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1462,17 +1577,17 @@ print(f"committed={sorted(store)} checkpoint={checkpoint}")`}</WorkshopCode>
           <p>Honor documented retry guidance for 429 within a bounded deadline. Refresh expired credentials only through the supported flow. Retry transient reads with capped backoff and jitter; retry writes only with documented idempotency or reconciliation. Detect non-progressing cursors. Validate response shape and content type. Amount units and currency scale come from the source contract, never from whether a JSON number is an integer or float.</p>
           <p>Completion evidence: inject a failure before commit and after commit, verify no missing IDs, and reconcile accepted plus quarantined records with extracted records. Record safe metadata about failures without exposing tokens.</p>
         </WorkshopAnswer>
-        <p>Related tutorial: <a href="/learn/data-engineering/idempotency-atomicity">safe retry boundaries</a>.</p>
+        <p>Related tutorial: <a href="/learn/data-engineering/idempotency-atomicity">safe retry boundaries</a>. Official references: <a href="https://www.rfc-editor.org/rfc/rfc9110.html">HTTP semantics</a>, <a href="https://docs.python-requests.org/en/latest/user/quickstart/">Requests</a>, and <a href="https://docs.stripe.com/webhooks">Stripe webhook delivery</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Every API call is an HTTP request. 2xx means success, 4xx means your request is wrong (do not retry as-is), 5xx means retry with backoff. 429 specifically means back off and retry using the Retry-After header.',
-        'API keys are static strings from environment variables, never hardcoded. OAuth 2.0 Client Credentials is for server-to-server access; Authorization Code is for user-specific data via a third party. HMAC signs requests with a shared secret and is how you verify incoming webhooks.',
-        'Cursor pagination is the correct default for production: stable under concurrent writes, fast at any depth, and genuinely resumable via a saved checkpoint. Offset pagination degrades on both performance and correctness as a live dataset grows.',
+        'Interpret HTTP status and retry behavior using the endpoint contract. Honor Retry-After for 429; bound retries and avoid blindly repeating non-idempotent operations.',
+        'Protect API keys and OAuth credentials. Client Credentials can support server-to-server access; Authorization Code can support user consent. Follow provider-specific webhook verification rules.',
+        'Offset and cursor pagination have different tradeoffs. Cursor guarantees depend on the provider; validate continuation URLs and persist checkpoints only after durable writes.',
         'Rate limiting needs two layers: a proactive token bucket that paces requests below the limit, and reactive handling (Retry-After, exponential backoff, jitter) for the 429s that get through anyway.',
-        'Webhooks are low-latency but not guaranteed — always pair them with periodic reconciliation polling. A webhook handler must verify the signature (hmac.compare_digest), respond 200 immediately, and only then process, with an idempotency check to absorb the resulting duplicate deliveries.',
-        'Write defensive parsers: .get() with defaults for every field, and explicit handling for every real-world format a field might arrive in (integer cents vs float dollars, Unix seconds vs milliseconds vs ISO 8601). Keep the raw record alongside the parsed one — it is what saves you when a field you need shows up after the fact.',
-        'A production pipeline is idempotent (upserts on a business key), resumable (a saved pagination checkpoint), and computes its time window from the run date, never from "now" — that one choice is what makes reruns produce identical results instead of silently different ones.',
+        'Verify webhooks, durably persist and deduplicate them, acknowledge promptly, and process idempotently. Reconcile missed events when supported.',
+        'Validate required fields and parse amounts and timestamps using the source contract. Persist raw records only when justified, with appropriate access, redaction and retention.',
+        'Fixed time windows make request bounds reproducible, not source data immutable. Use deliberate idempotent writes, safe checkpoints, late-data reconciliation and explicit incomplete-run reporting.',
         'Always test a new API with curl before writing a line of pipeline code — confirm auth works, read the pagination style and rate-limit headers, and inspect a real sample response. Ten minutes here prevents hours of debugging a misunderstood API later.',
       ]} />
 

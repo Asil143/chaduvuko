@@ -577,65 +577,70 @@ LIMIT 4;`,
   },
 
   [`${E}/ingestion-patterns`]: {
-    answer: 'Three patterns cover every source: full load (copy everything each run), incremental (copy rows changed since a high-water mark) and change data capture (read the database\'s transaction log for every insert, update and delete).',
+    answer: 'For relational tables, full loads refresh a snapshot, incremental extraction follows a reliable source cursor, and CDC consumes configured log/change events. None is universal; choose from source semantics, freshness, source cost and recovery needs.',
     points: [
-      'Full load suits small reference tables.',
-      'Incremental scales to huge tables but cannot see hard deletes.',
-      'CDC captures deletes and every intermediate change.',
+      'A full snapshot can reconcile current state at its snapshot point; measure scan, consistency, publish and freshness.',
+      'Incremental requires a complete change signal and replay-safe sink; a current-row query alone cannot reveal hard deletes.',
+      'CDC is asynchronous and configured; delete events, before images and recovery depend on source support, identity, offsets and retention.',
     ],
     example: {
-      label: 'An incremental run that advances its high-water mark',
+      label: 'An incremental run with a commit-ordered cursor',
       lang: 'python',
       code: `source = [
-    {"id": 1, "updated_at": "2024-03-01"},
-    {"id": 2, "updated_at": "2024-03-05"},
-    {"id": 3, "updated_at": "2024-03-09"},
+    {"id": 1, "change_seq": 101},
+    {"id": 2, "change_seq": 104},
+    {"id": 3, "change_seq": 109},
 ]
-watermark = "2024-03-04"                      # saved by the previous run
-changed = [r for r in source if r["updated_at"] > watermark]
-watermark = max(r["updated_at"] for r in changed)
-print("loaded ids", [r["id"] for r in changed], "| new watermark", watermark)`,
+watermark = 103  # saved by the previous run
+# Assumption: this source cursor is monotonic with commit visibility.
+changed = [row for row in source if row["change_seq"] > watermark]
+destination = {}
+for row in changed:
+    destination[row["id"]] = row  # idempotent current-state merge by key
+next_watermark = max((row["change_seq"] for row in changed), default=watermark)
+print("loaded ids", sorted(destination), "| next checkpoint", next_watermark)
+# In production, persist next_watermark only after the sink transaction commits.`,
     },
     check: {
-      question: 'Which pattern can detect rows that were hard-deleted in the source?',
-      options: ['Incremental by updated_at', 'Change data capture', 'Append-only', 'None of them'],
+      question: 'Which mechanism can emit a log-derived hard-delete event when the source and connector support it?',
+      options: ['A current-row query alone', 'Configured change data capture', 'A created_at watermark', 'A full snapshot only'],
       answer: 1,
-      explanation: 'A deleted row has no updated_at to find, but the delete is recorded in the transaction log that CDC reads.',
+      explanation: 'Configured CDC can emit a delete event from supported change logs. A full snapshot can reconcile current state later, but a query over surviving rows alone cannot identify the deleted key.',
     },
   },
 
   [`${E}/change-data-capture`]: {
-    answer: 'Change data capture reads a database\'s write-ahead log to stream every committed insert, update and delete as an event. In PostgreSQL that means logical decoding (wal_level=logical) with a replication slot; Debezium reads it and publishes events to Kafka.',
+    answer: 'Configured change data capture (CDC) turns supported committed source changes into events. PostgreSQL logical decoding and Debezium can publish selected row changes to Kafka; available operations and before/after values depend on publications, table filters, source identity, connector settings, and snapshot mode.',
     points: [
-      'A replication slot keeps WAL until the consumer confirms it; a stalled consumer fills the disk.',
-      'Each event carries before and after images of the row.',
-      'The outbox pattern publishes domain events reliably alongside a transaction.',
+      'A logical slot can retain WAL and consume source disk; configured limits can invalidate the slot and require resynchronization.',
+      'Events carry an operation and key; full before/after values are not guaranteed and depend on source identity and connector settings.',
+      'The outbox pattern atomically stores business state and an event row; relays and consumers still need replay-safe handling.',
     ],
     example: {
-      label: 'A Debezium change event for an update (simplified)',
+      label: 'A simplified update event; before values depend on source settings',
       lang: 'json',
       code: `{
   "op": "u",
-  "before": { "order_id": 1003, "order_status": "Processing" },
+  "before": { "order_id": 1003 },
   "after":  { "order_id": 1003, "order_status": "Delivered" },
   "source": { "table": "orders", "lsn": 24023128 }
 }`,
       static: true,
     },
     check: {
-      question: 'What happens if a CDC consumer stops reading from a PostgreSQL replication slot?',
-      options: ['Nothing', 'The database keeps WAL for it, and disk usage grows', 'The slot is deleted automatically', 'Writes stop immediately'],
+      question: 'What can happen if a PostgreSQL logical replication slot stops advancing?',
+      options: ['Nothing; slots do not retain WAL', 'Required WAL can consume disk, or a configured limit can invalidate the slot', 'PostgreSQL always deletes the slot immediately', 'All source writes stop immediately'],
       answer: 1,
-      explanation: 'The slot pins WAL until it is consumed, so an abandoned slot can fill the disk.',
+      explanation: 'A logical slot retains WAL/resources needed for decoding, subject to server/provider limits. Monitor disk headroom and slot health; a limit can invalidate the slot and require a recovery plan.',
     },
   },
 
   [`${E}/batch-pipeline-from-scratch`]: {
-    answer: 'A production batch pipeline is a set of single-purpose steps: load and validate config, read a checkpoint, extract in chunks, validate rows, transform, upsert into the destination, then save the checkpoint, with logging and metrics throughout.',
+    answer: 'Validate config, read the checkpoint, extract chunks, validate and transform, merge accepted rows, quarantine rejects, then checkpoint only after both writes succeed. Atomic replacement protects the local file, not a distributed Snowflake transaction. Replays need idempotent destination keys; DLQ consumers should deduplicate source keys. Timestamp overlap covers only measured lateness.',
     points: [
-      'Fail at startup when configuration is missing.',
-      'Save the checkpoint only after the write succeeds.',
-      'Write checkpoints atomically: write a temp file, then rename it.',
+      'Fail at startup on missing configuration; advance only after destination merges and DLQ appends succeed.',
+      'Use same-filesystem atomic checkpoint replacement; use CDC or reconciliation when timestamp lateness is not bounded.',
+      'Reject duplicate source keys before MERGE and measure rejected rows against all extracted rows, including all-invalid batches.',
     ],
     example: {
       label: 'An atomic checkpoint: write, then rename',
@@ -661,11 +666,11 @@ with open("checkpoint.json") as f:
   },
 
   [`${E}/idempotency-atomicity`]: {
-    answer: 'An idempotent pipeline produces the same result whether it runs once or ten times; an atomic step either completes fully or leaves no trace. Together they make a pipeline safe to restart after any failure.',
+    answer: 'For the same logical input and source version, idempotency preserves business state across repeats. Atomicity is all-or-nothing only within a defined commit boundary; safe recovery also needs durable checkpoints and replay-safe external effects.',
     points: [
-      'Upsert on a unique key instead of blind inserts.',
-      'Use fixed extraction windows (for 2024-03-15), not "the last 24 hours".',
-      'Wrap each batch in a transaction or swap tables atomically.',
+      'Use an upsert with an enforced unique key and a version guard where stale replay is possible.',
+      'Persist fixed interval bounds and a stable composite cursor; fixed bounds do not freeze mutable source data.',
+      'Commit output before advancing a checkpoint, and make replay safe across separate stores and external effects.',
     ],
     example: {
       label: 'Running the same upsert twice changes nothing the second time',
@@ -693,63 +698,80 @@ SELECT * FROM daily_revenue;`,
   },
 
   [`${E}/error-handling-retries`]: {
-    answer: 'Robust pipelines classify errors first: retry transient ones (timeouts, 5xx, 429, deadlocks) with exponential backoff and jitter, fail fast on permanent ones (bad credentials, schema mismatch), and send records that cannot be processed to a dead letter queue instead of blocking the pipeline.',
+    answer: 'Reliable pipelines classify failures using the operation and data contract, then retry only safe, transient work within an attempt and deadline budget. They honor HTTP Retry-After, restart whole PostgreSQL transactions for serialization failures/deadlocks, quarantine explicit row-contract violations, and block publication when required cohorts are incomplete.',
     points: [
-      'Backoff: delay = min(base × 2^attempt, cap), with random jitter.',
-      'On 429, wait for the Retry-After header.',
-      'A circuit breaker stops calling a dependency that keeps failing.',
+      'Retry only classified, repeatable work within attempt, time, per-call timeout, and load budgets; reconcile ambiguous writes or use stable idempotency.',
+      'Use capped backoff with jitter, honor Retry-After delay-seconds/HTTP-date, and restart the entire transaction for PostgreSQL 40001/40P01.',
+      'Persist explicit row-contract failures to a governed DLQ; redrive idempotently and block publication when a required cohort is incomplete.',
     ],
     example: {
-      label: 'Exponential backoff delays with a cap',
+      label: 'Capped exponential retry windows; full jitter samples within each cap',
       lang: 'python',
       code: `base, cap = 1.0, 30.0
-for attempt in range(7):
-    delay = min(base * 2 ** attempt, cap)
-    print(f"attempt {attempt + 1}: wait up to {delay:.0f}s")`,
+retry_caps = [min(base * 2 ** (retry - 1), cap) for retry in range(1, 6)]
+print(retry_caps)  # [1, 2, 4, 8, 16]
+# Each retry delay is randomized within its cap; stop when the deadline is reached.`,
     },
     check: {
-      question: 'Why add random jitter to retry delays?',
-      options: ['To make retries faster', 'So many clients do not retry at the same instant and overload the service again', 'To satisfy the API', 'It is only for logging'],
+      question: 'A write request times out after it may have committed. What should happen before replay?',
+      options: ['Retry immediately with a new request ID', 'Use a stable idempotency key or reconcile the write outcome', 'Treat the timeout as a bad row', 'Return an empty successful result'],
       answer: 1,
-      explanation: 'Without jitter, clients that failed together retry together, causing synchronised spikes.',
+      explanation: 'A timeout does not prove that the remote write failed. A stable idempotency contract or reconciliation prevents duplicate side effects.',
     },
   },
 
   [`${E}/pipeline-orchestration`]: {
-    answer: 'An orchestrator such as Airflow decides what runs, in what order, under which conditions, with retries, timeouts and alerts. Pipelines are DAGs of tasks; the scheduler creates runs for each data interval, and backfills rerun past intervals.',
+    answer: 'Airflow orchestrates workflow state, dependencies, retries and recovery. In Airflow 3.4.1, timetables define scheduled runs and intervals: bare cron uses a trigger timetable with a zero-width interval; CronDataIntervalTimetable represents completed windows. Backfills explicitly select historical runs, reprocessing behavior and concurrency.',
     points: [
-      'Cron says when; an orchestrator also handles dependencies, retries and state.',
-      'Airflow\'s logical date is the start of the interval being processed.',
-      'Keep tasks idempotent so retries and backfills are safe.',
+      'Choose an orchestrator when dependencies, recovery, operations, and service needs justify its cost; cron can still suit a small independent job.',
+      'Airflow 3.4.1 logical dates and intervals depend on the timetable and trigger type; use data_interval_start/end and validate manual-run configuration.',
+      'Catchup is distinct from backfill; make the reprocessing policy, bundle version, and concurrency bounds explicit for historical repairs.',
     ],
     example: {
-      label: 'A minimal Airflow DAG',
+      label: 'Airflow 3.4.1 DAG processing an explicit daily interval',
       lang: 'python',
-      code: `from datetime import datetime
-from airflow import DAG
-from airflow.operators.python import PythonOperator
+      code: `import pendulum
+from airflow.sdk import CronDataIntervalTimetable, DAG, get_current_context, task
 
-with DAG("orders_daily", start_date=datetime(2024, 3, 1),
-         schedule="0 6 * * *", catchup=False) as dag:
-    extract = PythonOperator(task_id="extract", python_callable=extract_orders)
-    load = PythonOperator(task_id="load", python_callable=load_orders, retries=3)
-    extract >> load`,
+@task
+def extract_orders():
+    context = get_current_context()
+    start = context["data_interval_start"]
+    end = context["data_interval_end"]
+    print(f"Read orders in [{start}, {end})")
+
+@task
+def load_orders():
+    print("Validate and publish the staged order data")
+
+with DAG(
+    dag_id="orders_daily",
+    start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+    schedule=CronDataIntervalTimetable("0 6 * * *"),
+    catchup=False,
+):
+    extract_orders() >> load_orders()`,
       static: true,
     },
     check: {
-      question: 'A daily DAG runs at 06:00 on March 17. Which day\'s data does its logical date refer to?',
-      options: ['March 17', 'March 16', 'March 18', 'Today\'s date at run time'],
-      answer: 1,
-      explanation: 'The run for an interval starts after the interval ends, so the logical date is the interval start: March 16.',
+      question: 'In Airflow 3.4.1, a DAG runs at 06:00 UTC on March 17. How do a bare cron schedule and CronDataIntervalTimetable differ?',
+      options: [
+        'Bare cron defaults to a trigger timetable with a zero-width March 17 06:00 interval; CronDataIntervalTimetable can process [March 16 06:00, March 17 06:00) with the interval start as logical date.',
+        'Both schedules always process March 16 because every Airflow run is one day behind.',
+        'Both schedules use the worker clock and ignore their timetable.',
+        'The timetable changes the date only for backfills, not scheduled runs.',
+      ],
+      answer: 0,
+      explanation: 'Airflow 3.4.1 uses CronTriggerTimetable by default for a bare cron expression; its default interval is zero-width. An explicit CronDataIntervalTimetable represents the previous completed window. Always verify the actual timetable and run context.',
     },
   },
 
   [`${E}/data-lake-architecture`]: {
-    answer: 'A data lake stores raw data of any format on cheap object storage, separates compute from storage, and applies schema when data is read. Organising it into zones (landing, bronze, silver, gold) with formats, partitions and a catalogue keeps it usable.',
+    answer: 'A data lake is an architecture for storing and making varied datasets available to workloads. It may use object storage and separate compute; schema contracts, zones, catalogs and table formats are design choices whose guarantees depend on the deployed tools.',
     points: [
-      'Landing preserves approved source inputs within retention and deletion policy.',
-      'Convert to Parquet and partition early.',
-      'Without governance a lake becomes a swamp.',
+      'Preserve approved inputs under explicit classification, quality, access, retention and recovery rules; catalog ownership and lineage.',
+      'Use zones as contracts if they fit, and choose schemas, formats and partition layouts from consumer needs, query patterns and compatible tools.',
+      'Compare storage, requests, retrieval, transfer, compute and maintenance; object consistency does not make multi-object publication atomic, and no lake is universally cheaper or faster.',
     ],
     example: {
       label: 'Zones in an S3-based lake',
@@ -764,19 +786,19 @@ s3://lake/gold/daily_revenue/                       business-ready`,
       question: 'What does schema-on-read mean?',
       options: ['Schemas are checked when data is written', 'Structure is applied when data is queried', 'There is never a schema', 'Only JSON is allowed'],
       answer: 1,
-      explanation: 'The lake accepts files as they are; the query engine interprets their structure at read time.',
+      explanation: 'Schema-on-read means a consumer applies an interpretation at query time. It does not mean schema-free data: pipelines, catalogs and table formats can validate or document contracts at other boundaries.',
     },
   },
 
   [`${E}/medallion-architecture`]: {
-    answer: 'Medallion organizes datasets into layers of increasing quality: Bronze preserves approved source data, Silver contains validated models, and Gold serves consumers. Silver may contain current entities, events or historical dimensions; declare each dataset’s grain.',
+    answer: 'Medallion is a design pattern for documenting datasets with different contracts. Bronze commonly retains captured source records, Silver publishes validated models at a declared grain, and Gold serves named consumers. Capture, history, quality and retention guarantees depend on each implementation.',
     points: [
-      'Bronze is append-only; never apply business logic there.',
-      'State each table’s grain and retained history independently of its layer name.',
-      'Gold tables are shaped for specific consumers.',
+      'Append-oriented Bronze can support replay, but retries, corrections, deletes and retention need explicit policies.',
+      'State each table’s grain, quality checks, access rules and retained history independently of its layer name.',
+      'Gold products need named consumers and documented metric, currency and restatement definitions.',
     ],
     example: {
-      label: 'Silver to gold: delivered revenue per store',
+      label: 'A simple Silver-to-Gold order-value aggregation',
       lang: 'sql',
       code: `SELECT s.store_name,
        COUNT(*) AS delivered_orders,
@@ -786,22 +808,26 @@ JOIN stores AS s ON s.store_id = o.store_id
 WHERE o.order_status = 'Delivered'
 GROUP BY s.store_name
 ORDER BY revenue DESC
-LIMIT 4;`,
+LIMIT 4;
+
+-- Example assumes one current row per delivered order and a single currency.
+-- For multiple currencies, group/filter by currency before adding amounts.
+-- Define whether total_amount includes tax, discounts, refunds or fees.`,
     },
     check: {
       question: 'In which layer do deduplication and type casting belong?',
       options: ['Bronze', 'Silver', 'Gold', 'Landing'],
       answer: 1,
-      explanation: 'Bronze keeps data as received; silver is where it becomes trusted: typed, cleaned and deduplicated.',
+      explanation: 'In this common design, Silver applies its declared type and quality rules. The correct layer depends on the data contract; rejected records need an auditable disposition.',
     },
   },
 
   [`${E}/warehouse-concepts`]: {
-    answer: 'Cloud warehouses are fast because they store data by column, compress it heavily, skip blocks using metadata, and separate storage from compute so you can size compute per workload. Snowflake, for example, has a services layer, virtual warehouses and micro-partitioned storage.',
+    answer: 'Columnar warehouses can reduce analytical scan work by reading referenced columns and pruning eligible storage units, but bytes, latency, and cost depend on the data, engine, and workload. Compare query profiles and billed metrics; distinguish persisted-result reuse from a running data cache.',
     points: [
-      'A query on 3 of 200 columns reads about 1.5% of the data.',
-      'Correct data types compress better than strings.',
-      'Clustering keys help skip micro-partitions on large tables.',
+      'Three of 200 equal-width columns is 1.5% of modeled logical payload, not a measured I/O, latency, or billing guarantee.',
+      'Snowflake pruning, clustering, persisted-result reuse, and a running warehouse data cache are distinct; measure before tuning.',
+      'BigQuery supports bytes-processed or capacity/slot pricing; Redshift AUTO distribution and automatic maintenance are defaults, not universal tuning prescriptions.',
     ],
     example: {
       label: 'An analytic query that touches only two columns',
@@ -815,16 +841,16 @@ ORDER BY revenue DESC;`,
       question: 'Why does columnar storage compress well?',
       options: ['It deletes old data', 'Values in one column share a type and repeat often', 'It stores less precision', 'It only keeps indexes'],
       answer: 1,
-      explanation: 'Similar values stored together suit run-length, dictionary and delta encoding.',
+      explanation: 'Grouping values by column can help some encodings, but the file format, data distribution, codec, and engine determine the actual result.',
     },
   },
 
   [`${E}/lakehouse-architecture`]: {
-    answer: 'A lakehouse puts warehouse features on top of a data lake: open table formats (Delta Lake, Apache Iceberg, Apache Hudi) add ACID commits, schema enforcement, time travel and fast metadata to Parquet files on object storage, and many engines (Spark, Trino, Snowflake) can query the same tables.',
+    answer: 'A lakehouse combines object storage, table-format metadata, catalogs/governance, and compute engines. ACID and interoperability depend on storage configuration, table features, and compatible readers and writers.',
     points: [
-      'One copy of data serves BI and ML, instead of a lake plus a warehouse.',
-      'A transaction log commit makes new files visible atomically.',
-      'Time travel reads a table as it was at an earlier version.',
+      'Compatible engines can share governed tables, but some workloads still need copies or materializations.',
+      'Delta commits rely on a supported storage-specific coordination path; table commits do not deduplicate business events.',
+      'Time travel needs retained metadata and data files; VACUUM and log cleanup are separate.',
     ],
     example: {
       label: 'Delta Lake: write, then read an older version',
@@ -838,19 +864,45 @@ yesterday = (spark.read.format("delta")
       static: true,
     },
     check: {
-      question: 'How does Delta Lake make a write atomic on S3?',
-      options: ['It locks the bucket', 'New files become visible only when a single log entry commits them', 'It writes one huge file', 'S3 is transactional by itself'],
+      question: 'What must Delta Lake storage coordination provide for safe transactional writes?',
+      options: ['Any successful S3 PUT is sufficient', 'A supported commit path with atomic visibility, mutual exclusion, and consistent listing', 'All writers must use the same table path', 'S3 bucket versioning makes writes transactional'],
       answer: 1,
-      explanation: 'Readers follow the transaction log; until the commit entry exists, the new files are ignored.',
+      explanation: 'Delta relies on a compatible LogStore/commit implementation and storage guarantees. S3 multi-cluster writes require the documented coordination configuration.',
+    },
+  },
+
+  [`${E}/nosql-stores-data-engineers`]: {
+    answer: 'NoSQL includes different, sometimes overlapping data models. Choose by access pattern and correctness needs; keys, consistency, transaction scope, TTL, and CDC behavior are product-specific.',
+    points: [
+      'Document stores can suit bounded aggregates; key-value stores exact-key lookups; wide-column systems partition-first queries.',
+      'Do not transfer key terminology or consistency claims between MongoDB, DynamoDB, Cassandra, and Bigtable.',
+      'Analytics extraction needs a safe snapshot/CDC boundary, durable progress, idempotent replay, delete handling, and retention.',
+    ],
+    example: {
+      label: 'A Cassandra-style partition-first primary key',
+      lang: 'text',
+      code: 'PRIMARY KEY ((region, event_date), event_time, order_id, event_id)',
+      static: true,
+    },
+    check: {
+      question: 'When is an expired DynamoDB TTL item guaranteed to be physically absent?',
+      options: [
+        'At the exact expiration timestamp',
+        'Within one second',
+        'After asynchronous background deletion; filter it if it must be unusable immediately',
+        'Only after a manual table scan',
+      ],
+      answer: 2,
+      explanation: 'TTL cleanup is asynchronous. An expired item may still be returned before deletion, so enforce application validity separately when timing matters.',
     },
   },
 
   [`${E}/data-modelling`]: {
-    answer: 'Dimensional modelling splits analytics data into fact tables (numeric measurements of business events at a declared grain) and dimension tables (the who, what, where and when that describe them). A star schema joins one fact table directly to its dimensions.',
+    answer: 'Dimensional modelling organizes declared-grain facts and descriptive dimensions. A star schema is one common analytical shape, not a universal performance guarantee; choose and test the model against its measures, history, and query workload.',
     points: [
-      'Declare the grain first: exactly what one fact row represents.',
-      'Facts hold measures; dimensions hold descriptive attributes.',
-      'Surrogate keys decouple the warehouse from source system IDs.',
+      'Declare the grain first: exactly what one fact row represents. Facts hold measures or record events without measures; dimensions provide descriptive context. Keep every measure and relationship true to the grain.',
+      'A surrogate key can identify a dimension version, but is optional and may be an integer or hash; a hash is not encryption or collision-proof. For SCD Type 2 event-time joins, use a stored version key or validated half-open time range, not a current-row filter. Conformed dimensions align shared meanings; aggregate facts to a compatible grain before joining when raw rows can multiply.',
+      'dbt snapshots record observed states, not every source change. Incremental merge keys do not recover late rows filtered by a high-water mark. Ratios need their numerator, denominator, population, and grain; do not sum or average them without a defined aggregation rule.',
     ],
     example: {
       label: 'A star query: a fact table joined to two dimensions',
@@ -873,78 +925,105 @@ LIMIT 5;`,
   },
 
   [`${E}/slowly-changing-dimensions`]: {
-    answer: 'Slowly changing dimensions decide what happens to history when a dimension attribute changes. Type 1 overwrites it, Type 2 adds a new row version with valid_from and valid_to dates so old facts keep their old context, and Type 3 keeps the previous value in an extra column.',
+    answer: 'Slowly changing dimensions define how modeled attribute changes affect history. Types 0–7 cover original-value retention, overwrite, version rows, bounded previous-value columns, mini-dimensions and hybrid/current-state access. Type 2 preserves captured versions when its source and retention process record them; snapshots do not guarantee every source transition.',
     points: [
-      'Type 2 is the most common when history matters.',
-      'Expire the current row and insert the new version together.',
-      'Join facts to the version valid at the event date.',
+      'Choose a policy per attribute: current state, event-time history, original value, or a combination.',
+      'For Type 2, close the old interval and add the new version atomically at one defined boundary.',
+      'Join by the stored version key or a tested half-open event-time range; do not use the current row for historical attribution.',
     ],
     example: {
       label: 'A Type 2 history: a customer moves cities',
       lang: 'sql',
-      code: `CREATE TABLE dim_customer (customer_id INT, city TEXT, valid_from TEXT, valid_to TEXT, is_current INT);
-INSERT INTO dim_customer VALUES (7, 'Austin', '2023-01-01', NULL, 1);
+      code: `CREATE TABLE dim_customer (
+  customer_sk INT PRIMARY KEY,
+  customer_id INT NOT NULL,
+  city TEXT NOT NULL,
+  valid_from TEXT NOT NULL, -- ISO-8601 dates sort chronologically as text
+  valid_to TEXT,
+  is_current BOOLEAN NOT NULL,
+  CHECK (valid_to IS NULL OR valid_to > valid_from)
+);
+INSERT INTO dim_customer VALUES (1, 7, 'Austin', '2023-01-01', NULL, 1);
 
+BEGIN;
 UPDATE dim_customer SET valid_to = '2024-03-01', is_current = 0
 WHERE customer_id = 7 AND is_current = 1;
-INSERT INTO dim_customer VALUES (7, 'Denver', '2024-03-01', NULL, 1);
+INSERT INTO dim_customer
+  (customer_sk, customer_id, city, valid_from, valid_to, is_current)
+VALUES (2, 7, 'Denver', '2024-03-01', NULL, 1);
+COMMIT;
 
-SELECT * FROM dim_customer ORDER BY valid_from;`,
+-- The end boundary is exclusive: 2024-03-01 matches Denver, not Austin.
+SELECT city
+FROM dim_customer
+WHERE customer_id = 7
+  AND '2024-03-01' >= valid_from
+  AND (valid_to IS NULL OR '2024-03-01' < valid_to);`,
     },
     check: {
-      question: 'Which SCD type keeps the full history of an attribute?',
+      question: 'Which SCD type represents captured attribute changes with a new row per version?',
       options: ['Type 0', 'Type 1', 'Type 2', 'Type 3'],
       answer: 2,
-      explanation: 'Type 2 adds a row per version. Type 1 overwrites, and Type 3 keeps only one previous value.',
+      explanation: 'Type 2 adds a row for each captured version. Type 1 overwrites, while Type 3 stores bounded previous-value history in another column.',
     },
   },
 
   [`${E}/data-vault`]: {
-    answer: 'Data Vault 2.0 models raw data as hubs (business keys), links (relationships between hubs) and satellites (descriptive attributes with full history). Hash keys computed from business keys let every table load in parallel without lookups.',
+    answer: 'Data Vault 2.0 separates declared business-key identities (Hubs), relationships (Links) and payload history (Satellites). Deterministic hashes can support independent key computation, but identity scope, canonical encoding, temporal semantics and loading constraints still need explicit design.',
     points: [
-      'Hubs record that an entity exists; satellites record how it changes.',
-      'A satellite gets a new row only when its hash_diff changes.',
-      'Business-friendly marts are built on top for reporting.',
+      'Define whether keys are source-local or enterprise-wide before hashing; hash encoding must preserve meaningful distinctions.',
+      'Choose append-only or end-dated satellite history, and separate warehouse load time from optional business-effective time.',
+      'PIT structures and dimensional marts are optional design choices; benchmark query trade-offs and govern source reconciliation.',
     ],
     example: {
-      label: 'Deterministic hash keys from business keys',
+      label: 'Source-qualified, unambiguous deterministic hash keys',
       lang: 'python',
       code: `import hashlib
+import json
 
-def hash_key(*parts):
-    text = "||".join(p.strip().upper() for p in parts)
-    return hashlib.md5(text.encode()).hexdigest()
+def hash_key(source_namespace, business_key):
+    payload = json.dumps(
+        ["hub-v1", source_namespace, business_key],
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
-print("hub_customer:", hash_key("cust-0007"))
-print("same key, messy input:", hash_key("  CUST-0007 ") == hash_key("cust-0007"))
-print("link_order_customer:", hash_key("ord-1042", "cust-0007"))`,
+print("same_source_same_key:", hash_key("crm", "42") == hash_key("crm", "42"))
+print("different_sources_differ:", hash_key("crm", "42") != hash_key("erp", "42"))
+print("null_differs_from_empty:", hash_key("crm", None) != hash_key("crm", ""))`,
     },
     check: {
       question: 'What does a Data Vault hub store?',
       options: ['Descriptive attributes', 'Business keys', 'Aggregated metrics', 'Relationships'],
       answer: 1,
-      explanation: 'Hubs hold business keys; links hold relationships; satellites hold attributes and history.',
+      explanation: 'Hubs record declared business-key identities; Links model relationships; Satellites hold related payload and history.',
     },
   },
 
   [`${E}/data-quality`]: {
-    answer: 'Data quality is measured on six dimensions (completeness, accuracy, consistency, timeliness, uniqueness and validity) and enforced with tests at every layer, such as dbt\'s not_null, unique, accepted_values and relationships. Catching a problem at ingestion is far cheaper than in a dashboard.',
+    answer: 'Data quality covers completeness, accuracy, consistency, timeliness, uniqueness at the declared grain and validity. Tests and monitors provide evidence about specific properties; a separate publication decision records the run, owner, failures, exception scope and held, partial or published result.',
     points: [
-      'Test at bronze, silver and gold, not just at the end.',
-      'Data contracts agree schemas and rules with producers.',
-      'Anomaly detection catches what fixed tests miss, such as sudden volume drops.',
+      'Test explicit invariants at source, transformation and serving boundaries, and reconcile independently.',
+      'A dbt test, runtime error and publication decision are different states with different responses.',
+      'Persist exception scope and recovery evidence so held or partial publication can be reproduced.',
     ],
     example: {
-      label: 'Quality checks as queries that should return zero',
+      label: 'A few concrete quality checks over the FreshCart orders fixture',
       lang: 'sql',
-      code: `SELECT 'null customer' AS check_name, COUNT(*) AS failures FROM orders WHERE customer_id IS NULL
+      code: `SELECT 'missing order_id' AS check_name, COUNT(*) AS failures FROM orders WHERE order_id IS NULL
 UNION ALL
-SELECT 'duplicate order_id', COUNT(*) - COUNT(DISTINCT order_id) FROM orders
+SELECT 'duplicate order_id', COUNT(*) FROM (
+  SELECT order_id FROM orders WHERE order_id IS NOT NULL GROUP BY order_id HAVING COUNT(*) > 1
+) duplicate_keys
+UNION ALL
+SELECT 'null customer', COUNT(*) FROM orders WHERE customer_id IS NULL
 UNION ALL
 SELECT 'negative total', COUNT(*) FROM orders WHERE total_amount < 0
 UNION ALL
 SELECT 'unknown status', COUNT(*) FROM orders
-WHERE order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`,
+WHERE order_status IS NULL
+   OR order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`,
     },
     check: {
       question: 'Which dbt test checks that every orders.customer_id exists in customers?',
@@ -954,29 +1033,80 @@ WHERE order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`
     },
   },
 
-  [`${E}/monitoring-observability`]: {
-    answer: 'Data observability uses metrics (row counts, durations, error rates), structured logs and lineage to tell you when data is late, incomplete or wrong. SLIs measure, SLOs set internal targets, and SLAs are promises to the business; alerts are tiered by urgency.',
+  [`${E}/data-contracts-schema-evolution`]: {
+    answer: 'A data contract records semantic meaning, units, quality, delivery, replay, ownership and change policy. Compatibility is a reader/writer and format-specific guarantee; dbt contracts, registry checks and application fixtures validate different parts of the rollout.',
     points: [
-      'Set SLOs stricter than SLAs to leave a buffer.',
-      'Page only for imminent SLA breaches; send the rest to chat.',
-      'Alert on anomalies such as a sudden drop in row count.',
+      'Test old/new writer-reader pairs and retained replay data; registry compatibility alone does not prove every consumer is safe.',
+      'Avro defaults, Protobuf field numbers and JSON Schema closed-object rules are different format mechanics.',
+      'Expand, migrate, reconcile and retire only after dbt/warehouse constraints, backfill, mixed-version and rollback evidence are verified.',
     ],
     example: {
-      label: 'Flag a day whose row count drops far below normal',
-      lang: 'python',
-      code: `from statistics import mean, stdev
-
-counts = {"03-10": 10_120, "03-11": 9_980, "03-12": 10_340, "03-13": 10_050, "03-14": 4_210}
-history = list(counts.values())[:-1]
-today = counts["03-14"]
-z = (today - mean(history)) / stdev(history)
-print(f"z-score {z:.1f}:", "ALERT, volume anomaly" if abs(z) > 3 else "ok")`,
+      label: 'Check exact INR paise-to-rupees backfill parity with decimal SQL',
+      lang: 'sql',
+      code: `WITH payment_versions(payment_id, old_amount_paise, new_amount_rupees) AS (
+  VALUES
+    ('p-17', 12500, CAST(125.00 AS DECIMAL(12, 2))),
+    ('p-18', 500, CAST(5.00 AS DECIMAL(12, 2))),
+    ('p-19', 300, CAST(4.00 AS DECIMAL(12, 2)))
+),
+checks AS (
+  SELECT payment_id,
+         old_amount_paise IS NULL OR new_amount_rupees IS NULL AS missing,
+         CASE WHEN old_amount_paise IS NOT NULL AND new_amount_rupees IS NOT NULL
+              THEN CAST(old_amount_paise AS DECIMAL(12, 2)) / 100 <> new_amount_rupees
+              ELSE FALSE END AS mismatched
+  FROM payment_versions
+)
+SELECT COUNT(*) AS compared,
+       SUM(CASE WHEN missing THEN 1 ELSE 0 END) AS missing,
+       SUM(CASE WHEN mismatched THEN 1 ELSE 0 END) AS mismatched
+FROM checks;`,
     },
     check: {
-      question: 'What is the difference between an SLO and an SLA?',
-      options: ['They are the same', 'An SLO is an internal target; an SLA is an external promise', 'An SLA is internal; an SLO is external', 'SLOs are only for streaming'],
-      answer: 1,
-      explanation: 'Teams aim for the SLO so that the business-facing SLA is met with room to spare.',
+      question: 'Under the usual Schema Registry terminology, what does BACKWARD compatibility check?',
+      options: [
+        'Whether a new reader can read data written with the previous schema',
+        'Whether an old reader can read data written with the new schema',
+        'Whether producer and consumer deployments happen at the same time',
+        'Whether all semantic business rules are true',
+      ],
+      answer: 0,
+      explanation: 'BACKWARD checks new-reader/old-writer resolution. Confirm the exact mode semantics and history scope for the registry you use.',
+    },
+  },
+
+  [`${E}/monitoring-observability`]: {
+    answer: 'Data observability monitors consumer-visible freshness and completeness using expected intervals, source progress, committed publication and quality results. Missing intervals need run-aware identity, while retries and alerts need deduplicated incident state. Logs, bounded metrics and appropriately scoped traces support diagnosis.',
+    points: [
+      'Persist expected intervals before execution so missed schedules remain detectable; run_id may remain null until a run starts.',
+      'Correlate stable orchestration run IDs with task attempts; do not treat run IDs as trace IDs.',
+      'Deduplicate alerts by pipeline interval and fault boundary, and resolve after verified publication.',
+    ],
+    example: {
+      label: 'Find expected pipeline intervals that were not published',
+      lang: 'python',
+      code: `expected = {
+    ("silver_orders", "2026-03-17T06:00:00Z"),
+    ("silver_orders", "2026-03-17T07:00:00Z"),
+}
+published = {
+    ("silver_orders", "2026-03-17T06:00:00Z"),
+}
+missing = sorted(expected - published)
+print(f"expected={len(expected)} published={len(published)} missing={len(missing)}")
+for pipeline, interval_end in missing:
+    print(f"MISSING {pipeline} interval_end={interval_end}")`,
+    },
+    check: {
+      question: 'What should a scheduled pipeline SLO denominator include?',
+      options: [
+        'Every expected due interval, including runs that never started',
+        'Only successful task runs',
+        'Only intervals containing at least one row',
+        'The number of tasks in the DAG',
+      ],
+      answer: 0,
+      explanation: 'Record the expected schedule before execution, then count each due consumer interval against the agreed completion and publication criteria.',
     },
   },
 
@@ -984,18 +1114,18 @@ print(f"z-score {z:.1f}:", "ALERT, volume anomaly" if abs(z) > 3 else "ok")`,
     answer: 'Data governance makes data findable, traceable, protected and compliant: a catalogue so people can discover datasets, lineage to trace each column back to its source, access control (with PII masking) so the right people see the right data, and policies for regulations such as GDPR.',
     points: [
       'Column-level lineage shows the impact of a schema change before you make it.',
-      'Mask or tokenise PII outside production.',
+      'Use synthetic or appropriately de-identified non-production data. Masking and tokenization must fit the consumer and threat model; stable hashes remain linkable pseudonymous data, and a scan with no matches does not prove a column is non-personal.',
       'Tools such as DataHub ingest metadata from dbt, warehouses and Airflow.',
     ],
     example: {
-      label: 'Masking PII for analysts who do not need it',
+      label: 'Illustrative display masking — not an access-control policy',
       lang: 'sql',
-      code: `SELECT customer_id,
-       SUBSTR(first_name, 1, 1) || '***' AS first_name,
-       '***' || SUBSTR(email, INSTR(email, '@')) AS email,
-       city
+      code: `SELECT SUBSTR(first_name, 1, 1) || '***' AS first_name_masked,
+       '***' AS email_masked
 FROM customers
-LIMIT 3;`,
+LIMIT 3;
+-- A query expression is not an access-control boundary.
+-- City or a stable customer key may still be identifying.`,
     },
     check: {
       question: 'What does column-level lineage tell you?',
@@ -1006,28 +1136,32 @@ LIMIT 3;`,
   },
 
   [`${E}/security-compliance`]: {
-    answer: 'Data engineers secure data in transit (TLS) and at rest (encryption), restrict access with least privilege, treat personally identifiable information (PII) carefully, and build pipelines that can meet GDPR and CCPA duties such as deleting or exporting a person\'s data on request.',
+    answer: 'Data engineers use least-privilege identities, protect personal data in transit and at rest, and implement approved privacy-request workflows. GDPR and CCPA scope, rights, exceptions, and deadlines differ, so technical controls must follow the responsible privacy owner’s decision.',
     points: [
-      'Encryption in transit and at rest are separate; you need both.',
-      'Tag, minimise and mask PII; keep it out of dev environments.',
-      'Design deletion and access-export into every pipeline that touches personal data.',
+      'Test actual permissions with each service and analyst identity; role names alone do not prove least privilege.',
+      'Prefer synthetic non-production data; stable hashes and pseudonyms can remain linkable personal data.',
+      'Track approved request scope and destination-level verification; a SQL DELETE or scheduled key deletion is not proof of completion.',
     ],
     example: {
-      label: 'A right-to-erasure request across tables',
+      label: 'A transactional deletion is only one step',
       lang: 'sql',
-      code: `-- delete a person's data; keep anonymised facts for reporting
+      code: `-- Disposable FreshCart playground data only; this is not a complete rights workflow.
+-- Run only after the responsible privacy owner approves the request and scope.
 BEGIN;
-UPDATE orders SET customer_id = NULL WHERE customer_id = 20;
+DELETE FROM orders WHERE customer_id = 20;
 DELETE FROM customers WHERE customer_id = 20;
 COMMIT;
 
-SELECT COUNT(*) AS remaining FROM customers WHERE customer_id = 20;`,
+-- This verifies only the customers table in this in-memory example.
+SELECT COUNT(*) AS remaining
+FROM customers
+WHERE customer_id = 20;`,
     },
     check: {
       question: 'Which right lets a person ask a company to delete their personal data?',
       options: ['Right to portability', 'Right to erasure', 'Right to object', 'Purpose limitation'],
       answer: 1,
-      explanation: 'These rights provide deletion mechanisms subject to each law’s scope, conditions and exceptions. Follow the approved request-handling process.',
+      explanation: 'The right and response depend on the applicable law, request verification, scope, conditions, and exceptions. A completed SQL transaction is only one destination’s evidence.',
     },
   },
 
@@ -1092,11 +1226,11 @@ print("topic: billing sees", topic, "| analytics sees", topic)`,
   },
 
   [`${E}/distributed-systems`]: {
-    answer: 'Distributed data systems spread data and work across machines, which brings trade-offs: under a network partition you choose consistency or availability (CAP), replicas can lag, data must be partitioned (sharded) by a key, and failures mean messages may be delivered more than once.',
+    answer: 'Distributed data systems spread data and work across machines, so guarantees must be stated per operation and failure state. CAP, replica lag, quorum intersection, partition skew, and retry semantics create different trade-offs rather than one universal label.',
     points: [
-      'Consistency ranges from linearisable to eventual.',
-      'Reads from followers can be stale.',
-      'Design consumers to handle duplicate messages (at-least-once).',
+      'Consistency ranges from linearizable to eventual; the exact operation and failure state determine the guarantee.',
+      'Fixed quorums use W + R > N for overlap, but reconciliation and concurrent versions still matter.',
+      'Wall-clock skew, partition hot spots, and data skew affect ordering, load balance, and correctness differently.',
     ],
     example: {
       label: 'Hash partitioning spreads keys across shards',
@@ -1120,11 +1254,11 @@ print(dict(sorted(placement.items())))`,
   },
 
   [`${E}/performance-tuning`]: {
-    answer: 'Tune performance by first diagnosing the bottleneck: too much data read (I/O), heavy computation (CPU), spills to disk (memory) or large shuffles (network). Then apply the matching fix: partition pruning and column pruning, broadcast joins, fewer shuffles, or incremental processing.',
+    answer: 'Tune performance by benchmarking a representative workload and identifying the critical path: too much data read (I/O), heavy computation (CPU), spill (memory), or large movement (network). Apply and verify the smallest change that improves validated end-to-end latency or cost.',
     points: [
-      'Shuffles (joins, groupBy, distinct) are the most expensive Spark operations.',
-      'Broadcast a small table to avoid shuffling a large one.',
-      'Filter on partition columns so whole directories are skipped.',
+      'Preserve exact results and recovery behavior before treating an optimization as successful.',
+      'AQE and broadcast thresholds are runtime/version-dependent; verify the physical plan and measured memory.',
+      'Report cost per accepted record or interval, not only elapsed time.',
     ],
     example: {
       label: 'Broadcasting a small dimension in Spark',

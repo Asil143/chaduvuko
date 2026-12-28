@@ -230,6 +230,14 @@ export default function DistributedSystemsModule() {
           for every request. This is a trade-off during the partition, not a rule
           that a system permanently selects only two properties.
         </Para>
+        <Para>
+          Availability in CAP is a formal property for every non-failed node:
+          it responds to a well-formed request even if other nodes are unreachable.
+          It does not mean low latency or 100% service uptime. Consistency in the
+          original theorem is linearizability for a specified operation. CAP results
+          depend on the operation, the replicas included, and the observed partition;
+          vendor marketing categories are not enough to establish a guarantee.
+        </Para>
 
         <SubTitle>The three properties, precisely defined</SubTitle>
 
@@ -277,42 +285,42 @@ export default function DistributedSystemsModule() {
         <SubTitle>CAP applied to the systems in your stack</SubTitle>
 
         <Table
-          headers={['System', { label: 'CAP choice', color: '#7b61ff' }, 'What this means in practice']}
+          headers={['Operation', { label: 'Example behavior under partition', color: '#7b61ff' }, 'What it does and does not establish']}
           rows={[
             {
-              '0': 'HBase / Zookeeper',
-              '1': 'CP — Consistent + Partition Tolerant',
-              '2': 'During a network partition, HBase refuses reads and writes rather than returning stale data. Some requests get errors. Data is never inconsistent.',
+              '0': 'A majority-backed database write',
+              '1': 'The majority component may commit; the isolated minority cannot safely commit.',
+              '2': 'This can provide a strongly ordered write in a defined consensus protocol, but a timeout remains ambiguous and consumers must reconcile it.',
             },
             {
-              '0': 'Cassandra / DynamoDB',
-              '1': 'AP — Available + Partition Tolerant',
-              '2': 'During a partition, Cassandra continues serving reads and writes on all nodes. When partition heals, nodes reconcile — you may have read stale data.',
+              '0': 'A leaderless W=1/R=1 read-write',
+              '1': 'A reachable replica can serve a local operation.',
+              '2': 'Availability is service-dependent, while stale reads and write conflicts are possible. Quorum size alone does not prove linearizability.',
             },
             {
-              '0': 'PostgreSQL (single node)',
-              '1': 'CA — but this is misleading',
-              '2': 'A single-node database has no network partition between nodes — so P is trivially true. Distribute it (read replicas, Citus) and P becomes a real choice.',
+              '0': 'A single-node PostgreSQL request',
+              '1': 'It can maintain one local consistency model.',
+              '2': 'There is no cross-node partition for the storage engine in that deployment. Add read replicas or failover and each operation needs a separate guarantee.',
             },
             {
-              '0': 'Kafka (acks=all, min.isr=2)',
-              '1': 'CP for writes',
-              '2': 'During a partition, if fewer than min.isr replicas are reachable, Kafka refuses writes (errors to producer) rather than risk data loss.',
+              '0': 'Kafka production with a configured acknowledgement policy',
+              '1': 'Some policies require enough reachable ISR replicas; weaker policies return earlier.',
+              '2': 'The result depends on acks, ISR membership, topic configuration and timeout handling. It is not a universal Kafka CAP label.',
             },
             {
-              '0': 'Elasticsearch',
-              '1': 'AP by default',
-              '2': 'Reads can return stale data if a shard replica has not yet received the latest write. Configurable with wait_for_active_shards.',
+              '0': 'A search-index read',
+              '1': 'A local replica may answer before the latest refresh or replica update is visible.',
+              '2': 'The mode, refresh point, replica visibility and operation determine staleness. Inspect versioned settings and actual failure behavior.',
             },
             {
-              '0': 'Snowflake / BigQuery',
-              '1': 'CP for queries',
-              '2': 'Query results are always consistent — you will never see a partial write. At the cost of potential latency under heavy load.',
+              '0': 'A committed warehouse query',
+              '1': 'A supported snapshot/transaction boundary can give a coherent result.',
+              '2': 'Coherence for a query is not the same as end-to-end linearizability for every write/read operation or a guarantee of no latency.',
             },
             {
-              '0': 'Delta Lake / Iceberg',
-              '1': 'CP via ACID transactions',
-              '2': 'Serialisable isolation — readers see a consistent snapshot. Writers that conflict are rejected. Uses optimistic concurrency control.',
+              '0': 'A Delta Lake or Iceberg table commit',
+              '1': 'Metadata/conflict rules accept or reject a writer under the engine’s transaction protocol.',
+              '2': 'This proves behavior at the engine’s stated transaction boundary. It does not make an entire pipeline strongly consistent across external sinks.',
             },
           ]}
         />
@@ -339,11 +347,10 @@ export default function DistributedSystemsModule() {
         </Para>
 
         <TryThis>
-          Pick three storage systems from your own stack (or from the table
-          above) and write down their CAP choice from memory, then check it
-          against documentation. Most engineers can name whether a system is
-          "fast" or "safe" but not precisely which of C or A it sacrifices
-          during a partition — that precision is what this Part is training.
+          Pick three operations from your stack and document their exact failure
+          behavior: replica set, read/write settings, response on partition,
+          stale-read boundary, and recovery action. Do not assign a permanent CP
+          or AP label before the operation and configuration are identified.
         </TryThis>
       </section>
 
@@ -604,16 +611,24 @@ balance = read_wallet_balance(user_id='U1234')
           a write requires W nodes to confirm, and a read fetches from R nodes.
           The rule for consistency: W + R {'>'} N.
         </Para>
+        <Para>
+          Quorum intersection is a necessary condition for a read and write quorum
+          to overlap in a fixed, static replica set. It assumes compatible versions
+          and the ability to reconcile values. It does not by itself prove
+          linearizability, resolve concurrent writes, or handle membership changes.
+          The database's protocol and consistency level determine what “most recent”
+          means and whether stale values are possible.
+        </Para>
 
         <CodeBox label="quorum reads and writes — the W + R > N rule">
 {`# Cassandra cluster: N = 5 replicas (replication_factor = 5)
 # Write consistency: W = 3 (quorum — majority)
 # Read consistency:  R = 3 (quorum — majority)
 # W + R = 6 > N = 5 → reads and writes overlap by at least 1 node
-# → At least one node in every read quorum has the latest write
-# → Strong consistency guaranteed
+# → A fixed read quorum intersects a fixed write quorum
+# → Reconciliation and operation semantics still determine the guarantee
 
-# But strong consistency means:
+# Quorum intersection means:
 # Write must wait for 3/5 nodes to confirm → slower
 # Read must contact 3/5 nodes and take the most recent value → slower
 # If 3 nodes are unreachable, writes fail (W = 3 cannot be satisfied)
@@ -1242,36 +1257,36 @@ def write_order_count(date: str, count: int, pipeline_run_id: str):
 
         <Para>
           Every node in a distributed system has its own clock. Those clocks
-          are never perfectly synchronised. NTP (Network Time Protocol) keeps
-          clocks within roughly 10–100ms of each other in practice. But 100ms
-          is a long time at the event rates modern data systems operate at —
-          a Kafka topic receiving 100,000 events per second produces 10,000
-          events in 100ms. If two nodes' clocks disagree by 100ms, events
-          from two nodes can appear in the wrong order when sorted by timestamp.
+          are never guaranteed to agree. NTP and cloud time services improve
+          synchronization, but no wall-clock timestamp gives a precise universal
+          ordering without a documented uncertainty bound. At high event rates,
+          an uncertainty window can reorder two independent events or make
+          two events appear to happen in the wrong direction.
         </Para>
 
         <Para>
-          This is not a theoretical concern. It is why the financial industry
-          uses logical clocks (Lamport timestamps, vector clocks) rather than
-          wall-clock timestamps for event ordering in critical systems. It is
-          why Google Spanner uses atomic clocks and GPS receivers (TrueTime API)
-          to bound clock uncertainty and provide globally ordered timestamps.
-          It is why databases use transaction IDs (monotonic counters) rather
-          than timestamps for ordering concurrent transactions.
+          Clock skew is a difference in machine time, not a large partition or
+          hot data-key condition in a distributed join. Use an uncertainty or
+          ordering mechanism appropriate to the operation: a database transaction
+          ID or log sequence for committed state, a Kafka partition offset for
+          append order within that partition, a Lamport or vector clock for
+          happens-before relationships, or a watermarked event-time policy for
+          window computation. These mechanisms answer different questions.
+          Replacing wall-clock comparison with a logical clock does not make
+          operations globally comparable unless the protocol defines that scope.
         </Para>
 
         <CodeBox label="clock skew — how it breaks your pipeline">
 {`# Two Kafka producers on different servers, clocks skewed by 80ms
 
-# Server A (clock: 14:23:11.000):
-# Produces event: order ORD-001 placed at 14:23:11.000
+# Server A's clock reports: 14:23:11.000
+# It produces event: order ORD-001
 
-# Server B (clock: 14:23:10.920, 80ms behind):
-# Produces event: order ORD-002 placed at 14:23:10.920
+# Server B's clock reports: 14:23:10.920
+# It produces event: order ORD-002
 
-# Both events arrive at the Kafka broker within milliseconds of each other
-# But ORD-002's event_time is EARLIER than ORD-001's, even though it was produced LATER
-# A consumer sorting by event_time sees ORD-002 before ORD-001 — out of order
+# The 80ms skew means the timestamp order cannot prove which event happened first.
+# A consumer sorting only by event_time may place the events in a misleading order.
 
 # This breaks any logic like:
 # "What was the last order before ORD-001?" → might incorrectly return ORD-003
@@ -1289,8 +1304,8 @@ def write_order_count(date: str, count: int, pipeline_run_id: str):
 #    (e.g., database transaction IDs, Lamport timestamps)
 # 3. Use Kafka's log offset as the ordering key (not event_time)
 #    → Guaranteed ordered within a partition, even with clock skew
-# 4. NTP synchronisation + monitoring clock drift on all producer machines
-#    → Alert if any machine's clock drifts > 50ms`}
+# 4. Monitor time synchronization and uncertainty in every deployment
+#    → Choose an alert threshold from the actual window/latency requirements`}
         </CodeBox>
 
         <TryThis>
@@ -1485,7 +1500,7 @@ Sagas trade strict, immediate consistency for eventual consistency and no cross-
           },
           {
             q: 'Trusting wall-clock timestamps from different machines to establish a strict order of events',
-            a: 'Part 10 and this lesson\'s Misconceptions section both show clock skew of 10-100ms is normal even with NTP, which is enough to reorder events at realistic throughput. Use a logical clock, a monotonic offset, or an explicit watermark for anything where order must be provably correct.',
+            a: 'Part 10 explains that wall-clock skew and uncertainty can make timestamp order differ from the causal or source-defined order. Use a logical clock, transaction/log sequence or partition offset only for the ordering scope that mechanism defines; use an event-time watermark for window evaluation rather than as proof of real-world causality.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1528,7 +1543,7 @@ Sagas trade strict, immediate consistency for eventual consistency and no cross-
           },
           {
             error: `A "most recent event per user" query occasionally returns an event that is not actually the most recent one when compared against the source system's own internal ordering`,
-            cause: 'The query orders by a wall-clock event_time field populated by the producing service, and two producers\' clocks were skewed relative to each other by tens of milliseconds — enough, at the pipeline\'s event rate, for a later-produced event to carry an earlier timestamp than an actually-earlier event, per Part 10.',
+            cause: 'The query orders by a wall-clock event_time field across independent producers, while the source has an internal transaction, sequence or offset that defines its own ordering. Timestamp uncertainty or skew can disagree with that source-defined order.',
             fix: 'For ordering that must be strictly correct, use a monotonic ordering key instead of wall-clock time — a Kafka partition offset (correct within a partition), a database-assigned sequence number, or a Lamport/vector logical clock. Reserve wall-clock event_time for approximate, human-facing purposes like "what time did this roughly happen," not for strict ordering logic.',
           },
         ].map((item, i) => (
@@ -1564,6 +1579,8 @@ Sagas trade strict, immediate consistency for eventual consistency and no cross-
         objective="Reason about replica reads/writes, quorum intersection and the limits of consistency claims."
         prerequisites="Replication, failure modes, partitions and source-version ordering.">
         <p>With three replicas, a write acknowledged by one replica and a read from two can miss the write entirely. Raising the acknowledged write count to two creates overlap with every two-replica read. That intersection is useful, but it does not alone prove linearizability or resolve conflicting concurrent versions.</p>
+        <h3>Practice: state the consistency boundary before choosing the quorum</h3>
+        <p>For an order-status field, define whether one read must return the result of the preceding acknowledged write, whether stale data is allowed, and whether concurrent updates are resolved by a sequence or application merge. Then choose read/write quorums for one key and one fixed replica set. Repeat for a cross-region partition and name the operation that may return an error or stale value.</p>
         <WorkshopCode language="python" expectedOutput={"W1_R2_overlap=False\nW2_R2_always_overlap=True"}>{`from itertools import combinations
 replicas = {"A", "B", "C"}
 write_one = {"A"}
@@ -1583,10 +1600,12 @@ print(f"W2_R2_always_overlap={all(bool(w & r) for w in pairs for r in pairs)}")`
 
       <KeyTakeaways items={[
         'CAP concerns behavior during a network partition: a service cannot guarantee both linearizable consistency and availability for every request. The application and deployment determine which requests may fail or return stale data; this is not a permanent two-of-three product label.',
+        'CAP guarantees are operation-specific. Define replicas, read/write settings, failure state, and response semantics before labeling a system CP or AP.',
         'Consistency is a spectrum: linearisable (every read sees the latest write, globally) → serialisable → read-your-writes → monotonic reads → eventual (replicas converge eventually, no timing guarantee). Financial data needs strong consistency; analytics dashboards tolerate eventual consistency.',
         'Leader-follower replication routes all writes to one leader and replicates to followers. Reads from followers may be stale — replication lag is normal. High lag means the follower is struggling. Route time-critical reads to the leader.',
         'Multi-leader replication allows writes from multiple nodes but creates write conflicts. Last-write-wins silently discards data. Conflict-free resolution requires CRDTs or application-level merge logic.',
         'For fixed replica sets, W + R > N gives quorum intersection. Correctness also depends on version reconciliation, concurrent writes and failure handling; intersection alone does not prove linearizability.',
+        'Wall-clock skew and partition data skew are separate failure classes. Use transaction IDs, log offsets, logical clocks or watermarks only for the ordering guarantee they actually provide.',
         'Hash partitioning distributes data evenly for high-cardinality keys. Range partitioning enables efficient range scans. Hot partitions occur when the partition key has low cardinality or monotonically increases — one of the most common performance problems in distributed data systems.',
         'Shuffle joins require all-to-all network data transfer to co-locate matching rows. This is the most expensive operation in distributed processing. Broadcast joins eliminate the shuffle for small tables. Data skew causes stragglers — salt the join key to distribute hot keys across multiple partitions.',
         'Checkpointing saves computation state to durable storage. On failure, resume from the last checkpoint — not from the beginning. Checkpoints are only useful if your processing is idempotent; otherwise resuming from a checkpoint produces duplicate results.',

@@ -135,19 +135,19 @@ export default function DataTypesStructuredModule() {
 
         <Para>
           Walk into any data engineering interview and say "I can handle all types of
-          data" — you will be asked to prove it immediately. Because the three categories
-          of data require fundamentally different storage systems, different parsing
-          approaches, different transformation techniques, and different infrastructure
-          choices. Confusing them in a pipeline causes silent bugs. Choosing the wrong
-          storage for a category creates performance problems that cannot be fixed without
-          rebuilding.
+          data" — be prepared to explain how you would handle it. Different kinds of
+          data can call for different parsing, validation, transformation, and storage
+          approaches. Confusing their contracts can cause silent bugs. A poor storage
+          choice can create performance, cost, or maintenance problems, though the
+          appropriate remedy depends on the system and workload.
         </Para>
 
         <Para>
-          Every data source you will ever encounter belongs to one of three categories.
-          The moment you identify which category a new data source belongs to, you know
-          which tools to reach for, which ingestion approach to use, and which
-          complications to expect. That pattern recognition is what this lesson builds.
+          Structured, semi-structured and unstructured are useful descriptions, not
+          exclusive rules that determine the tools to use. A single source can contain
+          several kinds of structure: an email has headers, free text and attachments;
+          a database row can contain a JSON document. Examine the actual contract,
+          access pattern and consumers before choosing an ingestion approach.
         </Para>
 
         <HighlightBox>
@@ -156,21 +156,21 @@ export default function DataTypesStructuredModule() {
               {
                 type: 'Structured',
                 color: '#00e676',
-                oneline: 'Data with a rigid, predefined schema — rows and columns where every value has a known type and position.',
+                oneline: 'Data organized according to a defined model, often in rows and columns; enforcement depends on the system.',
                 examples: 'PostgreSQL tables, CSV files, Excel sheets, Parquet, ORC',
                 pct: 'Validate column types and constraints',
               },
               {
                 type: 'Semi-Structured',
                 color: '#7b61ff',
-                oneline: 'Data with some organisation but no rigid schema — self-describing format where structure can vary between records.',
+                oneline: 'Data with explicit organization, often nested or variable across records; contracts may also be enforced.',
                 examples: 'JSON, XML, Avro, log files',
                 pct: 'Validate nested structure and schema versions',
               },
               {
                 type: 'Unstructured',
                 color: '#f97316',
-                oneline: 'Data with no predefined schema and no inherent organisation — raw content that requires interpretation to extract meaning.',
+                oneline: 'Content without a fixed tabular model for its meaning; files and associated metadata may still have structure.',
                 examples: 'Images, audio, video, free-text, PDFs, emails',
                 pct: 'Preserve content and version extracted signals',
               },
@@ -199,12 +199,11 @@ export default function DataTypesStructuredModule() {
         </HighlightBox>
 
         <Callout type="info">
-          <strong>The percentage paradox:</strong> Structured data is only 20% of enterprise
-          data but accounts for 80% of what gets analysed, because it is the easiest to
-          query. Unstructured data is 80% of all data generated but most organisations
-          cannot use it without specialised ML models. As a data engineer, you will spend
-          the most time on structured and semi-structured data — but understanding
-          unstructured data is increasingly critical as AI workloads grow.
+          <strong>Evidence note:</strong> The familiar 20%/80% figures for enterprise
+          data and analysis have no supporting dataset in this lesson. The proportions
+          depend on what is counted, where and when. Structured, semi-structured and
+          unstructured content can all be valuable, and many tasks can analyze text or
+          metadata without specialized ML models.
         </Callout>
 
         <TryThis>
@@ -235,22 +234,23 @@ export default function DataTypesStructuredModule() {
         </div>
 
         <Para>
-          Structured data has a fixed, predefined schema. Every record has exactly the
-          same fields, every field has a known data type, and every value occupies a
-          known position. This rigidity is what makes structured data easy to query,
-          easy to validate, and easy to analyse — but also what makes it break when
-          reality does not fit neatly into rows and columns.
+          Structured data follows a defined organization, such as a relational table
+          with named columns and types. Constraints and their enforcement vary by
+          system; a CSV can be tabular even when no reader has validated its types.
+          A stable model helps querying and validation, but a pipeline still needs a
+          plan for missing values, invalid records and changes over time.
         </Para>
 
         <SubSubTitle>What makes it &ldquo;structured&rdquo;</SubSubTitle>
 
         <Para>
-          Structure means: before you read a single row of data, you know exactly
-          what you will find. A relational database table defining orders has columns
+          In the following database example, the table definition describes the
+          expected columns before you read a row. A relational orders table has columns
           named <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_id</code>, <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>customer_id</code>, <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_amount</code>,
-          and <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created_at</code>. Every row has exactly these four fields. <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_id</code> is
+          and <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created_at</code>. The example below also includes restaurant and status columns. <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_id</code> is
           always an integer. <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>order_amount</code> is always a decimal. <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>created_at</code> is always
-          a timestamp. The schema is the contract, and the database enforces it.
+          a timestamp. The database enforces its declared types and constraints;
+          additional business rules need their own checks.
         </Para>
 
         <CodeBox label="Structured data — a relational table with strict schema">{`Table: orders (PostgreSQL)
@@ -265,15 +265,17 @@ Schema (the contract):
 
 Row 1: [9284751, 4201938, 7823, 380.00, 'delivered', '2026-03-17 20:14:32']
 Row 2: [9284752, 1092847, 2341, 220.00, 'cancelled', '2026-03-17 20:15:01']
+Row 3: [9284753, 8374621, 7823, 540.00, 'confirmed', '2026-03-17 20:15:12']
 
 Properties:
   ✓ Every row has exactly the same columns
   ✓ Each column has a fixed data type enforced by the database
   ✓ Invalid data is REJECTED — try inserting order_amount='abc' and it fails
+  ✓ NOT NULL constraints reject missing required values in this table
   ✓ CHECK constraints enforce business rules (valid status values)
 
-This predictability is what makes SQL queries fast and reliable.
-A query engine knows exactly where each field is without parsing.`}</CodeBox>
+The schema helps validation and query planning. Query performance
+still depends on the engine, layout, indexes, data and workload.`}</CodeBox>
 
         <SubSubTitle>Where structured data lives</SubSubTitle>
 
@@ -291,19 +293,19 @@ A query engine knows exactly where each field is without parsing.`}</CodeBox>
         {[
           {
             demand: 'Schema change handling',
-            detail: `When a developer adds a new column to a production database, your ingestion pipeline must handle it. If you are doing full-load ingestion, the new column appears automatically. If you are doing incremental ingestion by querying specific columns, you miss it until you update the query. Schema changes are the most common cause of pipeline failures in structured data ingestion. Always have a monitoring layer that detects when source schema differs from your expected schema.`,
+            detail: `When a developer adds a column, the effect depends on the query, connector, destination and schema configuration. A full load or SELECT * does not guarantee that the destination accepts or retains the new field. An explicit column list can omit it until updated. Compare the source and expected schemas, alert on changes, and test the actual connector and destination behavior.`,
           },
           {
             demand: 'Type fidelity',
-            detail: `The data type in the source must be preserved correctly in the destination. A DECIMAL(10,2) amount column in PostgreSQL must not be loaded as FLOAT in the warehouse — floating point precision loss in financial data is a serious bug. A TIMESTAMP WITH TIME ZONE column must carry timezone information through the pipeline, not be silently converted to a naive datetime. Every type conversion in a pipeline is a potential data quality issue.`,
+            detail: `Preserve the precision and meaning required by the destination. Loading a fixed-precision DECIMAL amount into binary FLOAT can introduce rounding error; check currency and rounding rules. Preserve the instant represented by a timestamp and document the timezone used for display. PostgreSQL timestamptz stores an instant, not the original named timezone; preserve that separately if needed. Test each conversion.`,
           },
           {
             demand: 'NULL semantics',
-            detail: `NULL in a relational database has specific semantics: the value is unknown, not absent, not zero, not empty string. Different systems handle NULLs differently. A NULL in PostgreSQL, stored as CSV (where it becomes an empty field), loaded into Snowflake can behave differently in WHERE clauses and aggregations. Test your NULL handling explicitly — do not assume it passes through correctly.`,
+            detail: `SQL NULL represents a missing or unknown value; it is not the same as zero or an empty string. CSV has no universal null representation: an exporter may write an empty field or a configured marker, and a loader may interpret it differently. Test comparisons, aggregations and round-trip behavior with your actual export and import settings.`,
           },
           {
             demand: 'Incremental extraction',
-            detail: `Structured databases are usually OLTP systems under active transactional load. Extracting all data every run (full load) is acceptable for small tables but becomes too slow and too resource-intensive as tables grow. Incremental extraction — pulling only rows created or modified since the last run — requires a reliable high-watermark column (usually a timestamp or auto-incrementing ID). Not all tables have one, which forces you to use CDC instead.`,
+            detail: `Operational databases can be under active transactional load. Full extraction may be reasonable for small datasets but can become expensive as data grows. Incremental extraction requires a reliable change indicator and careful handling of ties, late updates and deletes; a growing ID alone may miss updates to existing rows. CDC is one possible approach when supported, not the only option. Evaluate source capabilities, snapshot consistency and recovery.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -353,6 +355,9 @@ Reality of vendor-supplied CSV files:
   Row with encoding issue:
     9284757,4201938,380.00,délivré     ← accented character — what encoding?
 
+  Header row missing entirely:
+    9284758,4201938,540.00,confirmed   ← data row or headers?
+
 Pipeline rule: always validate CSV structure before processing.
 Never assume a CSV is well-formed because it came from a "reliable" source.`}</CodeBox>
       </section>
@@ -377,10 +382,11 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
         </div>
 
         <Para>
-          Semi-structured data has some organisation — fields have names, values have
-          types — but the structure is not enforced by an external schema. The data
-          carries its structure within itself. This "self-describing" property is both
-          its greatest strength and its greatest source of engineering complexity.
+          Semi-structured data has organization such as named fields, hierarchy or
+          tags, but records need not share one flat relational shape. JSON and XML
+          contain structural markers; Avro uses a schema to interpret encoded data.
+          Applications, JSON Schema, XML schemas or registries can enforce contracts.
+          The representation alone does not tell you what validation actually ran.
         </Para>
 
         <Para>
@@ -393,23 +399,24 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
         </Para>
 
         <Para>
-          The complexity: because the structure is self-declared rather than enforced,
-          it can change at any time. A field that was always present in past records
+          The complexity: where source contracts permit change, or validation is absent,
+          the structure can change. A field that was always present in past records
           can be absent in new ones. A field that was always a string becomes an array.
-          A new nested object appears. None of these changes cause an error at the source
-          — but all of them can silently break your downstream pipeline.
+          A new nested object appears. Depending on source validation and consumer
+          behavior, a change may be rejected, cause an error, or affect downstream
+          results silently.
         </Para>
 
         <SubTitle>JSON — the dominant semi-structured format</SubTitle>
 
         <Para>
-          JSON (JavaScript Object Notation) is the most common data format a data engineer
-          encounters. Many APIs return JSON; others use XML or binary representations.
+          JSON (JavaScript Object Notation) is a common data format. Many APIs return
+          JSON; others use XML or binary representations.
           Streams may use Avro or Protobuf, and NoSQL includes models beyond documents.
           Learn the actual format and validation contract for each source.
         </Para>
 
-        <SubSubTitle>A single order, as an API actually returns it</SubSubTitle>
+        <SubSubTitle>A fictional order in an API-style representation</SubSubTitle>
 
         <CodeBox label="A single DoorDash-style order as JSON">{`{
   "order_id": 9284751,
@@ -421,6 +428,7 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
     "address": {
       "unit": "4B",
       "building": "Skyline Lofts",
+      "area": "Capitol Hill",
       "city": "Seattle",
       "zip_code": "98122",
       "lat": 47.6231,
@@ -453,7 +461,8 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
 3. OPTIONAL FIELDS — promo_code is null here.
    Other orders might not have the promo_code key at all.
    Code that does order['promo_code'] crashes on those.
-   Code that does order.get('promo_code') handles it.
+   order.get('promo_code') returns None for both missing and null;
+   use 'promo_code' in order when the distinction matters.
 
 4. TYPE INCONSISTENCY — actual_time_mins might be null
    for orders still in progress. Your pipeline must handle
@@ -466,47 +475,48 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
         <SubTitle>The flattening problem — from nested JSON to flat tables</SubTitle>
 
         <Para>
-          Relational databases and data warehouses store data in flat tables — rows and
-          columns with no nesting. JSON is hierarchical. The process of converting
-          nested JSON into flat table rows is called <strong>flattening</strong> or
-          <strong>normalisation</strong>, and it is one of the most common transformation
-          tasks in data engineering.
+          JSON is hierarchical. Relational systems may also support nested values or
+          child tables. Extracting nested values into columns and expanding arrays into
+          related rows is often called <strong>flattening</strong>; database normalization
+          is a related but distinct modeling concept. Choose the output grain deliberately.
         </Para>
 
         <CodeBox label="Flattening the nested JSON order into four relational tables">{`Table: orders (one row per order)
-  order_id | created_at          | customer_id | restaurant_id | total_amount | promo_code
-  9284751  | 2026-03-17 20:14:32 | 4201938     | 7823          | 27.99        | NULL
+  order_id | created_at                | customer_id | restaurant_id | total_amount | payment_method | promo_code
+  9284751  | 2026-03-17T20:14:32-07:00 | 4201938     | 7823          | 27.99        | card           | NULL
 
 Table: order_items (one row per item — EXPLODED from items array)
-  order_id | item_id | item_name      | quantity | unit_price
-  9284751  | MI-001  | Butter Chicken | 1        | 18.99
-  9284751  | MI-002  | Garlic Naan    | 2        | 4.50
+  order_id | item_id | item_name      | quantity | unit_price | customisations
+  9284751  | MI-001  | Butter Chicken | 1        | 18.99      | extra gravy
+  9284751  | MI-002  | Garlic Naan    | 2        | 4.50       | (empty)
 
 Table: customers (one row per customer — EXTRACTED from nested customer object)
-  customer_id | name        | city    | zip_code | lat      | lng
-  4201938     | Sarah Chen  | Seattle | 98122    | 47.6231  | -122.3141
+  customer_id | name        | phone           | city    | zip_code | lat      | lng
+  4201938     | Sarah Chen  | +1-206-555-0142 | Seattle | 98122    | 47.6231  | -122.3141
 
 Table: deliveries (one row per delivery)
   order_id | agent_id | estimated_mins | actual_mins
   9284751  | 83921    | 35             | 42`}</CodeBox>
 
         <Output>{`Key decision: how deep to flatten?
-Deep flatten:    extract every nested field into its own column
-  → Easy for analysts to query, but breaks when nested structure changes
+Deep flatten:    extract nested fields into dedicated columns
+  → Can simplify queries; transformations need schema-change handling
 Shallow flatten: keep some nesting as a JSON column in the warehouse
   → More resilient to schema changes, but requires JSON functions to query
 
-Most teams use a hybrid: flatten the top-level fields you know you need,
-keep rarely-needed deep nesting as a JSON column for flexibility.`}</Output>
+A hybrid is also possible: flatten fields needed by consumers and
+keep other nested values as JSON where the platform supports it.
+Preserve the timestamp offset, or explicitly convert to an agreed
+timezone; do not silently drop it during transformation.
+Avoid summing an order total after joining it to multiple item rows.`}</Output>
 
         <SubTitle>XML — the older semi-structured format</SubTitle>
 
         <Para>
-          XML (Extensible Markup Language) predates JSON and is more verbose — the same
-          data takes roughly 3–4× more bytes to represent. But XML is still heavily used
-          in enterprise systems, government data exchanges, healthcare (HL7 FHIR), and
-          financial data (SWIFT, FIX protocol). If you work with legacy enterprise clients
-          or government data sources, you will encounter XML regularly.
+          XML (Extensible Markup Language) predates JSON and can be more verbose; actual
+          size depends on representation and compression. XML remains relevant in many
+          enterprise, government, healthcare and financial exchanges. HL7 FHIR supports
+          XML and JSON; other standards and integrations may use different formats.
         </Para>
 
         <CodeBox label="The same order data in XML">{`<?xml version="1.0" encoding="UTF-8"?>
@@ -525,28 +535,30 @@ keep rarely-needed deep nesting as a JSON column for flexibility.`}</Output>
 
         <Output>{`XML-specific engineering challenges:
 → Namespaces: <ns0:order xmlns:ns0="http://schema.example.com/orders">
-  Different XML documents use namespace prefixes differently — always
-  strip or normalise namespaces before parsing.
+  Prefixes can differ while namespace URIs identify the same vocabulary.
+  Parse namespace-aware; stripping namespaces can conflate distinct names.
 → Attributes vs elements: both <amount>380</amount> and
   <payment amount="380"/> are valid XML for the same data — your parser
-  must handle both.
+  handles whichever representation the applicable contract permits.
 → CDATA sections: text content that may contain special characters is
-  wrapped in <![CDATA[...]]> — must be unwrapped before use.
-→ Large XML files cannot be loaded into memory entirely — use streaming
-  parsers (SAX in Python) for files over a few MB.`}</Output>
+  wrapped in <![CDATA[...]]>; an XML parser normally exposes its text.
+→ For large files, assess memory and consider a streaming parser such
+  as SAX. Limits depend on resources, not a universal file-size cutoff.
+→ For untrusted XML, apply parser-specific security guidance and limits
+  on entities, external resources and input size.`}</Output>
 
         <SubTitle>Log files — semi-structured but barely</SubTitle>
 
         <Para>
-          Application log files are technically semi-structured — each line has a
-          timestamp, a severity, and a message — but the structure is inconsistently
-          applied and the message content is free text. Log files are the most
-          challenging form of semi-structured data because the &ldquo;schema&rdquo; is defined
-          by developers writing log statements, not by a formal specification.
+          Application logs vary: some follow a documented schema, while others mix
+          timestamps, severity and free-text messages inconsistently. Some events
+          span multiple lines. Parsing difficulty depends on the producer and format.
         </Para>
 
         <CodeBox label="Log file — semi-structured but requiring careful parsing">{`Raw application log (what you receive):
 2026-03-17 20:14:32.847 INFO  [OrderService] Order 9284751 placed by customer 4201938
+2026-03-17 20:14:33.012 INFO  [PaymentService] Payment captured: $27.99 via card
+2026-03-17 20:14:33.241 DEBUG [RestaurantService] Notifying restaurant 7823
 2026-03-17 20:15:02.119 WARN  [OrderService] Delivery estimate exceeding threshold: order 9284751
 2026-03-17 20:16:41.003 ERROR [PaymentService] Refund failed for order 9284754: timeout after 3s
 
@@ -559,15 +571,24 @@ Structured log (what modern applications emit — much easier):
    "service":"OrderService","event":"order_placed",
    "order_id":9284751,"customer_id":4201938}
 
-If you have influence over how your company's services log —
-always push for structured JSON logging. It eliminates regex.`}</CodeBox>
+Structured JSON logging can simplify extraction of known fields.
+Free-text messages, malformed records and legacy logs may still
+require parsing. Avoid logging sensitive values unnecessarily.`}</CodeBox>
+        <CodeBox label="Example pattern for the single-line log format above">{`^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3})\\s+
+(INFO|DEBUG|WARN|ERROR)\\s+\\[([^\\]]+)\\]\\s+(.+)$
+
+The groups represent timestamp, level, service and message.
+Join the pattern lines when using it as one regular expression.
+This only matches the illustrated format: test actual logs and
+handle multiline stack traces, encoding and rotation separately.
+Do not assume the message text follows a stable schema.`}</CodeBox>
 
         <SubTitle>What semi-structured data demands from your pipeline</SubTitle>
 
         {[
           {
             demand: 'Schema inference and evolution',
-            detail: 'Semi-structured data has no enforced schema. When a new field is added at the source, your pipeline should ideally detect and handle it automatically, not crash. Use schema inference tools (Spark\'s inferSchema, BigQuery\'s autodetect) for flexibility, but validate inferred schemas against expectations. When a field type changes — a price that was a string becomes a number — your pipeline must handle both for a transition period.',
+            detail: 'Semi-structured records may be validated against an explicit schema. Detect and review additions and type changes rather than assuming all should pass automatically. Inference and autodetection can help explore data, but samples can miss rare fields; validate inferred schemas and handle incompatible versions according to the agreed contract.',
           },
           {
             demand: 'Explosion of arrays',
@@ -575,7 +596,7 @@ always push for structured JSON logging. It eliminates regex.`}</CodeBox>
           },
           {
             demand: 'Handling missing fields gracefully',
-            detail: 'In a JSON document, a field can be missing entirely (different from null). Your code must distinguish between field_not_present and field_is_null — they mean different things. Use .get() with a default in Python rather than direct key access. In SQL, use JSON_EXTRACT_SCALAR with a NULL default rather than assuming the key exists.',
+            detail: 'A JSON key can be absent, explicitly null, empty, or contain the wrong type. These states can mean different things. Python dict.get() returns the same default for a missing key and does not replace an explicitly present None; test membership and types where the distinction matters. SQL behavior and JSON null handling differ by engine.',
           },
           {
             demand: 'Depth decisions — flatten or preserve',
@@ -617,20 +638,18 @@ always push for structured JSON logging. It eliminates regex.`}</CodeBox>
         </div>
 
         <Para>
-          Unstructured data has no predefined schema and no inherent organisation that
-          a machine can automatically interpret. It is raw content — the bytes of an
-          image, the waveform of an audio file, the free text of a customer review,
-          the pages of a PDF contract. Its share varies by workload; no universal
-          percentage is needed to choose an ingestion and storage strategy.
+          Unstructured data usually means content whose meaning is not organized into a
+          predefined tabular model: an image, audio waveform, customer review or PDF.
+          These files still have formats and may contain structured metadata. Search,
+          parsing, statistics and ML can each be useful depending on the question.
+          Its share varies by workload; no universal percentage is needed.
         </Para>
 
         <Para>
-          For most of data engineering history, unstructured data was stored but largely
-          ignored — too difficult to process at scale without the ML tools to interpret it.
-          That has changed dramatically in the past three years. Every major tech
-          company now has projects that extract structured signals from unstructured data:
-          sentiment from customer reviews, fraud signals from transaction descriptions,
-          product categories from listing images, insights from call recordings.
+          Organizations have long analyzed text, documents and media using many methods.
+          Examples of extracted signals include review sentiment, topics in transaction
+          descriptions, product categories in images and call-recording transcripts.
+          Whether these methods fit depends on data rights, quality, cost and the task.
         </Para>
 
         <SubTitle>Types of unstructured data and where they appear</SubTitle>
@@ -640,17 +659,17 @@ always push for structured JSON logging. It eliminates regex.`}</CodeBox>
             {
               type: 'Images',
               examples: 'Product photos (Amazon), KYC documents (fintechs), food photos (Uber Eats), satellite imagery (agricultural analytics)',
-              pipeline: 'Store as-is in object storage. Extract metadata (dimensions, format, size). ML models extract structure (product category, face detection, OCR for document text).',
+              pipeline: 'Object storage is one option. Extract metadata (dimensions, format, size). Where appropriate, models can derive categories, detect faces, or perform OCR; evaluate privacy and quality.',
             },
             {
               type: 'Audio and Video',
               examples: 'Customer service call recordings, video KYC sessions, platform content (YouTube, streaming)',
-              pipeline: 'Store compressed in object storage. Extract duration, format, bitrate as metadata. Speech-to-text models produce structured transcripts for analysis.',
+              pipeline: 'Store in a suitable format and location. Extract duration, format and bitrate as metadata. Speech-to-text can produce a transcript, but accuracy varies and needs evaluation.',
             },
             {
               type: 'Free Text',
               examples: 'Customer reviews, support tickets, social media comments, email content, chatbot conversations',
-              pipeline: 'Store raw text. NLP models extract sentiment, topic, intent, named entities. Output is structured (sentiment: positive, topic: delivery, entity: [Capitol Hill]).',
+              pipeline: 'Store raw text where permitted. Search, rules, statistics or NLP can extract signals such as sentiment, topic and named entities. Validate derived labels before use.',
             },
             {
               type: 'PDFs and Documents',
@@ -660,7 +679,7 @@ always push for structured JSON logging. It eliminates regex.`}</CodeBox>
             {
               type: 'Binary Files',
               examples: 'Proprietary formats, CAD files, medical imaging (DICOM), sensor binary streams',
-              pipeline: 'Requires format-specific parsers. Store raw, extract what metadata is possible (file size, creation date, format version).',
+              pipeline: 'Use format-specific parsers and retain permitted raw data. Extract useful metadata such as file size and format version; binary does not automatically mean unstructured.',
             },
             {
               type: 'Emails',
@@ -702,15 +721,22 @@ always push for structured JSON logging. It eliminates regex.`}</CodeBox>
   Good: s3://company-data/raw/product-images/category=electronics/
           sku=SKU-00283741/2026-03-17/image_001.jpg
 
-  Good organisation includes: meaningful key prefix (not random UUIDs),
-  partition by date for time-range access, partition by category/type
-  for selective processing, consistent naming convention.
+  Choose stable keys and a consistent naming convention. Date or
+  category prefixes may help some access patterns; opaque IDs can
+  protect sensitive information and avoid collisions. Object-store
+  prefixes are not automatically database partitions.
 
 RESPONSIBILITY 2: Extract Metadata
   Even before ML processing, extract the metadata that IS structured:
-  For images:    file_size, format, dimensions, creation_date, associated_entity_id
-  For audio:     file_size, format, duration_seconds, call_id, agent_id, customer_id
-  For documents: file_size, page_count, creation_date, document_type
+  For images:    file_size, format, dimensions, creation_date,
+                 source_system, associated_entity_id
+  For audio:     file_size, format, duration, sample_rate,
+                 call_id, agent_id, customer_id, call_timestamp
+  For documents: file_size, page_count, creation_date, author,
+                 document_type, associated_case_id
+
+  Extract only fields needed and permitted. Embedded metadata may
+  be absent, inaccurate or sensitive; apply access and retention rules.
 
   This metadata is structured and immediately useful for filtering,
   capacity planning, and processing queue management.`}</CodeBox>
@@ -725,12 +751,18 @@ RESPONSIBILITY 2: Extract Metadata
 Customer review pipeline:
   Raw text → clean/normalise → NLP model → structured output
   {review_id: 8734, sentiment: "negative", score: 0.23,
-   topics: ["delivery", "packaging"], urgency: "high", requires_response: true}
+   topics: ["delivery", "packaging"], entities: ["Seattle"],
+   urgency: "high", requires_response: true}
 
 Call recording pipeline:
   Audio file → speech-to-text → transcript → NLP → structured output
   {call_id: "CALL-83921", duration_secs: 247,
-   sentiment_overall: "frustrated", resolution: "refund_initiated"}`}</CodeBox>
+   transcript: "...", sentiment_overall: "frustrated",
+   resolution: "refund_initiated"}
+
+These are illustrative model outputs, not verified facts. Assess
+error rates, model version, sensitive-data handling and review needs
+before using derived scores to make decisions about people.`}</CodeBox>
 
         <SubTitle>The data lakehouse for unstructured data</SubTitle>
 
@@ -743,11 +775,10 @@ Call recording pipeline:
         </Para>
 
         <Para>
-          The practical pattern: store raw unstructured data in object storage, extract
-          metadata into a structured table, and store ML model outputs as structured
-          data in the warehouse. The warehouse contains the derived structured signals;
-          the raw unstructured data lives in the lake. Analysts query the warehouse;
-          ML engineers query the lake directly.
+          One practical pattern stores raw files in object storage and metadata and
+          derived signals in tables. Analysts and ML engineers can access either layer
+          when the platform and permissions allow it. Keep source references, processing
+          versions, lineage and access controls alongside the derived results.
         </Para>
       </section>
 
@@ -794,9 +825,9 @@ Call recording pipeline:
               {[
                 {
                   dimension: 'Schema',
-                  structured: 'Fixed, enforced by external system',
-                  semi: 'Self-describing, flexible — carried within the data',
-                  unstructured: 'None — no inherent organisation',
+                  structured: 'Defined model; enforcement depends on the system',
+                  semi: 'Nested or flexible; contracts can still be enforced',
+                  unstructured: 'Content lacks a fixed tabular meaning; metadata can be structured',
                 },
                 {
                   dimension: 'Examples',
@@ -807,20 +838,20 @@ Call recording pipeline:
                 {
                   dimension: 'Primary storage',
                   structured: 'Relational DB, Data Warehouse',
-                  semi: 'Object store (S3/ADLS) + document store',
-                  unstructured: 'Object store only (S3/ADLS/GCS)',
+                  semi: 'Object stores, document stores, databases or warehouses',
+                  unstructured: 'Object stores, filesystems, databases or supported managed files',
                 },
                 {
                   dimension: 'Query method',
                   structured: 'SQL',
-                  semi: 'SQL + JSON functions',
-                  unstructured: 'ML models only — cannot SQL-query raw pixels',
+                  semi: 'SQL with nested-data functions or format-specific tools',
+                  unstructured: 'Search, metadata, parsers, SQL functions or ML, depending on platform',
                 },
                 {
                   dimension: 'Schema change',
-                  structured: 'Hard — breaks pipelines',
-                  semi: 'Flexible — new fields just appear',
-                  unstructured: 'N/A — no schema to change',
+                  structured: 'Depends on compatibility and consumers',
+                  semi: 'New fields can be accepted, ignored or rejected',
+                  unstructured: 'File formats, metadata and extraction contracts can change',
                 },
                 {
                   dimension: 'Best for',
@@ -837,14 +868,14 @@ Call recording pipeline:
                 {
                   dimension: 'Warehouse ready?',
                   structured: 'Yes — native table storage',
-                  semi: 'Needs flattening first',
-                  unstructured: 'No — store outputs of ML processing',
+                  semi: 'Some warehouses support JSON or nested values directly',
+                  unstructured: 'Depends on binary, file and external-access capabilities',
                 },
                 {
                   dimension: 'Compression',
-                  structured: 'Moderate (columnar storage 5–10×)',
-                  semi: 'Very high (repetitive keys compress well)',
-                  unstructured: 'Format-dependent (images: 10–20×, audio: 5–10×)',
+                  structured: 'Depends on data, encoding, layout and codec',
+                  semi: 'Depends on representation and codec; measure the workload',
+                  unstructured: 'Format-dependent; already-compressed media may shrink little',
                 },
                 {
                   dimension: 'Pipeline failures',
@@ -887,11 +918,10 @@ Call recording pipeline:
         <SectionTitle>Storage Implications — Which Category Goes Where</SectionTitle>
 
         <Para>
-          The category of data determines which storage system is appropriate. Choosing
-          the wrong storage for a data category does not cause an immediate error —
-          you can technically store anything anywhere. But the wrong choice creates
-          query performance problems, cost inefficiencies, and maintenance nightmares
-          that compound over months and years.
+          Data category informs, but does not determine, storage choice. Consider access
+          patterns, size limits, latency, transaction needs, governance, supported
+          formats, cost and operations. Not every system can store every value or file,
+          and an unsuitable choice may introduce performance or maintenance problems.
         </Para>
 
         {[
@@ -899,33 +929,33 @@ Call recording pipeline:
             storage: 'Relational Databases',
             color: '#00e676',
             best: 'Structured data for operational workloads',
-            works: 'Small semi-structured data (PostgreSQL supports JSONB columns)',
-            avoid: 'Large semi-structured data, unstructured data, analytics at scale',
-            why: 'Relational databases are optimised for fast individual record access with ACID transactions. They enforce schema. They handle thousands of concurrent writes. They are not designed for scanning millions of rows for analytics or storing large binary files.',
+            works: 'Semi-structured data (for example PostgreSQL JSONB), and some binary values',
+            avoid: 'Workloads that exceed the chosen system’s size, latency or cost requirements',
+            why: 'Relational systems support structured queries and transactions, with capabilities varying by engine. They can also perform analytical scans and store binary data, subject to their workload and limits. Benchmark rather than assuming a universal cutoff.',
           },
           {
             storage: 'Data Warehouses (Snowflake, BigQuery, Redshift)',
             color: '#7b61ff',
-            best: 'Structured data for analytics, flattened semi-structured data',
+            best: 'Analytical workloads over structured and supported nested data',
             works: 'JSON/semi-structured data stored in VARIANT/JSON columns with JSON functions',
-            avoid: 'Raw unstructured data (images, audio), extremely high-cardinality semi-structured with frequent schema changes',
-            why: 'Warehouses are columnar SQL engines. They excel at scanning millions of structured rows. Modern warehouses (Snowflake VARIANT, BigQuery JSON) handle semi-structured data well with JSON-aware functions. They cannot store or query binary files meaningfully.',
+            avoid: 'Workloads outside the platform’s supported file, size, performance or cost limits',
+            why: 'Many warehouses optimize analytical scans and support semi-structured values. Some also support binary types or access to files; capabilities and costs differ. Benchmark nested queries and review permissions and limits.',
           },
           {
             storage: 'Object Storage (S3, ADLS, GCS)',
             color: '#f97316',
             best: 'All three categories at scale — the universal storage layer',
             works: 'Everything from raw CSV to Parquet to images to audio to video',
-            avoid: 'Low-latency random access (millisecond response queries)',
-            why: 'Object storage is cheap, infinite, and accepts any format. It is the foundation of the modern data lake. With table formats (Delta Lake, Iceberg) on top, it handles structured and semi-structured data with ACID semantics. For unstructured data it is the only viable option at scale.',
+            avoid: 'Workloads requiring database-style record updates or latency guarantees the chosen service does not provide',
+            why: 'Object storage commonly underlies data lakes and supports many file types, subject to service limits and charges. Compatible engines and table formats such as Delta Lake or Iceberg can add transactional table behavior; object storage alone does not provide a SQL table.',
           },
           {
             storage: 'Document Databases (MongoDB, Firestore, DynamoDB)',
             color: '#facc15',
             best: 'Semi-structured data for operational workloads with flexible schemas',
             works: 'Product catalogues (variable attributes per product), user profiles, CMS content',
-            avoid: 'Analytics and reporting (no native SQL aggregations), strongly relational data, large files',
-            why: 'Document databases store JSON documents natively. Each document can have a different structure. Fast for reading and writing individual documents. Not designed for cross-document aggregations that analytics requires. Often serve as source systems that data engineers ingest from.',
+            avoid: 'Workloads whose joins, transaction needs, file sizes or analytical demands exceed the selected product’s capabilities',
+            why: 'Document-oriented systems support document-like records, often with optional validation. Query and aggregation support varies; some also offer SQL-like interfaces. DynamoDB is a key-value and document database, not simply a JSON document store.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -979,17 +1009,19 @@ Call recording pipeline:
       {/* ── Part 07 — Real Company Examples ─────────────────────────── */}
       <section style={{ marginBottom: 64 }} data-toc-kind="story">
         <SectionTag text="// Part 07 — Real World Examples" />
-        <SectionTitle>How Real Companies Handle All Three Types</SectionTitle>
+        <SectionTitle>Explore Three Industry Scenarios and a Published Example</SectionTitle>
 
         <Para>
-          Every major tech company deals with all three data categories
-          simultaneously. Here is what that looks like in practice at three
-          different types of organisations.
+          The following Amazon-, Venmo- and Providence-inspired examples are hypothetical
+          teaching scenarios, not verified descriptions of those organizations' internal
+          systems, vendors, record counts, practices or current operations. The named
+          organizations are research leads; the fields and processing steps illustrate
+          possible industry workloads, not statements about actual customer data.
         </Para>
 
         {[
           {
-            company: 'Amazon — E-commerce',
+            company: 'Amazon — E-commerce (illustrative)',
             color: '#f97316',
             structured: [
               'Orders table: order_id, customer_id, product_id, quantity, price, status, created_at',
@@ -1004,13 +1036,13 @@ Call recording pipeline:
               'Search logs: semi-structured text with query, results, and click data',
             ],
             unstructured: [
-              'Product images: 100M+ SKU images stored in S3, classified by ML models for search ranking',
+              'Product images: example image files may be classified for a search workload; storage and volumes are not verified',
               'Customer review text: free-text reviews, NLP models extract sentiment and topic',
               'Seller onboarding documents: PDFs of business licenses, tax ID (EIN) forms — OCR extracts structured fields',
             ],
           },
           {
-            company: 'Venmo — Fintech',
+            company: 'Venmo — Fintech (illustrative)',
             color: '#7b61ff',
             structured: [
               'Transaction table: txn_id, sender_id, receiver_id, amount, type, status, timestamp',
@@ -1020,7 +1052,7 @@ Call recording pipeline:
             ],
             semi: [
               'Transaction metadata: JSON blob with payment rail details, device fingerprint, session context',
-              'Bank API responses: JSON responses from 200+ bank APIs, each with slightly different schema',
+              'Bank API responses: hypothetical JSON responses with schemas that differ across providers',
               'Push notification events: JSON events tracking delivery, opens, clicks per notification',
               'Compliance logs: structured + semi-structured audit trail of every system action',
             ],
@@ -1031,7 +1063,7 @@ Call recording pipeline:
             ],
           },
           {
-            company: 'Providence Health — Healthcare',
+            company: 'Providence Health — Healthcare (illustrative)',
             color: '#00e676',
             structured: [
               'Patient table: patient_id, name, DOB, blood_type, allergies, primary_doctor_id',
@@ -1086,6 +1118,21 @@ Call recording pipeline:
             </div>
           </div>
         ))}
+        <SubTitle>Published case study: DoorDash event processing</SubTitle>
+        <Para>
+          In an <a href="https://careersatdoordash.com/blog/building-scalable-real-time-event-processing-with-kafka-and-flink-2/">August 2, 2022 engineering article</a>,
+          DoorDash described its Iguazu event-processing architecture. The article explains
+          that its events used an envelope with context and schema references; mobile and
+          web events arrived as raw JSON and went through schema validation and transformation.
+          It also describes a path using Flink to write Parquet to S3 before loading
+          Snowflake. This is a dated account of a particular system, not a claim about its
+          current implementation or all DoorDash data.
+        </Para>
+        <TryThis>
+          In the published account, identify where JSON is validated, where Parquet appears,
+          and why the team described an intermediate S3 layer. Which details would you
+          need to verify before designing a similar pipeline today?
+        </TryThis>
       </section>
 
       <Divider />
@@ -1098,11 +1145,11 @@ Call recording pipeline:
         {[
           {
             wrong: '"A CSV file with a header row is structured data, the same way a database table is"',
-            right: 'Part 02\'s CSV trap section is direct about this: a CSV\'s "structure" is a visual convention, not an enforced contract — nothing stops a wrong column count, a text value in a numeric field, or an ambiguous empty cell. This lesson\'s Error Library shows the exact failure this produces (ValueError converting a vendor\'s "N/A" to a float).',
+            right: 'CSV is tabular, but the file format alone does not enforce a database-like type contract. A reader must validate column count, types and empty fields. The Error Library illustrates a possible conversion failure for "N/A".',
           },
           {
             wrong: '"If a JSON field was present in the last 10,000 records, it\'s safe to access it directly"',
-            right: 'Part 03 is explicit that semi-structured data can change its shape at any time with no warning at the source — this lesson\'s Error Library shows exactly this failure (a KeyError on a promo_code field that\'s optional, not guaranteed), which is why .get() with a default is the standing rule, not a defensive-coding nicety.',
+            right: 'Past records do not establish a contract. Direct access raises KeyError if the key is absent; get() avoids that error but can conflate missing with null. Validate required fields and distinguish states when the contract requires it.',
           },
           {
             wrong: '"Deeply flattening every nested JSON field into its own column is always the more analyst-friendly choice"',
@@ -1114,7 +1161,7 @@ Call recording pipeline:
           },
           {
             wrong: '"Storing semi-structured data in a data warehouse\'s JSON/VARIANT column is basically the same as flattening it into columns"',
-            right: 'Part 06\'s storage comparison draws a real distinction here — a VARIANT column still requires JSON-aware functions to query and doesn\'t get the same indexing/pruning benefits as a native column, which is exactly why the flattening decision in Part 03 matters even when the destination technically supports semi-structured storage.',
+            right: 'The representations expose different interfaces and can have different pruning, storage and maintenance behavior. These details depend on the platform and data; measure representative queries instead of assuming JSON columns cannot be optimized.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1166,11 +1213,12 @@ Call recording pipeline:
 
           <Para>
             <strong>Step 1 — Classify each source:</strong> The PostgreSQL claim
-            record is structured — fixed schema, enforced types, reliable. The
-            JSON event from the app is semi-structured — self-describing but
+            record is structured — defined schema and enforced types, subject to
+            its declared constraints and validation. The
+            JSON event from the app is semi-structured — structured but
             potentially inconsistent across app versions. The scanned PDF is
-            unstructured — binary content requiring OCR before any fields
-            can be extracted.
+            unstructured content; a scanned image may require OCR to extract
+            text, while file metadata can be available without OCR.
           </Para>
 
           <Para>
@@ -1178,8 +1226,9 @@ Call recording pipeline:
             The PostgreSQL record goes through standard incremental SQL extraction
             into the Bronze layer as Parquet. The JSON event goes through a
             Kafka consumer that reads the event stream and lands raw JSON files in
-            the Bronze layer. The PDF goes through an S3 PUT event trigger that
-            fires an OCR pipeline when a new document is uploaded.
+            the Bronze layer. In this example, an S3 PUT event triggers an OCR
+            pipeline when a new document is uploaded. Account for duplicate or
+            delayed notifications and make processing idempotent.
           </Para>
 
           <Para>
@@ -1189,15 +1238,18 @@ Call recording pipeline:
             The JSON event is flattened — claim_id, device_type, app_version,
             GPS coordinates, timestamp — into a claim_events_silver table.
             The OCR output extracts document_type, issue_date, insured_name,
-            and document_verified flag into a claim_documents_silver table.
+            extracted fields, OCR confidence and processing version into a
+            claim_documents_silver table. Extraction does not prove document authenticity;
+            verification requires a separately defined process and, where needed, review.
           </Para>
 
           <Para>
             <strong>Step 4 — Join in Gold:</strong> A single Gold table joins
-            all three Silver tables on claim_id, giving analysts one row per
-            claim with all structured fields from all three sources.
-            The raw PDF is linked via a URL column pointing to S3 for
-            auditors who need to view the original document.
+            the Silver tables on claim_id after selecting or aggregating events and
+            documents to the agreed claim-level grain. Joining multiple events and
+            documents directly can multiply rows. Keep a controlled object reference
+            for authorized auditors; a raw URL does not itself enforce access.
+            Protect sensitive data and apply the organization's retention policy.
           </Para>
 
           <Para>
@@ -1220,27 +1272,23 @@ Call recording pipeline:
         {[
           {
             q: 'Q1. What is the difference between structured and semi-structured data? Give an example of each from a real application.',
-            a: `Structured data has a fixed, predefined schema enforced by an external system. Every record has the same fields in the same positions with the same types. Nothing can be stored that violates the schema — the system rejects it. A relational database table is the canonical example: a PostgreSQL orders table defines exactly which columns exist and their types. Every row must conform.
+            a: `Structured data follows a defined model. A PostgreSQL orders table, for example, defines columns and types and enforces the declared constraints. CSV can also be tabular, but its format alone does not enforce the same types or business rules.
 
-Semi-structured data is self-describing — the structure is carried within the data itself rather than enforced externally. Fields can be added, removed, or changed without a schema migration. The data is organised but not uniformly so. A JSON event payload from a mobile app is a clear example: the app might include a promo_code field when a promo was applied and omit it entirely when there was none. The JSON still parses correctly in both cases.
+Semi-structured data can represent nested or varying fields. A JSON event payload might include a promo_code in one record and omit it in another. Both may be valid JSON, but an application or JSON Schema contract can require or reject fields independently of syntax.
 
-From a Stripe context: the transaction table in their operational database is structured — txn_id, sender_id, amount, status, timestamp are fixed columns enforced by the database. The transaction_metadata field stored alongside it is semi-structured — a JSON blob containing the payment rail details, device fingerprint, and ACH trace reference that varies by transaction type and changes as new payment methods are added. Both coexist in the same system serving different needs.`,
+In a fictional payment application, a transaction table might have typed columns for ID, amount and status alongside JSON metadata for payment details. Both forms can coexist in one system. This is an illustration, not a verified description of Stripe's internal schema.`,
           },
           {
             q: 'Q2. You receive a JSON file from a vendor where some records have a nested address object and some records have the address fields at the top level. How do you handle this?',
             a: `This is a schema inconsistency problem — two different record layouts in the same dataset — and it needs to be handled explicitly at the ingestion or transformation stage rather than assumed away.
 
-My first step is to understand the scope: how many records have each format? If 95% have one format and 5% have another, the minority format is likely a legacy format from an older API version. I would confirm with the vendor whether the inconsistency is intentional (transitioning between formats) or a bug on their end.
+My first step is to understand the scope: how many records have each format? If a sample contains 95% in one format and 5% in another, those are sample-specific observations, not proof of a legacy version. I would confirm the intended contract and version history with the vendor.
 
-For the transformation logic, I write code that checks which format each record uses and normalises both to the same structure. In Python:
+For transformation, I check whether address is absent, null, an object or an invalid type before accessing its city. I distinguish an absent city from null and an empty string, then apply the agreed fallback policy for the top-level city. A chained record.get('address', {}).get('city') can fail when address is explicitly null or a string; using "or" also treats an empty string as false. See the executable state-checking example in the workshop below.
 
-city = record.get('address', {}).get('city') or record.get('city')
+For a Snowflake VARIANT column, an inspection query can select payload:address.city AS nested_city and payload:city AS flat_city. Snowflake's GET_PATH / colon syntax is not the same as a BigQuery JSON_EXTRACT_SCALAR example. Check missing paths, JSON null and types using the chosen engine's documented behavior before choosing a fallback.
 
-This uses the nested path first, falls back to the flat path if the nested structure is absent. In SQL (Snowflake):
-
-COALESCE(JSON_EXTRACT_SCALAR(payload, '$.address.city'), JSON_EXTRACT_SCALAR(payload, '$.city'))
-
-I also add a validation check that flags records where neither path resolves to a non-null value — those are records with genuinely missing city data that need to be investigated separately.
+I flag records that violate the contract or cannot be resolved and record why they need investigation instead of silently converting them to a valid-looking value.
 
 Long term, I document this dual-format handling and include it in the data contract with the vendor, requesting they standardise to one format. The normalisation logic becomes a maintenance liability if it persists indefinitely.`,
           },
@@ -1260,15 +1308,15 @@ The key engineering decisions are: how to handle the processing cost (run in bat
             q: 'Q4. A new column is added to a source database table without notifying the data team. How does this break your pipeline and how do you prevent it?',
             a: `The impact of an unannounced schema change depends entirely on how the ingestion was designed.
 
-If the ingestion uses SELECT * to read all columns and writes everything to a schema-on-read destination like S3 Parquet or a Snowflake VARIANT column, the new column appears automatically in new data without breaking anything. This is the most resilient approach for sources that change frequently.
+If the ingestion uses SELECT * to read all columns, whether a new column arrives and remains usable depends on the connector, serialization, destination schema and consumer. Parquet files have schemas; changing them can require compatible readers or explicit schema handling. A VARIANT column can hold different structures, but ingestion and consumers still need validation. Test this path rather than assuming it is automatically safe.
 
-If the ingestion uses an explicit column list — SELECT order_id, customer_id, amount, status FROM orders — the new column is silently ignored. No error, no data, just a missing field. This is the most common form of silent data loss in structured ingestion pipelines.
+If the ingestion uses an explicit column list — SELECT order_id, customer_id, amount, status FROM orders — the new column is not selected unless the query or mapping changes. That may be intentional; monitoring helps determine whether a required field is missing.
 
 If the ingestion writes to a strict destination schema (a relational database with defined columns) and the source schema does not match the destination, the pipeline either fails with a column mismatch error or succeeds but drops the new column depending on the tool configuration.
 
 Prevention requires two mechanisms. First, schema comparison monitoring: on each pipeline run, compare the source schema against the last known schema and alert when they differ. This can be as simple as storing the column list from the previous run and comparing it to the current run. Tools like Great Expectations support schema validation natively.
 
-Second, a data contract with the source team: any schema change to a table that data engineering ingests must be communicated and reviewed before deployment. This is a process control, not a technical one, but it is the most effective prevention because it catches changes before they reach production.`,
+Second, agree on a data contract and a change-review process with the source team. Combine those process controls with compatibility testing, monitoring, rollout and recovery; no process guarantees that every change will be caught before production.`,
           },
           {
             q: 'Q5. What is JSON flattening and when would you choose NOT to flatten a nested JSON field?',
@@ -1280,11 +1328,11 @@ I would choose not to flatten in four situations.
 
 First, when the nested structure is deeply hierarchical and rarely queried. If a JSON payload contains a nested configuration object accessed only by one report per quarter, flattening it into 30 columns that are mostly NULL adds schema clutter without proportionate analytical value. Keep it as a JSON column, accessible to those who need it via JSON functions.
 
-Second, when the schema changes frequently. If a vendor changes their JSON structure every few weeks, maintaining a flattening transformation that tracks every change is expensive. Storing as JSON and letting analysts access fields they need with JSON_EXTRACT is more resilient.
+Second, when the schema changes frequently. If a vendor changes their JSON structure every few weeks, maintaining a flattening transformation that tracks every change can be expensive. Preserving JSON can defer some changes, but consumers still need to handle changing paths and types; the extraction function depends on the SQL engine.
 
-Third, when the array explosion multiplies rows in a way that distorts aggregations. If an order has 20 items and you explode into item rows, any aggregation at the order level requires de-duplication or GROUP BY. Keeping the items array as a JSON column and using UNNEST only when needed prevents this distortion in the main orders table.
+Third, when the array explosion multiplies rows in a way that distorts aggregations. If an order has 20 items and you explode into item rows, sum order totals from the parent table or first reduce the joined data to one row per order using an appropriate key. GROUP BY alone does not repair an already-multiplied sum. Keeping the items array as a JSON column and using UNNEST only when needed can avoid this distortion in the main orders table.
 
-Fourth, when storage cost of the repeated keys is a concern. JSON stores keys with every record. At very high scale, the repeated key names in JSON use significant storage. But at most companies this is not a primary concern compared to query convenience.`,
+Fourth, consider storage and query costs as part of the choice. Text JSON can repeat keys, but compression, internal representations and query behavior vary by platform. Retaining nested JSON is not automatically cheaper than flattening it: benchmark representative data, storage and queries before deciding.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1315,7 +1363,7 @@ Fourth, when storage cost of the repeated keys is a concern. JSON stores keys wi
           },
           {
             q: 'Using direct key access (dict[\'field\']) on JSON instead of .get() with a default',
-            a: 'Part 03 and this lesson\'s Error Library are explicit about why this is fragile — an optional field that\'s simply absent (not null, absent) raises a KeyError the moment one record doesn\'t include it, which is a when, not an if, for any real-world JSON API.',
+            a: 'An optional field that is absent raises KeyError with direct access. Use membership tests and get() as appropriate, but validate intermediate types and keep missing distinct from null when the contract requires it.',
           },
           {
             q: 'Joining a semi-structured document store to a fact table without checking cardinality first',
@@ -1348,7 +1396,7 @@ Fourth, when storage cost of the repeated keys is a concern. JSON stores keys wi
           {
             error: `KeyError: 'promo_code' — when processing JSON events from the mobile app`,
             cause: 'The code accesses a JSON field with direct key syntax: event["promo_code"]. This works for events where the key exists but raises a KeyError for events where promo_code was never included in the payload — because the order had no promo applied. Semi-structured data allows optional fields; direct key access assumes all fields are always present.',
-            fix: 'Use .get() with a default: event.get("promo_code") returns None if the key is absent instead of raising an error. For nested fields: event.get("customer", {}).get("address", {}).get("city"). In SQL: use JSON_EXTRACT_SCALAR with COALESCE to handle missing keys. Document which fields are always present (required) and which are optional in your pipeline specification.',
+            fix: 'For an optional top-level key, event.get("promo_code") returns None for both absent and null. Use "promo_code" in event to distinguish them; validate required keys. For nested fields, check that each intermediate value is an object before calling get(). SQL missing-path and JSON-null behavior depends on the engine. Document required fields, types and the fallback policy.',
           },
           {
             error: `PySpark AnalysisException: cannot resolve 'items' given input columns — after exploding a JSON array`,
@@ -1357,18 +1405,18 @@ Fourth, when storage cost of the repeated keys is a concern. JSON stores keys wi
           },
           {
             error: `ValueError: could not convert string to float: 'N/A' — when processing a CSV from a vendor`,
-            cause: 'The vendor uses "N/A" as their null indicator instead of an empty field. When Pandas or Spark tries to cast the amount column to float, "N/A" is not a valid float representation. This is a CSV format irregularity — the vendor did not follow the convention of leaving the field empty for null values.',
-            fix: `Specify the null value indicator when reading the CSV: pd.read_csv("file.csv", na_values=["N/A", "NULL", "null", "-", "n/a"]). In Spark: spark.read.option("nullValue", "N/A").csv("path"). Investigate all the null representations the vendor uses (ask them, or inspect a sample of the file) and include all of them in the na_values list. Validate after loading that null percentages are within expected ranges.`,
+            cause: 'A reader attempted to convert the text "N/A" to float without recognizing it as a null marker. CSV does not specify a universal null marker, so "N/A" is not inherently an invalid convention. The observed behavior depends on parser configuration.',
+            fix: `Agree on the vendor's null markers and configure the reader accordingly, for example pd.read_csv("file.csv", na_values=["N/A"]) or a suitable Spark CSV nullValue option. Check other markers against the contract rather than automatically treating every hyphen or empty string as null. Validate counts and types after loading; use fixed-precision decimal types for monetary amounts where required.`,
           },
           {
             error: `Pipeline produces 3× more rows than expected after joining orders to product_catalogue`,
             cause: 'The product catalogue is stored as a JSON document store (MongoDB) where each product has multiple variant documents — size S, M, L of the same SKU each have their own document. When joined to orders on product_id, each order row matches three catalogue rows, tripling the output. This is a fan-out join caused by not understanding the cardinality of the semi-structured source.',
-            fix: 'Always check the cardinality of your join keys before writing a JOIN in a pipeline. Run SELECT product_id, COUNT(*) FROM product_catalogue GROUP BY product_id HAVING COUNT(*) > 1 to identify multi-row keys. For this case: pre-aggregate the catalogue to one row per product_id (selecting the active or default variant) before joining to orders. Or join on a more specific key (product_id + variant_id) if that data is available in the orders table.',
+            fix: 'Check the cardinality of join keys before joining. Run SELECT product_id, COUNT(*) FROM product_catalogue GROUP BY product_id HAVING COUNT(*) > 1 to identify multi-row keys. Join on product_id plus variant_id if the source provides the correct key. Otherwise agree on a deterministic, business-valid rule for selecting or aggregating variants before joining; do not arbitrarily discard records.',
           },
           {
             error: `OCR pipeline extracts garbled text from scanned PDFs — characters appear as symbols or wrong letters`,
-            cause: 'The scanned PDFs have low resolution (below 150 DPI), were scanned at an angle, or contain printed fonts that the OCR engine was not trained on. OCR (Optical Character Recognition) quality degrades significantly with image quality — a 72 DPI mobile phone photo of a document produces far worse results than a 300 DPI flatbed scanner output.',
-            fix: 'Add image pre-processing before OCR: deskew the image (correct rotation), enhance contrast, upscale to 300 DPI if below threshold. Use image quality scoring to reject documents that are below a confidence threshold and route them to manual review rather than storing garbled text as if it were reliable data. Log the OCR confidence score alongside the extracted text so downstream consumers know the reliability of the data.',
+            cause: 'Possible causes include low effective image resolution, skew, blur, contrast, language, layout or a mismatch with the OCR model. A DPI metadata value by itself does not establish available image detail or prove the cause.',
+            fix: 'Inspect the source and consider deskewing, contrast adjustment or resampling; evaluate changes against representative examples. Upscaling or changing DPI metadata cannot recreate lost detail. Record model version and confidence when available, validate confidence against actual errors, and route uncertain or critical fields for review.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1407,7 +1455,7 @@ Fourth, when storage cost of the repeated keys is a concern. JSON stores keys wi
         objective="Separate a document's structure from its validation contract and preserve grain when expanding nested arrays."
         prerequisites="Data fundamentals; basic Python dictionaries and lists, or follow the printed example before the Python track.">
         <p>An order document contains a customer object, an item array and a total. Flattening it into one row per item repeats the order-level total. Summing that repeated total would overstate revenue. First name the grain of each output: one row per order in orders, and one row per order line in order_items.</p>
-        <WorkshopCode language="python" expectedOutput={"orders=[(7, 900)]\nitems=[(7, 1, 'A', 2), (7, 2, 'B', 1)]\norder revenue=900"}>{`order = {"order_id": 7, "total_minor": 900,
+        <WorkshopCode language="python" expectedOutput={"orders=[(7, 900)]\nitems=[(7, 1, 'A', 2), (7, 2, 'B', 1)]\norder revenue=900"}>{`order = {"order_id": 7, "total_minor": 900, "customer": {"id": 12},
          "items": [{"sku": "A", "qty": 2}, {"sku": "B", "qty": 1}]}
 orders = [(order["order_id"], order["total_minor"])]
 items = [(order["order_id"], line, item["sku"], item["qty"])
@@ -1422,20 +1470,47 @@ print(f"order revenue={sum(row[1] for row in orders)}")`}</WorkshopCode>
           <p>An empty array can represent a valid zero-item state if the business contract allows it: retain the order and publish no item rows. A missing field may mean an older schema version; handle it according to that version's contract. A string in place of the expected array is a type violation and should be quarantined with a reason. Do not quietly convert all three to an empty list.</p>
           <p>For images and PDFs, retain object references, checksums, extraction version and confidence alongside extracted fields. OCR text is an interpretation, not proof that the original document contained an accurate fact.</p>
         </WorkshopAnswer>
-        <p>Reference: <a href="https://docs.python.org/3/library/json.html">Python JSON parsing</a>. Follow <a href="/learn/data-engineering/data-modelling">data modeling</a> for parent/child grain and relationships.</p>
+        <h3>Practice: distinguish missing, null, empty and invalid values</h3>
+        <p>This small validation example classifies a nested address without treating null or a string as an object. The labels describe the observation; a real contract decides which states are allowed and whether to use the top-level fallback, reject or quarantine the record.</p>
+        <WorkshopCode language="python" expectedOutput={"address missing\naddress null\naddress invalid\ncity missing\ncity null\ncity empty\ncity invalid\ncity present"}>{`def city_state(record):
+    if "address" not in record:
+        return "address missing"
+    address = record["address"]
+    if address is None:
+        return "address null"
+    if not isinstance(address, dict):
+        return "address invalid"
+    if "city" not in address:
+        return "city missing"
+    city = address["city"]
+    if city is None:
+        return "city null"
+    if not isinstance(city, str):
+        return "city invalid"
+    if city == "":
+        return "city empty"
+    return "city present"
+
+samples = [{}, {"address": None}, {"address": "unknown"},
+           {"address": {}}, {"address": {"city": None}},
+           {"address": {"city": ""}}, {"address": {"city": 42}},
+           {"address": {"city": "Seattle"}}]
+for sample in samples:
+    print(city_state(sample))`}</WorkshopCode>
+        <p>References: <a href="https://docs.python.org/3/library/json.html">Python JSON parsing</a>, <a href="https://docs.python.org/3/library/csv.html">Python CSV parsing</a>, <a href="https://json-schema.org/understanding-json-schema/reference/object">JSON Schema object validation</a>, <a href="https://docs.snowflake.com/en/sql-reference/functions/get_path">Snowflake path extraction</a>, <a href="https://cloud.google.com/bigquery/docs/json-data">BigQuery JSON</a>, <a href="https://www.w3.org/TR/xml-names/">W3C XML namespaces</a>, <a href="https://docs.python.org/3/library/xml.html#xml-security">Python XML security</a>, and <a href="https://www.postgresql.org/docs/18/datatype-datetime.html">PostgreSQL date/time types</a>. Follow <a href="/learn/data-engineering/data-modelling">data modeling</a> for parent/child grain and relationships.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Every data source belongs to one of three categories: Structured (fixed schema, enforced), Semi-Structured (self-describing, flexible), or Unstructured (no schema, requires interpretation). Identifying the category immediately tells you which tools, storage systems, and transformation approaches to use.',
-        'Structured data has a rigid schema enforced externally — relational databases, CSVs with headers. It is easy to query with SQL but breaks pipelines when the schema changes. Always monitor source schema and handle changes explicitly.',
+        'Structured, semi-structured and unstructured are useful descriptions, not mutually exclusive categories for every source. Choose tools using the contract, workload and consumers.',
+        'A relational schema can enforce declared types and constraints; CSV is tabular but does not itself enforce the same contract. Monitor source schemas and handle changes explicitly.',
         'CSV looks structured but is not enforced — nothing prevents wrong column counts, wrong types, or inconsistent null representations. Always validate CSV structure before processing. Never assume vendor CSVs are well-formed.',
-        'Semi-structured data is self-describing — JSON, XML, Avro, log files. Its strength is flexibility; its risk is that the structure can change at any time without warning. Use .get() with defaults in Python, COALESCE in SQL, and always validate schema against expectations.',
+        'JSON, XML, Avro and logs use different representations and can have enforced contracts. Validate missing, null and malformed values explicitly; Python and SQL behavior varies by operation and engine.',
         'JSON arrays must be explicitly exploded (one row per array element) when relational representation is needed. Always check join cardinality before exploding — unexpected fan-out multiplies rows and corrupts aggregations.',
-        'Unstructured data (images, audio, video, free text, PDFs) has no queryable schema. Data engineers store it in object storage, extract available metadata as structured fields, and build processing pipelines that use ML models to produce structured outputs.',
-        'The correct storage for each category: structured data for analytics goes to data warehouses; semi-structured and all raw data goes to object storage (S3/ADLS); operational structured data goes to relational databases; unstructured data always goes to object storage.',
+        'Images, audio, video, free text and PDFs can have structured metadata. Search, parsers and ML are possible processing approaches; assess quality, privacy and access controls.',
+        'Storage choice depends on workload and platform capabilities. Databases, warehouses, object stores and filesystems can each support multiple data representations with different constraints.',
         'The flattening decision for nested JSON: flatten frequently-queried fields into columns, keep rarely-accessed deep nesting as JSON columns. Flatten too much and schema maintenance becomes burdensome. Flatten too little and analysts cannot query data without JSON functions.',
         'Schema change monitoring is mandatory for structured and semi-structured sources. Compare source schema against the last known schema on every pipeline run. Alert when they differ. Never let a schema change silently drop data.',
-        'Real companies handle all three data types simultaneously. Amazon has structured order tables, semi-structured product catalogue JSON, and unstructured product images — all flowing through different pipeline paths that converge in the Gold layer. A data engineer must be fluent in all three.',
+        'The Amazon, Venmo and Providence scenarios are illustrative, not verified internal architectures. DoorDash’s dated engineering article provides a sourced example of JSON validation and Parquet-based event processing.',
       ]} />
 
 

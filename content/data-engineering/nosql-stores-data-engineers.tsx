@@ -25,6 +25,7 @@ export default function NoSQLStoresModule() {
         <Para>Prerequisites: understand tables, keys, indexes, transactions, and the relational vs non-relational distinction. “NoSQL” commonly groups systems with very different models: document stores, key-value stores, wide-column stores, graph systems, and others. For data engineers, the useful question is not whether one model is fashionable; it is which read and write patterns, consistency needs, data shape, scale, and operational constraints the store is designed to serve.</Para>
         <Para>A delivery app might keep a mutable order aggregate, a short-lived session token, and a high-volume stream of status events. Those are different workloads. A relational store may still be the best system of record for a transaction, while a key-value store supports a fast lookup or a wide-column store serves a high-write event history. Choosing multiple stores adds synchronization, observability, backup, access-control, and schema-management work that must be justified.</Para>
         <Callout label="Learning objective" type="info">By the end, map an access pattern to document, key-value, or wide-column modeling; identify partition and consistency risks; and sketch an extraction path that preserves change history for analytics.</Callout>
+        <Callout label="Scope" type="info">This lesson develops document, key-value, and wide-column patterns. Graph, search, time-series, and other specialized stores are separate models; their guarantees should not be inferred from the examples here. These categories can overlap in real products—for example, a service may expose both key-value and document-style access.</Callout>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -37,12 +38,15 @@ export default function NoSQLStoresModule() {
   "customer_id": "cus-19",
   "status": "dispatched",
   "placed_at": "2026-10-12T10:14:00Z",
+  "currency": "INR",
   "items": [
     {"sku": "tea-01", "quantity": 2, "unit_price_minor": 18000},
     {"sku": "cup-04", "quantity": 1, "unit_price_minor": 25000}
   ]
 }`}</CodeBox>
-        <Para>This shape supports reading one order aggregate. An analytics pipeline may flatten each item into a fact-like row, preserve the original document for audit or reprocessing, and retain the extraction timestamp and source version. Be explicit whether a status update replaces the document, appends an event, or is available through change capture; that difference determines whether historical status is reconstructable.</Para>
+        <Para>Assuming the item prices use paise, 18,000 represents ₹180.00 and 25,000 represents ₹250.00. The currency and integer-minor-unit convention are application data contracts, not automatic NoSQL behavior; validate currency precision, rounding, and historical currency changes before aggregating amounts.</Para>
+        <Para>This shape supports reading one order aggregate. A MongoDB document write is atomic at the single-document level; a multi-document operation such as updateMany is not atomic as a whole unless an appropriate transaction is used. Multi-document transactions are supported in configured replica-set and sharded deployments, but add operational cost and should not replace a model that naturally keeps a frequently updated aggregate together. MongoDB documents also have a 16 MiB size limit, so unbounded arrays are not a safe substitute for a separately modeled event history.</Para>
+        <Para>An analytics pipeline may flatten each item into a fact-like row, preserve the original document for audit or reprocessing, and retain the extraction timestamp and source version. Be explicit whether a status update replaces the document, appends an event, or is available through change capture; that difference determines whether historical status is reconstructable. Embedding can simplify aggregate reads, while references can suit independently changing or unbounded entities; either choice creates consistency and query trade-offs that should be tested against real access patterns.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -50,6 +54,8 @@ export default function NoSQLStoresModule() {
         <SectionTitle>Optimize for a Known Key, Not Ad Hoc Analytics</SectionTitle>
         <Para>A key-value store maps a key to a value and is designed around direct lookup or update by that key. The value may be opaque to the store or have limited query features. Common uses include caching, session state, counters, feature lookups, and idempotency records. Keys need careful namespaces, expiration behavior, cardinality estimates, and lifecycle rules. A cache miss or eviction should not silently become data loss if the value is authoritative.</Para>
         <Para>Design keys from the actual lookup: &quot;session:user_id&quot;, &quot;rate-limit:client:window&quot;, or &quot;payment:payment_id:dedupe&quot;. Avoid a single shared key that becomes a hotspot and avoid storing personally sensitive information in a key that may appear in logs. A TTL is a cleanup policy, not a substitute for a retention and correctness decision.</Para>
+        <Para>For a concrete key-value example, DynamoDB supports a simple primary key or a composite partition-key/sort-key primary key. A Query is scoped to a partition-key value and can constrain the sort key; this is not an invitation to use a full-table Scan for every lookup. Design keys for the actual access patterns and distribute activity across partition-key values. In DynamoDB, TTL deletion is asynchronous: an item past its expiration timestamp can remain readable until background cleanup removes it. Filter or condition on expiration when the application must stop using an item at a precise time; do not use TTL as an immediate authorization or correctness boundary.</Para>
+        <Para>Consistency also depends on the operation: DynamoDB table and local-secondary-index reads can request strong consistency, while global-secondary-index and stream reads are eventually consistent. The default read mode is eventual. State the table/index/stream and read mode in a design rather than saying simply that “DynamoDB is strongly consistent” or “DynamoDB is eventually consistent.”</Para>
         <CodeBox>{`def cache_key(customer_id, region):
     return f"customer-profile:{region}:{customer_id}"
 
@@ -64,18 +70,33 @@ print("Use a durable source for rebuilds and replay")`}</CodeBox>
         <SectionTag text="// Part 04 — Wide-Column Stores" />
         <SectionTitle>Model Rows Around the Partition and Query You Must Serve</SectionTitle>
         <Para>Wide-column systems organize data into partitions identified by partition keys, with clustering or sort columns arranging records within a partition. This model can handle high write volume and predictable queries when keys distribute load and match read patterns. It is not the same thing as columnar file storage such as Parquet: wide-column refers to an operational data model, while columnar files optimize analytical scans over columns.</Para>
-        <Para>For example, a status history could be partitioned by a delivery region and a bounded time bucket, then sorted by event time and order identifier. A partition that is too broad can grow indefinitely; a low-cardinality key can create a hot partition; an overly granular key can make reads fan out across many partitions. Query-first modeling may lead to duplicated rows for distinct access patterns, which requires clear update and repair behavior.</Para>
+        <Para>For example, a status history could be partitioned by delivery region and a bounded time bucket, then ordered by the clustering columns required by its main query. A partition that is too broad can grow indefinitely; a low-cardinality key can create a hot partition; an overly granular key can make reads fan out across many partitions. Query-first modeling may lead to duplicated rows for distinct access patterns, which requires clear update and repair behavior.</Para>
         <CodeBox language="text">{`Conceptual table: order_status_by_region_day
 
 Partition key: (region, event_date)
-Clustering keys: (order_id, event_time)
+Clustering keys: (event_time, order_id, event_id)
 
 Query served:
   list status events for one region and one day,
-  ordered by order and event time
+  ordered by event time, with stable order/event tie-breakers
 
 Not automatically served:
   scan every region for one order across all history`}</CodeBox>
+        <Para>The words “partition key,” “sort key,” “clustering key,” and “column family” are product-specific. In Cassandra, partition-key components determine placement and clustering columns order rows within a partition. In Bigtable, the row key is the table’s primary index and rows are ordered lexicographically; column families group columns but are not Cassandra clustering columns. DynamoDB’s sort key orders items within a partition-key item collection, which is also a different API and contract. Do not copy a key design from one product to another without checking its query and distribution semantics.</Para>
+        <CodeBox language="CQL — Cassandra-style example">{`CREATE TABLE order_status_by_region_day (
+    region text,
+    event_date date,
+    order_id text,
+    event_time timestamp,
+    event_id text,
+    status text,
+    PRIMARY KEY ((region, event_date), event_time, order_id, event_id)
+) WITH CLUSTERING ORDER BY (event_time ASC, order_id ASC, event_id ASC);
+
+-- Query one modeled region/day partition with its clustering order:
+SELECT * FROM order_status_by_region_day
+WHERE region = 'south' AND event_date = '2026-10-12';`}</CodeBox>
+        <Para>This CQL example is one possible Cassandra schema, not portable “wide-column SQL.” It assumes event_id is a stable unique tie-breaker within the partition; otherwise, two events with the same order and event time could collide on the primary key. It makes one region-day the partition key, so estimate the largest and busiest partition, not just the average. If the partition is too large or hot, a bounded bucket can spread writes—but queries must then read the required buckets and merge their results. Bigtable and DynamoDB need different key schemas and query code for equivalent goals.</Para>
         <Callout label="Design the key from queries" type="tip">Write the critical query first, then identify the partition boundary and ordering it needs. Validate that the key spreads writes, keeps partition growth bounded, and supports retention and backfill without a full-table scan.</Callout>
       </section>
 
@@ -89,6 +110,27 @@ Not automatically served:
           ['Relational database', 'Relationships, constraints, joins, and transactional workflows.', 'Scale and workload trade-offs still exist; normalize where integrity matters.'],
         ]} />
         <Para>Consistency is not a single “strong vs eventual” property across all systems or operations. Read consistency, write acknowledgement, replication behavior, and transaction scope may differ. Ask what a caller can observe after an acknowledged write, what failures can lose or duplicate work, and whether a cross-record invariant is enforced by the database or by application code.</Para>
+        <Para>These product examples make the scope concrete; they are not interchangeable guarantees for every NoSQL product or deployment:</Para>
+        <CodeBox language="Product-specific behavior to verify">{`MongoDB
+  A single-document write is atomic. Multi-document transactions are available,
+  but operation-wide behavior depends on transaction and read/write concern settings.
+
+Amazon DynamoDB
+  Table and local-secondary-index reads can request strong consistency.
+  Global-secondary-index and stream reads are eventually consistent.
+  Transaction APIs can group supported item operations as an all-or-nothing unit.
+
+Apache Cassandra
+  Read/write consistency levels specify response or acknowledgement requirements
+  across replicas; exact semantics vary by level. Conditional lightweight
+  transactions use Paxos for linearizable compare-and-set behavior; do not treat
+  ordinary writes as multi-row SQL transactions.
+
+Google Cloud Bigtable
+  A single-cluster instance provides strong consistency. Replicated instances
+  are eventually consistent across clusters; routing/app-profile choices affect
+  read-your-writes behavior and whether single-row transactions are available.`}</CodeBox>
+        <Para>For any candidate, write down the invariant, the exact API/consistency mode, the failure cases, and the transaction boundary. “The database supports transactions” does not prove that a transaction spans the application’s full workflow, source and sink, or multiple services.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -102,6 +144,25 @@ Not automatically served:
           <li>Wide-column store: export by partition ranges and monitor hot partitions and source impact.</li>
           <li>All models: test delete propagation, replay, schema changes, credentials, and retention.</li>
         </ul>
+        <Para>A reliable bootstrap needs a defined boundary between the initial snapshot and subsequent changes. Use the source’s supported export/change-capture mechanism to establish that boundary; if the source cannot provide one atomic handoff, use an overlap/backfill strategy with deterministic event keys, idempotent application, and reconciliation. Persist a source cursor only with the corresponding durable sink progress. Retrying an extraction is normal; a stale checkpoint, expired source history, or non-idempotent sink can create gaps or duplicates.</Para>
+        <CodeBox language="Source-specific extraction constraints">{`MongoDB change streams
+  Persist resume tokens and resume with the same pipeline/options. The oplog
+  must still contain the history needed by the token. Pre/post images require
+  configuration and retention; do not assume every event carries a full image.
+
+Amazon DynamoDB
+  Export to S3 requires point-in-time recovery (PITR) and supports full and
+  incremental exports from the PITR window. The process is asynchronous;
+  exports do not consume read capacity units. DynamoDB Streams retains records
+  up to 24 hours, so a delayed consumer must monitor lag and have a rebootstrap
+  plan; stream reads are eventually consistent.
+
+Apache Cassandra CDC
+  CDC is based on commit-log segments and requires an actively managed consumer.
+  The configured CDC disk limit is a production guardrail: when CDC space is
+  exhausted, writes to CDC-enabled tables can be rejected until space is freed.
+  Monitor consumer progress, disk headroom, and recovery before enabling it.`}</CodeBox>
+        <Para>These are examples of different operational contracts, not a universal CDC API. Preserve raw changes with source position and ingestion time, represent deletes explicitly (for example, a tombstone/event type), and keep schema versions or parsing rules so replay remains possible. Reconcile source/export counts and high-water marks; if required source history expires, document how a fresh snapshot will restore completeness.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
@@ -118,18 +179,64 @@ for name, store in choices.items():
     print(f"{name}={store}")
 print("export_risk=source_scan_and_delete_capture")`}</WorkshopCode>
           <WorkshopAnswer><Para>Document is a natural fit for a bounded order aggregate, key-value for exact session access with a deliberate TTL, and wide-column for an append-heavy region-day history query if partition sizing and ordering are validated. A nightly scan can burden production and may not capture deletes consistently. Ask for a snapshot/change-capture strategy, bounded extraction ranges, a source-lag limit, and reconciliation before promising analytics freshness.</Para></WorkshopAnswer>
+          <Para>Follow-up: a Cassandra-style status table receives an assumed 72 million events per day across 12 regions. Estimate the average events per region-hour if each region-day is divided into 24 hour buckets. This is a sizing exercise, not a safe partition-size threshold; distributions and row sizes still need measurement.</Para>
+          <WorkshopCode language="python" expectedOutput={'average_events_per_region_hour=250000'}>{`daily_events = 72_000_000
+region_count = 12
+hour_buckets_per_day = 24
+
+average = daily_events // region_count // hour_buckets_per_day
+print(f"average_events_per_region_hour={average}")`}</WorkshopCode>
+          <WorkshopAnswer><Para>The arithmetic gives 250,000 events per region-hour on average. Check skewed regions, peak write rates, row size, retention, compaction/maintenance, and how many buckets each query must read. Do not turn this average into a vendor limit; use the selected database’s current partition and throughput guidance and validate with representative data.</Para></WorkshopAnswer>
         </DEWorkshop>
         <Para>Practice: sketch keys and queries for a product catalog; identify a hot-key risk; decide how to represent deletes in an analytics feed; compare a full snapshot with CDC; and propose a source-load guardrail that pauses ingestion when application latency rises.</Para>
       </section>
 
       <section style={{ marginBottom: 48 }}>
-        <SectionTag text="// Part 08 — Key Takeaways" />
+        <SectionTag text="// Part 08 — Official References" />
+        <SectionTitle>Primary Documentation for Product-Specific Behavior</SectionTitle>
+        <Para>These sources document the provider-specific examples in this lesson. Recheck the current product version, service configuration, and API before adopting a guarantee or limit in production.</Para>
+        <ul style={{ paddingLeft: 22, color: 'var(--text)', lineHeight: 1.9 }}>
+          <li>
+            MongoDB:
+            {' '}<a href="https://www.mongodb.com/docs/manual/data-modeling/embedding/">embedding and references</a>,
+            {' '}<a href="https://www.mongodb.com/docs/manual/core/write-operations-atomicity/">write atomicity</a>,
+            {' '}<a href="https://www.mongodb.com/docs/manual/core/transactions/">transactions</a>,
+            {' '}and <a href="https://www.mongodb.com/docs/manual/changestreams/">change streams</a>.
+          </li>
+          <li>
+            Amazon DynamoDB:
+            {' '}<a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html">partition-key design</a>,
+            {' '}<a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html">read consistency</a>,
+            {' '}<a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html">TTL</a>,
+            {' '}<a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html">DynamoDB Streams</a>,
+            {' '}<a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/S3DataExport.HowItWorks.html">S3 export</a>,
+            {' '}and <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transactions.html">transactions</a>.
+          </li>
+          <li>
+            Apache Cassandra:
+            {' '}<a href="https://cassandra.apache.org/doc/latest/cassandra/developing/data-modeling/intro.html">data modeling</a>,
+            {' '}<a href="https://cassandra.apache.org/doc/latest/cassandra/architecture/guarantees.html">consistency and guarantees</a>,
+            {' '}and <a href="https://cassandra.apache.org/doc/latest/cassandra/managing/operating/cdc.html">change data capture</a>.
+          </li>
+          <li>
+            Google Cloud Bigtable:
+            {' '}<a href="https://docs.cloud.google.com/bigtable/docs/schema-design">schema and row-key design</a>
+            {' '}and <a href="https://docs.cloud.google.com/bigtable/docs/replication-overview">replication and consistency</a>.
+          </li>
+        </ul>
+      </section>
+
+      <section style={{ marginBottom: 48 }}>
+        <SectionTag text="// Part 09 — Key Takeaways" />
         <KeyTakeaways items={[
-          'NoSQL is a set of distinct models; pick from access patterns and correctness requirements.',
-          'Document stores suit aggregate reads, key-value stores exact-key access, and wide-column systems partitioned query patterns.',
+          'NoSQL is a family of overlapping models, not one database design. Choose from access patterns, data ownership, correctness, and operating constraints.',
+          'Document stores can suit bounded aggregates; key-value stores suit exact-key access; wide-column systems suit queries designed around their partition and row-ordering model.',
           'Wide-column operational tables are not the same as columnar analytical files.',
-          'Keys, partition boundaries, TTLs, indexes, and consistency guarantees are production design choices.',
-          'Analytics extraction must account for source load, snapshots, updates, deletes, replay, and schema drift.',
+          'Vendor terminology is not portable: Cassandra clustering columns, DynamoDB sort keys, and Bigtable row keys/column families have different semantics.',
+          'Keys, partition boundaries, TTLs, indexes, and consistency guarantees are production design choices. A TTL may be asynchronous and should not stand in for a precise correctness boundary.',
+          'Transaction and read consistency scope is product-, operation-, and configuration-specific; test the exact invariant and failure behavior.',
+          'Analytics extraction must account for source load, snapshot/CDC handoff, resume position, updates, deletes, replay, retention, and schema drift.',
+          'MongoDB change-stream resumption depends on retained source history; DynamoDB Streams has a bounded retention window; Cassandra CDC requires disk and consumer operations.',
           'Every additional serving store creates synchronization and operational ownership work.',
         ]} />
         <Para>Next, use these storage choices alongside facts, dimensions, and grain to shape an analytical model.</Para>

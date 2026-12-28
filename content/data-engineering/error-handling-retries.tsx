@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'Error Handling, Retries, and Dead Letter Queues — Data Engineering | Chaduvuko',
   description:
-    'Classifying transient vs permanent errors, exponential backoff with jitter, circuit breakers, dead letter queue design, alerting strategy, and building pipelines that recover automatically from the failures that actually happen.',
+    'Classify failures by operation and context, budget retries against deadlines, protect downstream services, quarantine recoverable records, and make partial outcomes visible.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -172,7 +172,7 @@ export default function ErrorHandlingRetriesModule() {
   return (
     <LearnLayout
       title="Error Handling, Retries, and Dead Letter Queues"
-      description="Classifying errors, exponential backoff with jitter, circuit breakers, DLQ design, and building pipelines that recover automatically."
+      description="Context-aware error classification, bounded retries, circuit breakers, DLQ recovery, and visible pipeline outcomes."
       section="Data Engineering — Lesson 30"
       readTime="70 min"
     >
@@ -194,9 +194,11 @@ export default function ErrorHandlingRetriesModule() {
         <Para>
           The difference between a pipeline that handles these gracefully and one
           that pages you at 3 AM is a well-designed error handling strategy. This
-          module builds every layer of it — classification, retries, circuit
-          breakers, dead letter queues, and alerting — around one running
-          example: FreshCart&rsquo;s payments ingestion pipeline.
+          module builds each layer — classification, retries, circuit breakers,
+          dead letter queues, and alerting — around FreshCart&rsquo;s fictional
+          payments-ingestion scenario. Example thresholds and vendor behavior are
+          illustrative; production policy must reflect the dataset contract,
+          service guarantees, and delivery deadline.
         </Para>
 
         <HighlightBox>
@@ -208,11 +210,11 @@ export default function ErrorHandlingRetriesModule() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 12 }}>
             {[
-              { level: '1', name: 'Row-level errors', color: '#facc15', desc: 'Invalid data in individual rows — validate, reject to DLQ, continue processing the rest of the batch.' },
-              { level: '2', name: 'Transient errors', color: '#f97316', desc: 'Temporary infrastructure failures — network timeout, 503, rate limit. Retry with backoff.' },
-              { level: '3', name: 'Permanent errors', color: '#ff4757', desc: 'Structural problems — bad credentials, schema mismatch, wrong endpoint. Do NOT retry. Alert immediately.' },
-              { level: '4', name: 'Batch-level errors', color: '#7b61ff', desc: 'An entire batch fails validation — quarantine the batch, run rest of pipeline without it.' },
-              { level: '5', name: 'Pipeline-level errors', color: '#00e676', desc: 'The whole pipeline cannot proceed — checkpoint what was completed, alert, allow human intervention.' },
+              { level: '1', name: 'Record validation', color: '#facc15', desc: 'A record violates a documented row contract — quarantine it only when the source position and dataset completeness are tracked.' },
+              { level: '2', name: 'Transient dependency failure', color: '#f97316', desc: 'A plausibly temporary network, throttling, or service failure — retry only a safe operation within a time and attempt budget.' },
+              { level: '3', name: 'Configuration or contract failure', color: '#ff4757', desc: 'Credentials, permissions, endpoint, or incompatible schema — stop the affected work and surface an actionable failure.' },
+              { level: '4', name: 'Batch or cohort quality gate', color: '#7b61ff', desc: 'A batch or critical cohort violates its acceptance rule — block publication or explicitly mark the dataset incomplete.' },
+              { level: '5', name: 'Pipeline and deadline failure', color: '#00e676', desc: 'The run cannot meet its delivery contract — retain a safe recovery point, expose partial effects, alert, and reconcile.' },
             ].map((item) => (
               <div key={item.level} style={{
                 background: 'var(--bg2)', border: `1px solid ${item.color}30`,
@@ -240,12 +242,24 @@ export default function ErrorHandlingRetriesModule() {
 
         <Para>
           The single most important decision in error handling is whether to retry.
-          Retrying a transient error recovers the pipeline automatically. Retrying
-          a permanent error wastes time, consumes resources, and delays the alert
-          that would trigger human intervention.
+          Retrying a transient error can recover a pipeline, but it is safe only
+          when the operation is repeatable and the retry fits the delivery
+          deadline. Retrying a permanent error wastes resources and delays the
+          alert that would trigger human intervention. A timeout after sending a
+          write is ambiguous: the remote system may have committed it even though
+          the caller never received the response.
         </Para>
 
         <SubSubTitle>The error taxonomy for data pipelines</SubSubTitle>
+
+        <Para>
+          These are handling scopes, not labels that can be assigned from an
+          exception name or HTTP status alone. A 404 may mean an optional lookup
+          has no result, or it may expose a broken identifier; a 500 may be
+          transient, or it may be a repeatable application defect. Use the
+          endpoint contract, database SQLSTATE, operation semantics, affected
+          cohort, and remaining run budget together.
+        </Para>
 
         <CompareTable
           headers={[
@@ -256,16 +270,16 @@ export default function ErrorHandlingRetriesModule() {
           ]}
           keys={['type', 'examples', 'retry', 'action']}
           rows={[
-            { type: 'Network timeout', examples: 'requests.Timeout, psycopg2.OperationalError, ConnectionResetError', retry: '✓ Yes — fixed interval or backoff', action: 'Retry up to N times. Alert if all retries exhausted.' },
-            { type: 'Rate limit (429)', examples: 'HTTP 429 Too Many Requests', retry: '✓ Yes — after Retry-After delay', action: 'Read Retry-After header. Wait exact amount. Then retry.' },
-            { type: 'Server error (5xx)', examples: 'HTTP 500, 502, 503, 504', retry: '✓ Yes — with exponential backoff', action: 'Backoff: 2s, 4s, 8s, 16s, 32s. Alert if 3+ consecutive 5xx.' },
-            { type: 'Database lock/deadlock', examples: 'psycopg2.errors.DeadlockDetected', retry: '✓ Yes — immediately or short delay', action: 'Retry the transaction immediately (deadlocks resolve on retry).' },
-            { type: 'Auth failure (401)', examples: 'HTTP 401 Unauthorized', retry: '✗ No — credentials are wrong', action: 'Alert immediately. Do not retry — credentials will not fix themselves.' },
-            { type: 'Forbidden (403)', examples: 'HTTP 403 Forbidden', retry: '✗ No — permissions issue', action: 'Alert immediately. Investigate permissions.' },
-            { type: 'Not found (404)', examples: 'HTTP 404 Not Found', retry: '✗ No — resource does not exist', action: 'Log warning. Skip this record. The resource was deleted.' },
-            { type: 'Schema mismatch', examples: 'Column "order_amount" does not exist, unexpected type', retry: '✗ No — structural issue', action: 'Alert immediately. Pipeline cannot proceed without schema fix.' },
-            { type: 'Data validation failure', examples: 'NULL in required field, negative amount', retry: '✗ No — data is genuinely invalid', action: 'Write row to DLQ. Continue with rest of batch. Alert if DLQ rate high.' },
-            { type: 'OOM / memory error', examples: 'MemoryError, Container OOMKilled', retry: '⚡ Maybe — with smaller batch size', action: 'Reduce batch size. If still OOM: alert — resource issue.' },
+            { type: 'Transport timeout or disconnect', examples: 'requests.Timeout, ConnectionResetError, a classified DB connection failure', retry: 'Candidate only — operation must be safe to repeat', action: 'Set connect/read timeouts. A write with an unknown outcome needs an idempotency key or reconciliation before replay.' },
+            { type: 'Rate limit (429)', examples: 'HTTP 429 Too Many Requests', retry: 'Usually — within the remaining deadline', action: 'Parse Retry-After as delay-seconds or HTTP-date when present. Do not retry earlier than requested; fail visibly if the wait exceeds the budget.' },
+            { type: 'Selected HTTP failures', examples: 'HTTP 408, 500, 502, 503, 504', retry: 'Candidate only — endpoint and request semantics decide', action: 'Use capped backoff with jitter for eligible operations. Do not treat every 5xx as transient or every 4xx as permanent.' },
+            { type: 'Database serialization/deadlock', examples: 'SQLSTATE 40001 or 40P01', retry: 'Yes — bounded, with jitter', action: 'Roll back and retry the entire transaction from its beginning; do not retry only the statement that raised the error.' },
+            { type: 'Authentication or permission failure', examples: 'HTTP 401/403, invalid credentials, denied database role', retry: 'Normally no', action: 'Use only a documented token-refresh flow where applicable; otherwise fail the affected work and alert with a safe diagnostic.' },
+            { type: 'Not found (404)', examples: 'HTTP 404 Not Found', retry: 'Usually no; meaning is endpoint-specific', action: 'Treat absence as normal only when the contract says so. Otherwise fail or quarantine the specific reference according to the data contract; do not silently skip it.' },
+            { type: 'Other client response', examples: 'HTTP 400, 409, 422, 429, 501', retry: 'Status- and contract-specific', action: 'Inspect the endpoint contract. A 409 may require reconciliation, 422 may be row-specific or request-wide, and 501 is not a generic transient response.' },
+            { type: 'Schema or configuration failure', examples: 'Missing required column, incompatible schema, wrong endpoint', retry: 'No, until corrected', action: 'Stop dependent publication and alert. Replaying the same input against the same incompatible contract will not fix it.' },
+            { type: 'Explicit row validation failure', examples: 'A documented required field is absent or violates a domain constraint', retry: 'No, unless source correction is expected', action: 'Write the original record and safe diagnostics to a governed DLQ, retain source position, and apply the dataset acceptance gate.' },
+            { type: 'Memory or worker termination', examples: 'MemoryError, container OOMKilled', retry: 'Not blindly in the same process', action: 'Preserve a safe checkpoint, inspect batch size and resource limits, then resume with a bounded workload; do not mark the incomplete batch successful.' },
           ]}
         />
 
@@ -274,70 +288,84 @@ export default function ErrorHandlingRetriesModule() {
         <CodeBox label="errors.py — classify_error() routes every exception to a handling strategy">{`import requests
 import psycopg2
 
+class RowValidationError(Exception):
+    """A record violates a documented, row-level data contract."""
+
+
+class TransientDependencyError(Exception):
+    """An adapter has identified a plausibly transient dependency failure."""
+
+
 class ErrorClassification:
-    RETRY_IMMEDIATELY = 'retry_immediately'   # retry at once (deadlock)
-    RETRY_BACKOFF     = 'retry_backoff'       # retry after exponential backoff
-    RETRY_AFTER_DELAY = 'retry_after_delay'   # retry after specific delay (rate limit)
-    PERMANENT_FAILURE = 'permanent_failure'   # do not retry, alert
-    ROW_LEVEL_FAILURE = 'row_level_failure'   # reject row to DLQ, continue
+    RETRY_TRANSACTION = 'retry_transaction'
+    RETRY_BACKOFF = 'retry_backoff'
+    HONOR_RETRY_AFTER = 'honor_retry_after'
+    CONTEXT_REQUIRED = 'context_required'
+    PERMANENT_FAILURE = 'permanent_failure'
+    ROW_LEVEL_FAILURE = 'row_level_failure'
 
 
 def classify_error(exc: Exception, response=None) -> tuple[str, str]:
-    """Classify an exception into a handling category. Returns (classification, reason)."""
+    """Return a handling candidate; the caller still checks safety and budget."""
+    if response is None and isinstance(exc, requests.HTTPError):
+        response = exc.response
+
+    if isinstance(exc, RowValidationError):
+        return ErrorClassification.ROW_LEVEL_FAILURE, 'Explicit row-contract violation'
 
     if response is not None:
         status = response.status_code
         if status == 429:
-            retry_after = response.headers.get('Retry-After', '60')
-            return ErrorClassification.RETRY_AFTER_DELAY, f'Rate limited — Retry-After: {retry_after}s'
-        if status in (500, 502, 503, 504):
-            return ErrorClassification.RETRY_BACKOFF, f'Server error {status} — transient'
+            return ErrorClassification.HONOR_RETRY_AFTER, 'Rate limited; parse Retry-After if supplied'
+        if status in (408, 425, 500, 502, 503, 504):
+            return ErrorClassification.RETRY_BACKOFF, f'Potentially transient HTTP {status}; verify operation safety'
         if status == 401:
-            return ErrorClassification.PERMANENT_FAILURE, 'Authentication failed (401) — check credentials'
+            return ErrorClassification.PERMANENT_FAILURE, 'Authentication failed (401); refresh only by documented policy'
         if status == 403:
-            return ErrorClassification.PERMANENT_FAILURE, 'Forbidden (403) — check permissions'
+            return ErrorClassification.PERMANENT_FAILURE, 'Forbidden (403); check authorization and policy'
         if status == 404:
-            return ErrorClassification.ROW_LEVEL_FAILURE, 'Resource not found (404) — skip this record'
+            return ErrorClassification.CONTEXT_REQUIRED, 'Not found (404); caller must apply endpoint/domain semantics'
         if 400 <= status < 500:
-            return ErrorClassification.PERMANENT_FAILURE, f'Client error {status} — fix request before retrying'
+            return ErrorClassification.CONTEXT_REQUIRED, f'HTTP {status}; inspect endpoint contract before recovery'
+        if status >= 500:
+            return ErrorClassification.PERMANENT_FAILURE, f'HTTP {status} is not in the configured transient-status set'
+
+    if isinstance(exc, psycopg2.Error):
+        sqlstate = exc.pgcode
+        if sqlstate in ('40001', '40P01'):
+            return ErrorClassification.RETRY_TRANSACTION, f'Retry the full transaction for SQLSTATE {sqlstate}'
+        if sqlstate and sqlstate.startswith('08'):
+            return ErrorClassification.RETRY_BACKOFF, 'Database connection exception; retry only an idempotent/reconciled operation'
+        return ErrorClassification.PERMANENT_FAILURE, f'Database error with SQLSTATE {sqlstate or "unavailable"}'
+
+    if isinstance(exc, TransientDependencyError):
+        return ErrorClassification.RETRY_BACKOFF, 'Dependency adapter classified a transient failure'
 
     if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
-        return ErrorClassification.RETRY_BACKOFF, f'Network error: {type(exc).__name__}'
+        return ErrorClassification.RETRY_BACKOFF, f'Potential transport failure: {type(exc).__name__}; writes may have an ambiguous outcome'
 
-    if isinstance(exc, psycopg2.errors.DeadlockDetected):
-        return ErrorClassification.RETRY_IMMEDIATELY, 'Deadlock detected — retry transaction'
-    if isinstance(exc, psycopg2.OperationalError):
-        msg = str(exc).lower()
-        if 'connection' in msg or 'timeout' in msg:
-            return ErrorClassification.RETRY_BACKOFF, f'DB connection error: {exc}'
-        return ErrorClassification.PERMANENT_FAILURE, f'DB operational error: {exc}'
-
-    if isinstance(exc, (ValueError, TypeError, KeyError)):
-        return ErrorClassification.ROW_LEVEL_FAILURE, f'Data error: {type(exc).__name__}: {exc}'
-
-    if isinstance(exc, (AttributeError, ImportError, SyntaxError)):
-        return ErrorClassification.PERMANENT_FAILURE, f'Code error (not data): {type(exc).__name__}: {exc}'
+    if isinstance(exc, (AttributeError, ImportError, SyntaxError, TypeError, KeyError, ValueError)):
+        return ErrorClassification.PERMANENT_FAILURE, f'Code/configuration failure: {type(exc).__name__}'
 
     if isinstance(exc, MemoryError):
-        return ErrorClassification.PERMANENT_FAILURE, 'Out of memory — reduce batch size'
+        return ErrorClassification.PERMANENT_FAILURE, 'Memory exhausted; stop and recover from a safe checkpoint'
 
-    # Unknown errors — fail safe, treat as permanent until proven transient
-    return ErrorClassification.PERMANENT_FAILURE, f'Unknown error: {type(exc).__name__}: {exc}'`}</CodeBox>
+    return ErrorClassification.PERMANENT_FAILURE, f'Unclassified failure: {type(exc).__name__}; do not guess from its message'`}</CodeBox>
 
         <Output>{`>>> classify_error(requests.Timeout())
-('retry_backoff', 'Network error: Timeout')
+('retry_backoff', 'Potential transport failure: Timeout; writes may have an ambiguous outcome')
 
->>> classify_error(ValueError('negative_order_amount: -50.0'))
-('row_level_failure', 'Data error: ValueError: negative_order_amount: -50.0')
+>>> classify_error(RowValidationError('negative amount'))
+('row_level_failure', 'Explicit row-contract violation')
 
 >>> classify_error(None, response=<Response [401]>)
-('permanent_failure', 'Authentication failed (401) — check credentials')`}</Output>
+('permanent_failure', 'Authentication failed (401); refresh only by documented policy')`}</Output>
 
         <TryThis>
-          Add one more branch to <code>classify_error</code> for{' '}
-          <code>json.JSONDecodeError</code> — is a response that fails to parse as
-          JSON a row-level failure, a transient error, or a permanent one? Justify
-          your answer before checking the Error Library at the end of this lesson.
+          Add a branch for <code>json.JSONDecodeError</code>. Decide whether the
+          response is malformed for the whole endpoint contract or only for one
+          documented record, and explain why the classifier must not route every
+          parse error to the row DLQ.
         </TryThis>
       </section>
 
@@ -357,164 +385,294 @@ def classify_error(exc: Exception, response=None) -> tuple[str, str]:
           don&rsquo;t all retry at the same moment.
         </Para>
 
-        <SubSubTitle>A reusable retry decorator</SubSubTitle>
+        <SubSubTitle>A reusable retry decorator with an attempt and time budget</SubSubTitle>
 
-        <CodeBox label="retry.py — exponential backoff with full jitter">{`import functools, logging, random, time
+        <Para>
+          <code>max_attempts</code> includes the initial call: five attempts means
+          one initial call and at most four retries. The deadline below bounds
+          time spent waiting between attempts; each remote call still needs its
+          own connect/read timeout so one blocked call cannot overrun the run
+          budget. Unknown exceptions are not retried by default.
+        </Para>
+
+        <CodeBox label="retry.py — bounded exponential backoff with full jitter">{`import functools, logging, random, time
 from typing import Callable, Type
+
+from errors import TransientDependencyError
 
 log = logging.getLogger(__name__)
 
+
+class RetryBudgetExceeded(RuntimeError):
+    pass
+
+
+class RetryAfterError(TransientDependencyError):
+    def __init__(self, delay_s: float):
+        if delay_s < 0:
+            raise ValueError('Retry-After delay must be non-negative')
+        self.delay_s = delay_s
+        super().__init__('Server supplied Retry-After')
+
+
 def retry_with_backoff(
-    max_attempts: int = 5, base_delay_s: float = 1.0, max_delay_s: float = 60.0,
-    jitter_factor: float = 0.25,
-    retryable_exceptions: tuple[Type[Exception], ...] = (Exception,),
-    non_retryable_exceptions: tuple[Type[Exception], ...] = (),
+    max_attempts: int = 5,
+    base_delay_s: float = 1.0,
+    max_delay_s: float = 60.0,
+    deadline_s: float = 120.0,
+    retryable_exceptions: tuple[Type[Exception], ...] = (TransientDependencyError,),
 ) -> Callable:
-    """delay = min(base_delay * 2^attempt, max_delay) * (1 ± jitter_factor)"""
+    """Retry only selected failures; full jitter samples [0, capped exponential delay]."""
+    if max_attempts < 1:
+        raise ValueError('max_attempts must be at least 1')
+    if base_delay_s < 0 or max_delay_s < 0 or deadline_s <= 0:
+        raise ValueError('delays must be non-negative and deadline_s must be positive')
+    if base_delay_s > max_delay_s:
+        raise ValueError('base_delay_s cannot exceed max_delay_s')
+
     def decorator(func: Callable) -> Callable:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
+            deadline = time.monotonic() + deadline_s
             for attempt in range(1, max_attempts + 1):
+                if time.monotonic() >= deadline:
+                    raise RetryBudgetExceeded(f'{func.__name__} exhausted its retry deadline')
                 try:
                     return func(*args, **kwargs)
-                except non_retryable_exceptions as exc:
-                    log.error('Non-retryable error in %s (attempt %d/%d): %s',
-                              func.__name__, attempt, max_attempts, str(exc))
-                    raise
                 except retryable_exceptions as exc:
                     if attempt == max_attempts:
-                        log.error('All %d attempts exhausted for %s: %s',
-                                  max_attempts, func.__name__, str(exc))
+                        log.error('All %d attempts exhausted for %s', max_attempts, func.__name__)
                         raise
-                    raw_delay = min(base_delay_s * (2 ** (attempt - 1)), max_delay_s)
-                    delay = max(0, raw_delay + raw_delay * jitter_factor * (2 * random.random() - 1))
-                    log.warning('%s failed (attempt %d/%d): %s. Retrying in %.2fs',
-                                func.__name__, attempt, max_attempts, str(exc), delay)
-                    time.sleep(delay)
+
+                    remaining_s = deadline - time.monotonic()
+                    if remaining_s <= 0:
+                        raise RetryBudgetExceeded(f'{func.__name__} exhausted its retry deadline') from exc
+
+                    cap_s = min(base_delay_s * (2 ** (attempt - 1)), max_delay_s)
+                    delay_s = exc.delay_s if isinstance(exc, RetryAfterError) else random.uniform(0, cap_s)
+                    if delay_s >= remaining_s:
+                        raise RetryBudgetExceeded(
+                            f'Retry wait {delay_s:.2f}s exceeds {func.__name__} remaining budget {remaining_s:.2f}s'
+                        ) from exc
+                    log.warning('%s failed (attempt %d/%d); retrying in %.2fs',
+                                func.__name__, attempt, max_attempts, delay_s)
+                    time.sleep(delay_s)
         return wrapper
     return decorator`}</CodeBox>
 
-        <CodeBox label="Applying the decorator to an API call and a database write">{`@retry_with_backoff(
-    max_attempts=5, base_delay_s=2.0,
-    retryable_exceptions=(requests.Timeout, requests.ConnectionError, RateLimitError),
-    non_retryable_exceptions=(AuthenticationError, SchemaError),
+        <CodeBox label="Applying retries to an idempotent API read and a whole database transaction">{`from contextlib import closing
+from typing import Optional
+from psycopg2.extras import execute_values
+from requests.auth import HTTPBasicAuth
+
+@retry_with_backoff(
+    max_attempts=5,
+    base_delay_s=2.0,
+    max_delay_s=30.0,
+    deadline_s=90.0,
+    retryable_exceptions=(requests.Timeout, requests.ConnectionError,
+                          TransientDependencyError, RetryAfterError),
 )
-def fetch_payments(from_ts: int, to_ts: int) -> dict:
-    response = requests.get('https://api.stripe.com/v1/payments',
-                             params={'from': from_ts, 'to': to_ts},
-                             auth=HTTPBasicAuth(KEY_ID, KEY_SECRET), timeout=30)
+def fetch_charge_page(created_gte: int, created_lte: int, starting_after: Optional[str] = None) -> dict:
+    params = {'created[gte]': created_gte, 'created[lte]': created_lte, 'limit': 100}
+    if starting_after:
+        params['starting_after'] = starting_after
+    response = requests.get(
+        'https://api.stripe.com/v1/charges',
+        params=params,
+        auth=HTTPBasicAuth(STRIPE_SECRET_KEY, ''),
+        timeout=(5, 20),
+    )
     if response.status_code == 429:
-        wait = float(response.headers.get('Retry-After', 60))
-        raise RateLimitError(f'Rate limited — wait {wait}s')
+        delay_s = parse_retry_after(response.headers.get('Retry-After'))
+        if delay_s is None:
+            raise TransientDependencyError('Rate limited without Retry-After')
+        raise RetryAfterError(delay_s)
+    if response.status_code in (408, 500, 502, 503, 504):
+        raise TransientDependencyError(f'Potentially transient HTTP {response.status_code}')
     response.raise_for_status()
     return response.json()
 
-@retry_with_backoff(max_attempts=3, base_delay_s=0.5,
-    retryable_exceptions=(psycopg2.errors.DeadlockDetected, psycopg2.OperationalError))
-def write_batch_to_db(rows: list[dict], conn) -> int:
-    with conn:
-        psycopg2.extras.execute_values(cur, UPSERT_SQL, rows)
+
+@retry_with_backoff(
+    max_attempts=4,
+    base_delay_s=0.5,
+    max_delay_s=5.0,
+    deadline_s=20.0,
+    retryable_exceptions=(psycopg2.errors.SerializationFailure,
+                          psycopg2.errors.DeadlockDetected),
+)
+def write_batch_to_db(rows: list[dict], connection_factory) -> int:
+    # A fresh connection and full transaction are created for every attempt.
+    with closing(connection_factory()) as conn:
+        with conn:
+            with conn.cursor() as cur:
+                execute_values(cur, UPSERT_SQL, rows)
     return len(rows)`}</CodeBox>
 
         <Para>
-          <code>RateLimitError</code> has to be listed in <code>retryable_exceptions</code>{' '}
-          here — otherwise it matches neither tuple in the decorator&rsquo;s
-          try/except and propagates straight out on the very first 429, before
-          any retry logic runs at all. But once it&rsquo;s caught, the decorator
-          retries it the same generic way it retries a <code>Timeout</code>:
-          exponential backoff computed from the attempt number, with no
-          awareness of the exact Retry-After value the response sent. That&rsquo;s
-          fine when Retry-After is short, but it can retry too early against a
-          server that asked for a longer wait. The next section&rsquo;s pattern
-          reads Retry-After directly and sleeps that exact duration instead of
-          guessing with backoff — use it whenever precise rate-limit
-          compliance matters more than reusing this generic decorator.
+          The API example uses a read request with a stable time range and
+          pagination cursor. A write request is not automatically safe to replay:
+          use a server-supported idempotency key or read-after-timeout
+          reconciliation. The database example retries the entire transaction
+          for PostgreSQL serialization failures and deadlocks; its upsert key
+          must make replay safe. Do not include every <code>OperationalError</code>{' '}
+          in the retry tuple: authentication, configuration, and ambiguous commit
+          outcomes need distinct handling. For example, Stripe documents that
+          API v1 idempotency keys are retained for at least 24 hours and may be
+          pruned after that; a long-delayed replay still needs reconciliation.
         </Para>
 
-        <Output>{`WARNING fetch_payments failed (attempt 1/5): Timeout. Retrying in 2.14s
-WARNING fetch_payments failed (attempt 2/5): Timeout. Retrying in 3.87s
-INFO    fetch_payments succeeded on attempt 3`}</Output>
+        <Output>{`WARNING fetch_charge_page failed (attempt 1/5); retrying in 1.14s
+WARNING fetch_charge_page failed (attempt 2/5); retrying in 3.87s
+INFO    fetch_charge_page succeeded on attempt 3`}</Output>
 
         <SubSubTitle>Rate limit handling — the Retry-After pattern</SubSubTitle>
 
-        <CodeBox label="rate_limit.py — reading Retry-After correctly">{`from datetime import datetime, timezone
+        <Para>
+          RFC 9110 defines <code>Retry-After</code> as either delay-seconds or an
+          HTTP-date. Treat a missing header as a separate policy case. Reject a
+          malformed value visibly instead of silently substituting a short wait;
+          if the valid requested delay exceeds the run budget, defer or fail the
+          run rather than retrying early.
+        </Para>
+
+        <CodeBox label="rate_limit.py — parse both Retry-After forms and reject invalid values">{`import re
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from typing import Optional, Union
 
-def handle_rate_limit_response(response) -> float:
-    """Retry-After can be an integer ("60") or an HTTP date string."""
-    retry_after = response.headers.get('Retry-After')
-    if not retry_after:
-        return 30.0   # no header — conservative default
+class InvalidRetryAfter(ValueError):
+    pass
+
+
+def parse_retry_after(value: Optional[str]) -> Optional[Union[float, int]]:
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    if re.fullmatch(r'[0-9]+', value):
+        return int(value)
     try:
-        return float(retry_after)
-    except ValueError:
-        pass
-    try:
-        wait = (parsedate_to_datetime(retry_after) - datetime.now(timezone.utc)).total_seconds()
-        return max(0.0, wait)
-    except Exception:
-        return 30.0`}</CodeBox>
+        retry_at = parsedate_to_datetime(value)
+    except (TypeError, ValueError) as exc:
+        raise InvalidRetryAfter('Retry-After is neither delay-seconds nor a valid HTTP-date') from exc
+    if retry_at.tzinfo is None:
+        raise InvalidRetryAfter('Retry-After HTTP-date must include a timezone')
+    return max(0.0, (retry_at.astimezone(timezone.utc) - datetime.now(timezone.utc)).total_seconds())`}</CodeBox>
 
-        <CodeBox label="Distinguishing 429 (controllable) from 5xx (server error) in one loop">{`def api_call_with_rate_limit_handling(url: str, params: dict, auth, max_retries: int = 5) -> dict:
-    for attempt in range(1, max_retries + 1):
-        response = requests.get(url, params=params, auth=auth, timeout=30)
+        <CodeBox label="Retry loop for a safe GET, bounded by attempts and a monotonic deadline">{`def get_with_rate_limit_handling(
+    url: str, params: dict, auth, deadline_at: float, max_attempts: int = 5,
+) -> dict:
+    if max_attempts < 1:
+        raise ValueError('max_attempts must be at least 1')
+    for attempt in range(1, max_attempts + 1):
+        remaining_s = deadline_at - time.monotonic()
+        if remaining_s <= 0:
+            raise RetryBudgetExceeded('GET retry deadline elapsed')
+        try:
+            response = requests.get(
+                url, params=params, auth=auth,
+                timeout=(min(5.0, remaining_s / 2), min(20.0, remaining_s / 2)),
+            )
+        except requests.SSLError:
+            # Certificate/trust configuration failures are not transient by default.
+            raise
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == max_attempts:
+                raise
+            cap_s = min(2 ** (attempt - 1), 30)
+            wait_s = random.uniform(0, cap_s)
+            remaining_s = deadline_at - time.monotonic()
+            if wait_s >= remaining_s:
+                raise RetryBudgetExceeded('Transport retry exceeds remaining deadline')
+            log.warning('GET transport failure (attempt %d/%d); waiting %.1fs',
+                        attempt, max_attempts, wait_s)
+            time.sleep(wait_s)
+            continue
 
-        if response.status_code == 200:
-            return response.json()
-        elif response.status_code == 429:
-            wait = handle_rate_limit_response(response) * (1.0 + random.uniform(0, 0.1))
-            log.warning('Rate limited (attempt %d/%d) — waiting %.1fs', attempt, max_retries, wait)
-            if attempt < max_retries:
-                time.sleep(wait)
+        if response.status_code == 429:
+            server_delay_s = parse_retry_after(response.headers.get('Retry-After'))
+            if server_delay_s is None:
+                cap_s = min(2 ** (attempt - 1), 30)
+                wait_s = random.uniform(0, cap_s)
             else:
-                response.raise_for_status()
-        elif response.status_code in (500, 502, 503, 504):
-            wait = min(2 ** attempt, 60) * (1 + random.uniform(-0.2, 0.2))
-            log.warning('Server error %d (attempt %d/%d) — waiting %.1fs',
-                        response.status_code, attempt, max_retries, wait)
-            if attempt < max_retries:
-                time.sleep(wait)
-            else:
-                response.raise_for_status()
+                # Add only positive jitter; never retry before the server's requested time.
+                wait_s = server_delay_s
+                if wait_s < deadline_at - time.monotonic():
+                    wait_s += random.uniform(0, min(1.0, float(wait_s) * 0.1))
+        elif response.status_code in (408, 500, 502, 503, 504):
+            cap_s = min(2 ** (attempt - 1), 30)
+            wait_s = random.uniform(0, cap_s)
         else:
-            response.raise_for_status()   # 4xx other than 429 — do not retry`}</CodeBox>
+            response.raise_for_status()
+            return response.json()
 
-        <Output>{`WARNING Rate limited (attempt 1/5) — waiting 61.8s
-INFO    fetch_payments succeeded on attempt 2 after Retry-After delay`}</Output>
+        if attempt == max_attempts:
+            response.raise_for_status()
+        remaining_s = deadline_at - time.monotonic()
+        if wait_s >= remaining_s:
+            raise RetryBudgetExceeded(
+                f'Retry wait {wait_s:.2f}s exceeds remaining budget {remaining_s:.2f}s'
+            )
+        log.warning('HTTP %d (attempt %d/%d); waiting %.1fs',
+                    response.status_code, attempt, max_attempts, wait_s)
+        time.sleep(wait_s)
+    raise AssertionError('unreachable')`}</CodeBox>
+
+        <Para>
+          The request timeout is a per-call safety bound, not a universal hard
+          wall-clock deadline: clients may interpret read timeouts per socket
+          operation, and database calls need their own connection and statement
+          timeouts. A strict end-to-end deadline also needs cancellation or
+          orchestration-level enforcement. The retry loop is for a safe GET; a
+          non-idempotent write needs an idempotency contract or reconciliation.
+        </Para>
+
+        <Output>{`WARNING HTTP 429 (attempt 1/5); waiting 61.8s
+INFO    GET succeeded on attempt 2 after Retry-After: 60`}</Output>
 
         <SubSubTitle>Jitter strategies — why randomisation matters</SubSubTitle>
 
         <Para>
-          Without jitter, 100 pipeline instances failing at the same moment all
-          retry at exactly the same delays — a wave of 100 requests at T+2s, then
-          another wave at T+4s — making the recovering service&rsquo;s job harder, not
-          easier. Jitter spreads the same 100 retries evenly across the window.
+          Without jitter, clients with the same schedule retry in synchronized
+          waves. Jitter spreads attempts across a window and can reduce
+          contention; it does not guarantee a perfectly uniform request rate.
+          The most suitable strategy depends on the client population, latency,
+          server guidance, and total retry budget.
         </Para>
 
         <CodeBox label="Four jitter strategies compared">{`def compute_backoff_delay(attempt: int, base_s: float = 1.0, max_s: float = 60.0, strategy: str = 'full_jitter') -> float:
-    cap = min(base_s * (2 ** attempt), max_s)
+    """attempt is the retry number: 1 means the first retry."""
+    if attempt < 1 or base_s < 0 or max_s < base_s:
+        raise ValueError('attempt must be >= 1 and 0 <= base_s <= max_s')
+    cap = min(base_s * (2 ** (attempt - 1)), max_s)
     if strategy == 'fixed':
-        return cap                                    # no randomisation — thundering herd risk
-    elif strategy == 'equal_jitter':
-        return cap / 2 + random.uniform(0, cap / 2)   # moderate desynchronisation
-    elif strategy == 'full_jitter':
-        return random.uniform(0, cap)                 # AWS-recommended — max desynchronisation
-    elif strategy == 'decorrelated':
-        last = getattr(compute_backoff_delay, '_last', base_s)
-        delay = min(random.uniform(base_s, last * 3), max_s)
-        compute_backoff_delay._last = delay
-        return delay
-    return cap`}</CodeBox>
+        return cap
+    if strategy == 'equal_jitter':
+        return cap / 2 + random.uniform(0, cap / 2)
+    if strategy == 'full_jitter':
+        return random.uniform(0, cap)
+    if strategy == 'decorrelated':
+        raise ValueError('decorrelated jitter requires per-operation previous_delay_s state')
+    raise ValueError(f'unknown jitter strategy: {strategy}')
 
-        <Output>{`100 clients, all failing at T=0, retrying with base=1s, max=60s:
 
-fixed (no jitter):    all 100 retry at exactly T+2s, then all 100 at T+4s — a wave each time
-full_jitter:          retries land uniformly across [0,2s], then [0,4s] — ~50 req/s, not 100 at once`}</Output>
+def decorrelated_delay(base_s: float, max_s: float, previous_delay_s: float) -> float:
+    """Keep previous_delay_s in the individual retry loop, never on a shared function."""
+    if base_s < 0 or max_s < base_s or previous_delay_s < 0:
+        raise ValueError('expected 0 <= base_s <= max_s and previous_delay_s >= 0')
+    return min(random.uniform(base_s, max(base_s, previous_delay_s * 3)), max_s)`}</CodeBox>
+
+        <Output>{`100 clients, each using full jitter with first-retry cap 2s:
+The retry delay is sampled from [0, 2s]; roughly 50 attempts per second is an average under an ideal uniform model,
+not a delivery guarantee. Real traffic and client scheduling can still cluster.`}</Output>
 
         <Callout type="tip">
-          Use <code>full_jitter</code> for multiple parallel pipeline instances
-          hitting the same API. Use <code>decorrelated</code> for a single client
-          retrying one sequential operation.
+          Keep jitter state per operation and per client. Never store
+          <code>decorrelated</code> retry state on a shared function object: that
+          mixes concurrent calls and makes delays depend on unrelated work.
+          Prefer a library or server SDK's documented retry policy when it
+          already implements the service contract.
         </Callout>
       </section>
 
@@ -536,8 +694,20 @@ full_jitter:          retries land uniformly across [0,2s], then [0,4s] — ~50 
 
         <SubSubTitle>Three states, one state machine</SubSubTitle>
 
+        <Para>
+          Count failures that indicate dependency health or overload, not every
+          exception raised by pipeline code. Row validation, authentication,
+          malformed requests, and serialization conflicts have different
+          recovery paths. The circuit is usually process-local; it is not a
+          fleet-wide switch and does not replace request budgets, concurrency
+          limits, or orchestration policy.
+        </Para>
+
         <CodeBox label="circuit_breaker.py — CLOSED → OPEN → HALF_OPEN → CLOSED">{`import threading, time
 from enum import Enum
+from typing import Optional
+
+from errors import ErrorClassification, classify_error
 
 class CircuitState(Enum):
     CLOSED    = 'closed'     # normal operation — requests flow through
@@ -553,7 +723,7 @@ class CircuitBreaker:
         self._failure_times: list[float] = []
         self._half_open_success = 0
         self._half_open_probe_in_flight = False   # enforces ONE probe at a time in HALF_OPEN
-        self._opened_at: float | None = None
+        self._opened_at: Optional[float] = None
         self._lock = threading.Lock()
 
     @property
@@ -565,7 +735,7 @@ class CircuitBreaker:
     def _maybe_transition_to_half_open(self) -> None:
         """Caller must already hold self._lock."""
         if self._state == CircuitState.OPEN:
-            if self._opened_at and time.monotonic() - self._opened_at >= self.cooldown_s:
+            if self._opened_at is not None and time.monotonic() - self._opened_at >= self.cooldown_s:
                 self._state, self._half_open_success = CircuitState.HALF_OPEN, 0
                 self._half_open_probe_in_flight = False
                 log.info('Circuit %s: OPEN → HALF_OPEN (cooldown elapsed)', self.name)
@@ -577,9 +747,21 @@ class CircuitBreaker:
             result = func(*args, **kwargs)
             self._on_success()
             return result
-        except Exception:
-            self._on_failure()
+        except Exception as exc:
+            classification, _ = classify_error(exc)
+            if classification in (
+                ErrorClassification.RETRY_BACKOFF,
+                ErrorClassification.HONOR_RETRY_AFTER,
+            ):
+                self._on_failure()
+            else:
+                self._on_non_health_error()
             raise
+
+    def _on_non_health_error(self) -> None:
+        with self._lock:
+            if self._state == CircuitState.HALF_OPEN:
+                self._half_open_probe_in_flight = False
 
     def _acquire(self) -> None:
         """Gate every call: OPEN rejects everything, HALF_OPEN allows exactly one probe at a time."""
@@ -624,27 +806,41 @@ class CircuitOpenError(Exception):
     pass`}</CodeBox>
 
         <Output>{`ERROR Circuit stripe_api: CLOSED → OPEN (5 failures in 60s window)
-# every call for the next 30s raises CircuitOpenError immediately — no network call made
+# calls during the cooldown raise CircuitOpenError immediately — no network call is made
 INFO  Circuit stripe_api: OPEN → HALF_OPEN (cooldown elapsed)
 INFO  Circuit stripe_api: HALF_OPEN → CLOSED (service recovered)`}</Output>
 
         <SubSubTitle>Wiring it into the pipeline</SubSubTitle>
 
-        <CodeBox label="One circuit breaker per downstream service">{`stripe_circuit = CircuitBreaker(name='stripe_api', failure_threshold=5, cooldown_s=30.0)
+        <CodeBox label="One circuit breaker per downstream service; never turn OPEN into empty success">{`stripe_circuit = CircuitBreaker(name='stripe_api', failure_threshold=5, cooldown_s=30.0)
 
-def fetch_payments_safe(params: dict) -> dict:
-    try:
-        return stripe_circuit.call(requests.get, 'https://api.stripe.com/v1/payments',
-                                    params=params, auth=HTTPBasicAuth(KEY_ID, KEY_SECRET), timeout=30)
-    except CircuitOpenError:
-        log.warning('Stripe API circuit is OPEN — skipping payment fetch this run')
-        return {'items': [], 'cursor': None}`}</CodeBox>
+def request_charge_page(params: dict) -> dict:
+    response = requests.get(
+        'https://api.stripe.com/v1/charges',
+        params=params,
+        auth=HTTPBasicAuth(STRIPE_SECRET_KEY, ''),
+        timeout=(5, 20),
+    )
+    response.raise_for_status()  # the breaker must see HTTP failures as exceptions
+    return response.json()
+
+def fetch_charge_page_safe(params: dict) -> dict:
+    # Let CircuitOpenError fail this task or return an explicit deferred/partial
+    # outcome. Never report a successful empty page when the API was not read.
+    return stripe_circuit.call(request_charge_page, params)`}</CodeBox>
+
+        <Para>
+          A circuit-open result is not a successful empty dataset. Propagate a
+          typed failure to the orchestrator, or record an explicit deferred or
+          partial state with a recovery cursor. Otherwise downstream consumers
+          can mistake missing source data for a valid zero-row result.
+        </Para>
 
         <Callout type="tip">
-          Circuit breakers matter most for external third-party APIs where the
-          pipeline has no visibility into the service&rsquo;s health — Stripe, a
-          shipping API, a vendor SFTP. Internal database connections are usually
-          already protected by connection pooling.
+          Circuit breakers are useful when repeated dependency calls add load or
+          occupy scarce workers. Connection pools bound and reuse connections;
+          they do not replace health classification, backoff, or an availability
+          policy.
         </Callout>
       </section>
 
@@ -660,7 +856,10 @@ def fetch_payments_safe(params: dict) -> dict:
           &ldquo;queue&rdquo; is intentional — records are held with full context until a
           human investigates and decides whether to fix and reprocess, discard,
           or escalate. A DLQ with no context is useless; one nobody monitors
-          accumulates forever; one with no reprocessing path is just delayed data loss.
+          accumulates forever; one with no reprocessing path is just delayed data
+          loss. Persist the quarantine record before acknowledging or checkpointing
+          past its source position. If source offset and DLQ cannot share a
+          transaction, use an outbox/ledger or an explicit reconciliation process.
         </Para>
 
         <SubSubTitle>The table — what to store</SubSubTitle>
@@ -670,11 +869,13 @@ def fetch_payments_safe(params: dict) -> dict:
     pipeline_name   VARCHAR(100) NOT NULL,
     run_id          UUID        NOT NULL,
     error_type      VARCHAR(100) NOT NULL,   -- 'validation', 'transform', 'schema'
-    error_message   TEXT        NOT NULL,
-    raw_record      JSONB       NOT NULL,    -- the original record that failed
-    source_key      VARCHAR(200),            -- primary key from source, for lookup
+    error_message   TEXT        NOT NULL,    -- sanitized; never put credentials or secrets here
+    raw_record      JSONB       NOT NULL,    -- protect as source data, including PII where applicable
+    source_key      VARCHAR(200),            -- stable source identity/position for lookup and replay
     rejected_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     reprocess_count INTEGER     NOT NULL DEFAULT 0,
+    last_attempt_at TIMESTAMPTZ,
+    contract_version VARCHAR(100),
     status          VARCHAR(20) NOT NULL DEFAULT 'pending',
     -- pending | reprocessed | discarded | escalated
     resolution_note TEXT,
@@ -683,44 +884,57 @@ def fetch_payments_safe(params: dict) -> dict:
 
 CREATE INDEX idx_dlq_pipeline_status ON pipeline.dead_letter_queue (pipeline_name, status, rejected_at);`}</CodeBox>
 
+        <Para>
+          A production DLQ also needs restricted access, encryption appropriate
+          to its data classification, retention/deletion rules, and an audit trail
+          for viewing, changing, redriving, or discarding records. The raw record
+          can be more sensitive than the operational error itself. A managed
+          broker DLQ has different delivery, retention, and redrive guarantees;
+          do not assume this table schema gives you those guarantees.
+        </Para>
+
+        <Para>
+          For example, Amazon SQS supports controlling DLQ redrive velocity, but
+          its managed redrive does not filter or modify messages. If records need
+          transformation or selective repair, use a controlled consumer/replay
+          workflow rather than assuming the queue's redrive operation will apply
+          application-specific policy.
+        </Para>
+
         <SubSubTitle>The writer</SubSubTitle>
 
-        <CodeBox label="dlq.py — DLQWriter, with safe JSON serialisation">{`import json
-from datetime import datetime, timezone
+        <CodeBox label="dlq.py — persist the original JSON record in the caller's transaction">{`from typing import Optional
+from psycopg2.extras import Json
 
 class DLQWriter:
-    def __init__(self, pipeline_name: str, run_id: str, dest_conn):
-        self.pipeline_name, self.run_id, self.dest_conn = pipeline_name, run_id, dest_conn
+    def __init__(self, pipeline_name: str, run_id: str, contract_version: Optional[str] = None):
+        self.pipeline_name, self.run_id = pipeline_name, run_id
+        self.contract_version = contract_version
         self._count = 0
 
-    def write(self, raw_record: dict, error_type: str, error_message: str, source_key: str | None = None) -> None:
-        safe_record = {}
-        for k, v in raw_record.items():
-            try:
-                json.dumps(v)
-                safe_record[k] = v
-            except (TypeError, ValueError):
-                safe_record[k] = str(v)
-
-        with self.dest_conn.cursor() as cur:
-            cur.execute("""
-                INSERT INTO pipeline.dead_letter_queue
-                    (pipeline_name, run_id, error_type, error_message, raw_record, source_key)
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """, (self.pipeline_name, self.run_id, error_type, error_message,
-                  json.dumps(safe_record), source_key or str(raw_record.get('order_id', ''))))
-        self.dest_conn.commit()
+    def write(self, cur, raw_record: dict, error_type: str,
+              sanitized_error: str, source_key: Optional[str] = None) -> None:
+        # This cursor belongs to the transaction that records the source outcome.
+        # Serialization errors must surface; stringifying values changes the record.
+        cur.execute("""
+            INSERT INTO pipeline.dead_letter_queue
+                (pipeline_name, run_id, error_type, error_message, raw_record,
+                 source_key, contract_version)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """, (self.pipeline_name, self.run_id, error_type, sanitized_error[:500],
+              Json(raw_record), source_key, self.contract_version))
         self._count += 1
-        log.warning('DLQ: %s — %s (total DLQ count: %d)', error_type, error_message[:100], self._count)
+        log.warning('DLQ record persisted: pipeline=%s type=%s total=%d',
+                    self.pipeline_name, error_type, self._count)
 
     @property
     def count(self) -> int:
         return self._count`}</CodeBox>
 
-        <Output>{`WARNING DLQ: non_numeric_delivery_fee — 'N/A' (total DLQ count: 1)
-WARNING DLQ: non_numeric_delivery_fee — 'N/A' (total DLQ count: 2)
+        <Output>{`WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=1
+WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=2
 ...
-WARNING DLQ: non_numeric_delivery_fee — 'N/A' (total DLQ count: 5400)`}</Output>
+WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=5400`}</Output>
 
         <SubSubTitle>Monitoring queries</SubSubTitle>
 
@@ -730,59 +944,115 @@ SELECT pipeline_name, DATE(rejected_at) date, error_type,
 FROM pipeline.dead_letter_queue
 WHERE rejected_at > NOW() - INTERVAL '7 days'
 GROUP BY 1, 2, 3 ORDER BY 2 DESC, 4 DESC;
--- ALERT: if pending_count > 100 for any pipeline today
+-- Example policy only: alert on pending age/count according to the dataset contract.
 
--- Most common rejection reasons today
-SELECT error_type, error_message, COUNT(*) count
+-- Most common categorized rejection reasons today; do not group on raw error text.
+SELECT error_type, COUNT(*) count
 FROM pipeline.dead_letter_queue
 WHERE rejected_at::DATE = CURRENT_DATE AND status = 'pending'
-GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 20;`}</CodeBox>
+GROUP BY 1 ORDER BY 2 DESC LIMIT 20;
+
+-- Pending age and approximate raw-payload storage by pipeline/status
+SELECT pipeline_name, status, COUNT(*) record_count,
+       MAX(NOW() - rejected_at) oldest_age,
+       SUM(pg_column_size(raw_record)) payload_bytes
+FROM pipeline.dead_letter_queue
+GROUP BY 1, 2 ORDER BY payload_bytes DESC;`}</CodeBox>
 
         <SubSubTitle>Reprocessing — closing the loop</SubSubTitle>
 
         <Para>
           Run manually after fixing the root cause that caused the rejections —
           for example, a vendor changed a status value, so <code>VALID_STATUSES</code>{' '}
-          was updated, and now every quarantined record needs a second attempt.
+          was updated. Start with a bounded dry run, inspect the affected source
+          range and cohort, and only then redrive. The database below is the same
+          database used by the destination write; a cross-database target needs
+          idempotent output plus a reconciliation/ledger protocol instead of
+          assuming two commits are atomic.
         </Para>
 
-        <CodeBox label="dlq_reprocess.py — fetch, retry, and re-mark status">{`def reprocess_dlq_records(pipeline_name: str, error_type: str, dest_conn, dry_run: bool = True) -> dict:
-    stats = {'attempted': 0, 'reprocessed': 0, 'failed_again': 0}
+        <CodeBox label="dlq_reprocess.py — bounded, concurrent-safe replay with one database transaction">{`def reprocess_dlq_records(
+    pipeline_name: str,
+    error_type: str,
+    dest_conn,
+    dry_run: bool = True,
+    batch_size: int = 100,
+) -> dict:
+    if batch_size < 1:
+        raise ValueError('batch_size must be positive')
+    stats = {'selected': 0, 'would_reprocess': 0, 'reprocessed': 0, 'still_invalid': 0}
 
-    with dest_conn.cursor() as cur:
-        cur.execute("""
-            SELECT id, raw_record FROM pipeline.dead_letter_queue
-            WHERE pipeline_name = %s AND error_type = %s AND status = 'pending'
-            ORDER BY rejected_at ASC LIMIT 10000
-        """, (pipeline_name, error_type))
-        records = cur.fetchall()
-    log.info('Found %d DLQ records to reprocess (dry_run=%s)', len(records), dry_run)
+    # Requires autocommit=False. Row locks prevent another worker selecting
+    # these same records while the destination writes and status changes commit.
+    with dest_conn:
+        with dest_conn.cursor() as cur:
+            cur.execute("""
+                SELECT id, raw_record
+                FROM pipeline.dead_letter_queue
+                WHERE pipeline_name = %s AND error_type = %s AND status = 'pending'
+                ORDER BY rejected_at, id
+                LIMIT %s
+                FOR UPDATE SKIP LOCKED
+            """, (pipeline_name, error_type, batch_size))
+            records = cur.fetchall()
+            stats['selected'] = len(records)
 
-    for dlq_id, raw_record_json in records:
-        stats['attempted'] += 1
-        raw_record = json.loads(raw_record_json)
-        try:
-            result = validate_row(raw_record)   # re-run with current (fixed) rules
-            if not result.is_valid:
-                if not dry_run:
-                    mark_dlq(dlq_id, 'escalated', f'Still fails validation: {result.error}', dest_conn)
-                stats['failed_again'] += 1
-                continue
-            if not dry_run:
-                upsert_to_silver([project_to_dest_schema(enrich_order(result.row))], dest_conn)
-                mark_dlq(dlq_id, 'reprocessed', 'Successfully reprocessed after fix', dest_conn)
-            stats['reprocessed'] += 1
-        except Exception as exc:
-            log.error('Reprocessing failed for DLQ id %d: %s', dlq_id, str(exc))
-            stats['failed_again'] += 1
+            for dlq_id, raw_record in records:
+                # psycopg2 decodes JSONB to Python values (normally dict/list);
+                # do not json.loads() a value that is already decoded.
+                try:
+                    validated_row = validate_row(raw_record)  # raises RowValidationError
+                except RowValidationError:
+                    stats['still_invalid'] += 1
+                    if not dry_run:
+                        cur.execute("""
+                            UPDATE pipeline.dead_letter_queue
+                            SET status = 'escalated',
+                                reprocess_count = reprocess_count + 1,
+                                last_attempt_at = NOW(),
+                                resolution_note = 'Still violates the current row contract; review required'
+                            WHERE id = %s AND status = 'pending'
+                        """, (dlq_id,))
+                    continue
 
-    log.info('DLQ reprocessing complete: attempted=%d reprocessed=%d failed=%d',
-             stats['attempted'], stats['reprocessed'], stats['failed_again'])
+                if dry_run:
+                    stats['would_reprocess'] += 1
+                    continue
+
+                output_row = project_to_dest_schema(enrich_order(validated_row))
+                # This helper uses cur and must not commit independently.
+                upsert_to_silver(cur, [output_row])
+                cur.execute("""
+                    UPDATE pipeline.dead_letter_queue
+                    SET status = 'reprocessed',
+                        reprocess_count = reprocess_count + 1,
+                        last_attempt_at = NOW(),
+                        resolution_note = 'Reprocessed after the contract fix'
+                    WHERE id = %s AND status = 'pending'
+                """, (dlq_id,))
+                if cur.rowcount != 1:
+                    raise RuntimeError(f'DLQ row {dlq_id} changed unexpectedly during replay')
+                stats['reprocessed'] += 1
+
+    # Counts for a real replay are reported only after destination rows and
+    # queue statuses commit together. Unexpected errors propagate and roll back.
+    log.info('DLQ replay complete: %s', stats)
     return stats`}</CodeBox>
 
-        <Output>{`$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --dry-run false
-INFO Found 5400 DLQ records to reprocess (dry_run=False)
-INFO DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0`}</Output>
+        <Output>{`$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --dry-run
+INFO DLQ replay complete: {'selected': 100, 'would_reprocess': 94, 'reprocessed': 0, 'still_invalid': 6}
+
+$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --apply
+INFO DLQ replay complete: {'selected': 100, 'would_reprocess': 0, 'reprocessed': 94, 'still_invalid': 6}`}</Output>
+
+        <Para>
+          Only an explicit <code>RowValidationError</code> is converted into an
+          escalated record. A database outage, programming defect, or unexpected
+          exception aborts and rolls back the batch instead of being counted as
+          a validation failure. Reprocessing one locked batch at a time bounds
+          transaction duration; release an escalated record to pending only
+          through an audited operator action after the root cause is corrected.
+        </Para>
       </section>
 
       <Divider />
@@ -796,8 +1066,10 @@ INFO DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0`}</Outp
           An alert that fires on every transient error creates fatigue —
           engineers start ignoring alerts because most resolve themselves. An
           alert that fires only on complete pipeline failure misses degraded
-          states where the pipeline runs but produces wrong data. The art is
-          choosing thresholds that surface real problems while suppressing noise.
+          states where the pipeline runs but produces wrong data. Thresholds
+          below are example policy slots, not universal production numbers.
+          Define them from freshness, completeness, criticality, historical
+          distributions, and the consumers&rsquo; data contract.
         </Para>
 
         <SubSubTitle>The five-tier alerting model</SubSubTitle>
@@ -807,18 +1079,18 @@ INFO DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0`}</Outp
             tier: 'P0 — Abort the pipeline',
             color: '#7f1d1d',
             conditions: [
-              'DLQ count > 20% of processed rows in a single run — a systemic problem, not row-level noise the DLQ can safely absorb',
-              'Stop before writing any more silver/gold data from this run, then page on-call the same as a P1 — this is strictly more severe than paging alone',
+              'A required critical cohort is missing, incomplete, or violates its contract, even when the aggregate rejection rate is low',
+              'A policy-defined systemic quality gate is breached; prevent publication of affected dependent datasets and page the owner',
             ],
           },
           {
             tier: 'P1 — Immediate (page someone)',
             color: '#ff4757',
             conditions: [
-              'Pipeline has not completed by SLA deadline (data is stale for analysts)',
+              'A freshness/deadline objective is breached and consumers are affected',
               'Permanent error: authentication failure, schema mismatch, disk full',
-              'DLQ count > 5% of processed rows in a single run',
-              'Silver/Gold table row count dropped > 20% vs same weekday last week',
+              'The dataset contract\'s aggregate or cohort-specific rejection threshold is breached',
+              'Silver/Gold completeness or volume violates a source-aware baseline',
             ],
           },
           {
@@ -828,7 +1100,7 @@ INFO DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0`}</Outp
               'Pipeline failed and all retries exhausted — no automatic recovery',
               'DLQ count growing over multiple consecutive runs (systemic issue)',
               'Run duration > 2× p95 historical duration (performance regression)',
-              'Source system returning 5xx errors for > 5 consecutive minutes',
+              'Dependency errors remain elevated beyond the service-specific observation window',
             ],
           },
           {
@@ -873,34 +1145,88 @@ INFO DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0`}</Outp
           </div>
         ))}
 
+        <SubSubTitle>Acceptance gate — aggregate rate cannot hide a failed cohort</SubSubTitle>
+
+        <Para>
+          Suppose the example policy allows up to 3% aggregate rejects, but every
+          record for a required store failed. A 3% aggregate alone is not enough
+          to publish: the critical store&rsquo;s completeness contract failed. Track
+          accepted, rejected, and expected counts by critical cohort, and make
+          the publication decision explicit.
+        </Para>
+
+        <CodeBox label="quality_gate.py — block publication when a required cohort is incomplete">{`def publication_decision(summary: dict, policy: dict) -> tuple[str, list[str]]:
+    violations = []
+    total = summary['accepted'] + summary['rejected']
+    aggregate_rate = summary['rejected'] / total if total else 0.0
+    if aggregate_rate > policy['max_aggregate_reject_rate']:
+        violations.append('aggregate reject-rate threshold exceeded')
+
+    for cohort_id in policy['required_cohorts']:
+        cohort = summary['by_cohort'].get(cohort_id)
+        if cohort is None or cohort['expected'] == 0:
+            violations.append(f'{cohort_id}: required cohort missing or has no expected-count evidence')
+            continue
+        if cohort['accepted'] < cohort['expected']:
+            violations.append(f'{cohort_id}: accepted {cohort["accepted"]}/{cohort["expected"]}')
+
+    if violations:
+        return 'BLOCKED', violations
+    if summary['rejected']:
+        return 'PUBLISHED_WITH_REJECTIONS', []
+    return 'PUBLISHED', []
+
+
+summary = {
+    'accepted': 970, 'rejected': 30,
+    'by_cohort': {
+        'store-17': {'accepted': 0, 'expected': 30},
+        'other-stores': {'accepted': 970, 'expected': 970},
+    },
+}
+policy = {'max_aggregate_reject_rate': 0.03, 'required_cohorts': ['store-17']}
+status, reasons = publication_decision(summary, policy)
+assert status == 'BLOCKED'  # aggregate is 3%, but the required cohort is wholly absent`}</CodeBox>
+
+        <Output>{`('BLOCKED', ['store-17: accepted 0/30'])`}</Output>
+
         <SubSubTitle>What separates a useless alert from an actionable one</SubSubTitle>
 
-        <CodeBox label="A bad alert vs a good one">{`BAD:  Subject: Pipeline Error
+        <CodeBox label="A bad alert vs a good one; keep sensitive payloads out of alert text">{`BAD:  Subject: Pipeline Error
       Body: An error occurred in the orders pipeline.
       → no context: what failed, what's the impact, where do I even look?
 
 GOOD: Subject: [P1] orders_incremental pipeline FAILED — data stale since 06:00 UTC
       Pipeline:  orders_incremental (FreshCart Silver Layer)
-      Error:     psycopg2.OperationalError: could not connect to server
-      Impact:    Silver orders not updated since 06:00 UTC — SLA BREACHED
+      Error:     database_connection_unavailable (safe, classified summary)
+      Impact:    Silver orders not updated since 06:00 UTC — freshness deadline breached
       Progress:  47,000 / 48,234 rows processed (97% complete before failure)
       Checkpoint: 05:59:47 UTC (saved at row 47,000)
       DLQ count: 12 rows (0.025% — normal)
       Links:     Airflow run · Snowflake history · DLQ query
-      Next step: Airflow retries in 2 min (attempt 2 of 3); pages on-call if that fails too`}</CodeBox>
+      Next step: retry budget has 1 attempt and 4 min remaining; replay is idempotent`}</CodeBox>
 
         <CodeBox label="format_alert() — generating the good version automatically">{`def format_alert(run: 'PipelineRun', error: Exception) -> str:
+    classification, _ = classify_error(error)
+    safe_error_code = safe_error_code_for_alert(error, classification)
     return f"""
 Pipeline: {run.pipeline_name}
 Status: FAILED
-Error: {type(error).__name__}: {error}
+Error: {safe_error_code}
 Impact: Data stale since {run.started_at.isoformat()} UTC
 Run ID: {run.run_id}
 Rows: {run.rows_written:,} written, {run.rows_rejected:,} rejected
-DLQ: {run.dlq_count} records
-Checkpoint: {load_watermark().isoformat()}
+DLQ: {run.dlq_count} records; blocked cohorts: {', '.join(run.blocked_cohorts)}
+Checkpoint: {run.checkpoint_summary}
 See: https://airflow.internal/dags/{run.pipeline_name}/
 """`}</CodeBox>
+
+        <Para>
+          Avoid interpolating raw exception strings or raw records into logs,
+          metrics labels, or pages; they can contain credentials, query values,
+          customer identifiers, or unbounded high-cardinality text. Keep a
+          restricted, audited diagnostic path to the underlying record.
+        </Para>
       </section>
 
       <Divider />
@@ -917,75 +1243,132 @@ See: https://airflow.internal/dags/{run.pipeline_name}/
           propagate between dependent tasks.
         </Para>
 
-        <SubSubTitle>Retry configuration and the SLA-miss callback</SubSubTitle>
+        <SubSubTitle>Airflow 3.4.1 — exception-aware retries and deadline alerts</SubSubTitle>
 
-        <CodeBox label="dags/orders_pipeline.py — default_args and an early warning before full failure">{`from datetime import timedelta
+        <Para>
+          Version matters. Airflow 3 removed the old SLA feature; Deadline Alerts
+          were introduced in 3.1 and are documented as experimental in 3.4.1.
+          A deadline callback alerts when the deadline is exceeded; it does not
+          cancel a running task or automatically mark the DAG failed. A task's
+          <code>execution_timeout</code> applies to each attempt, while
+          <code>retries=3</code> permits three additional attempts. Four
+          15-minute attempts plus three 2-minute waits can therefore take about
+          66 minutes before queueing and scheduler overhead; a one-hour deadline
+          can alert while retries are still running.
+        </Para>
 
-default_args = {
-    'retries': 3, 'retry_delay': timedelta(minutes=2),
-    'retry_exponential_backoff': True,           # delays: 2m, 4m, 8m
-    'max_retry_delay': timedelta(minutes=30),
-    'execution_timeout': timedelta(minutes=15),
-    'email_on_failure': True, 'email_on_retry': False,   # don't spam on expected retries
-    'email': ['data-team@freshcart.com'],
-}
+        <CodeBox label="dags/orders_pipeline.py — Airflow 3.4.1 policy, task callbacks, and experimental deadline alert">{`from datetime import timedelta
+from airflow.sdk import (
+    AsyncCallback, DAG, DeadlineAlert, DeadlineReference,
+    ExceptionRetryPolicy, RetryAction, RetryRule, task,
+)
+from airflow.providers.slack.notifications.slack_webhook import SlackWebhookNotifier
+from airflow.exceptions import AirflowFailException
 
-def sla_miss_callback(dag, task_list, blocking_task_list, slas, blocking_tis):
-    """Fires when a task misses its SLA — a warning before it fully fails."""
-    missed_tasks = [sla.task_id for sla in slas]
-    send_slack_alert(channel='#data-alerts',
-        message=f':warning: SLA MISS: tasks {missed_tasks} in DAG {dag.dag_id} exceeded their SLA.',
-        urgency='warning')`}</CodeBox>
+API_RETRY_POLICY = ExceptionRetryPolicy(rules=[
+    RetryRule(
+        exception='pipeline.errors.RetriableUpstreamError',
+        action=RetryAction.RETRY,
+        retry_delay=timedelta(minutes=2),
+        reason='Transient dependency failure within the run budget',
+    ),
+    RetryRule(
+        exception='pipeline.errors.PermanentUpstreamError',
+        action=RetryAction.FAIL,
+        reason='Configuration or contract failure; do not retry',
+    ),
+])
 
-        <SubSubTitle>The failure callback — a rich, actionable Slack message</SubSubTitle>
-
-        <CodeBox label="task_failure_callback() — pulls context from XCom before the alert">{`def task_failure_callback(context):
-    dag_run, task, ti, exc = context['dag_run'], context['task'], context['task_instance'], context.get('exception')
-    rows_written  = ti.xcom_pull(key='rows_written')  or 0
-    rows_rejected = ti.xcom_pull(key='rows_rejected') or 0
-    run_id        = ti.xcom_pull(key='pipeline_run_id') or 'unknown'
-
-    message = f"""
-*[P1] Pipeline FAILED — Manual Intervention Required*
-*DAG:*  {dag_run.dag_id}   *Task:* {task.task_id}   *Run:* {dag_run.run_id}
-*Error:* {type(exc).__name__}: {exc}
-
-*Progress before failure:*
-  Rows written:  {rows_written:,}
-  Rows rejected: {rows_rejected:,}
-
-*Actions:*
-  • Check Airflow: {ti.log_url}
-  • DLQ: SELECT * FROM pipeline.dead_letter_queue WHERE run_id='{run_id}'
-"""
-    send_slack_alert(channel='#data-oncall', message=message, urgency='critical')`}</CodeBox>
-
-        <SubSubTitle>The success callback — catching a degraded state that still &ldquo;succeeded&rdquo;</SubSubTitle>
-
-        <CodeBox label="task_success_callback() — a run can succeed and still deserve a warning">{`def task_success_callback(context):
+def notify_retry(context):
     ti = context['task_instance']
-    rows_written  = ti.xcom_pull(key='rows_written')  or 0
+    send_retry_metric(dag_id=ti.dag_id, task_id=ti.task_id, try_number=ti.try_number)
+
+def notify_final_failure(context):
+    ti = context['task_instance']
+    exc = context.get('exception')
+    send_failure_alert(
+        dag_id=ti.dag_id,
+        task_id=ti.task_id,
+        run_id=ti.run_id,
+        error_type=type(exc).__name__ if exc else 'UnknownError',
+        log_url=ti.log_url,
+    )
+
+with DAG(
+    dag_id='orders_incremental',
+    deadline=DeadlineAlert(
+        reference=DeadlineReference.DAGRUN_LOGICAL_DATE,
+        interval=timedelta(hours=1),
+        callback=AsyncCallback(
+            SlackWebhookNotifier,
+            kwargs={'text': 'Deadline missed for {{ dag_run.dag_id }}'},
+        ),
+    ),
+):
+    @task(
+        retries=3,
+        retry_delay=timedelta(minutes=2),
+        retry_policy=API_RETRY_POLICY,
+        execution_timeout=timedelta(minutes=15),
+        on_retry_callback=notify_retry,
+        on_failure_callback=notify_final_failure,
+    )
+    def ingest_orders():
+        result = run_pipeline()
+        if result.publication_status == 'BLOCKED':
+            raise AirflowFailException('Dataset quality gate blocked publication')
+        return result.safe_metrics
+
+    ingest_orders()`}</CodeBox>
+
+        <Para>
+          Airflow's <code>on_retry_callback</code> is for the retry transition;
+          <code>on_failure_callback</code> runs on final task failure, not each
+          failed attempt. Callback exceptions are reported in DAG-processor logs
+          and do not change the completed task's state, so callback delivery
+          needs its own monitoring. XCom should carry bounded operational
+          metadata, not raw records, credentials, or unbounded exception text.
+          For older Airflow releases, use that release's documented API rather
+          than copying this 3.4.1 example unchanged.
+        </Para>
+
+        <SubSubTitle>Final-failure alert without leaking exception payloads</SubSubTitle>
+
+        <CodeBox label="task_failure_callback() — actionable metadata, sanitized error type">{`def task_failure_callback(context):
+    dag_run = context['dag_run']
+    task = context['task']
+    ti = context['task_instance']
+    exc = context.get('exception')
+    rows_written = ti.xcom_pull(key='rows_written') or 0
     rows_rejected = ti.xcom_pull(key='rows_rejected') or 0
+    error_type = type(exc).__name__ if exc else 'UnknownError'
 
-    if rows_written + rows_rejected > 0:
-        rejection_rate = rows_rejected / (rows_written + rows_rejected)
-        if rejection_rate > 0.05:
-            send_slack_alert(channel='#data-quality',
-                message=f':warning: High DLQ rate in {ti.dag_id}: {rejection_rate:.1%} of rows rejected.',
-                urgency='warning')
+    send_slack_alert(
+        channel='#data-oncall',
+        urgency='critical',
+        message=(
+            f'Pipeline failed: dag={dag_run.dag_id}, task={task.task_id}, '
+            f'run={dag_run.run_id}, error_type={error_type}, '
+            f'rows_written={rows_written}, rows_rejected={rows_rejected}, '
+            f'logs={ti.log_url}'
+        ),
+    )`}</CodeBox>
 
-# Wired onto the task:
-ingest = PythonOperator(
-    task_id='ingest_orders', python_callable=run_pipeline,
-    on_failure_callback=task_failure_callback,
-    on_success_callback=task_success_callback,
-    sla=timedelta(minutes=10),
-)`}</CodeBox>
+        <SubSubTitle>Success is not the same as publication acceptance</SubSubTitle>
 
-        <Output>{`# a run that "succeeds" but rejected 8% of rows still gets flagged:
-WARNING High DLQ rate in orders_pipeline_incremental: 8.0% of rows rejected.
-# the task shows green in the Airflow UI — this Slack message is the only
-# signal that something's actually degraded`}</Output>
+        <Para>
+          Do not rely on a success callback to repair an invalid green run. The
+          task should enforce the data contract before reporting success:
+          required cohort failures block publication; an allowed degraded
+          publication must have an explicit status, recorded exclusions, and
+          consumer-facing freshness/completeness metadata. Thresholds come from
+          the dataset contract, not a universal 5% constant.
+        </Para>
+
+        <Output>{`# A quality gate returns BLOCKED before the task can report success:
+ERROR orders_incremental: required cohort store-17 accepted 0/30 records
+ERROR publication withheld; retry is not appropriate until the source/contract is corrected
+INFO  on_failure_callback emitted a sanitized alert with run link and safe counts`}</Output>
       </section>
 
       <Divider />
@@ -998,11 +1381,11 @@ WARNING High DLQ rate in orders_pipeline_incremental: 8.0% of rows rejected.
         {[
           {
             wrong: '"Retrying more times is always safer than retrying fewer"',
-            right: 'More attempts only help for genuinely transient failures — Part 02\'s classifier exists specifically because retrying a 401 five times just delays the alert five times longer while producing the identical failure each time. The number of attempts matters far less than getting the retry/no-retry decision right in the first place.',
+            right: 'More attempts help only when the failure may clear, the operation is safe to repeat, and enough deadline remains. Retrying an authentication failure or an ambiguous non-idempotent write can waste time or duplicate effects. Bound attempts, elapsed time, and downstream load.',
           },
           {
             wrong: '"A circuit breaker and a retry decorator solve the same problem, so you only need one"',
-            right: 'They operate at different scopes: retry logic decides what to do with ONE call\'s failure; a circuit breaker tracks failures ACROSS many calls over time and stops making new calls entirely once a threshold is crossed. Part 03 and Part 04 are meant to be layered — the circuit breaker\'s OPEN state is what actually protects a failing service from a fleet of individually-retrying clients.',
+            right: 'They operate at different scopes: retry logic handles an eligible call failure; a circuit breaker tracks classified dependency failures within its configured scope and rejects calls while open. A typical in-process breaker is not fleet-wide, so combine it with budgets, concurrency limits, and orchestration controls where needed.',
           },
           {
             wrong: '"If the pipeline logs the error, that counts as handling it"',
@@ -1014,7 +1397,7 @@ WARNING High DLQ rate in orders_pipeline_incremental: 8.0% of rows rejected.
           },
           {
             wrong: '"A 500 error and a 400 error are both just \'the request failed\' — handle them the same way"',
-            right: 'A 500 is the server\'s problem and often resolves on its own; a 400 is the request\'s problem and will fail identically forever until the request itself changes. Part 02\'s taxonomy exists precisely because collapsing these into one "request failed" bucket is what causes Q1 of this lesson\'s Interview Prep and the very first Error Library entry.',
+            right: 'Status classes are clues, not a complete retry policy. Some 5xx responses represent persistent application defects, and 4xx responses include rate limits, conflicts, and endpoint-specific conditions. Inspect the endpoint contract, operation idempotency, and remaining budget before choosing a recovery action.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1041,7 +1424,7 @@ WARNING High DLQ rate in orders_pipeline_incremental: 8.0% of rows rejected.
         }}>
           💼 What This Looks Like at Work
         </div>
-        <SectionTitle>A Vendor File With 3% Bad Rows — Handling It Without Stopping the Pipeline</SectionTitle>
+        <SectionTitle>A Vendor File With 3% Bad Rows — Quarantine, Gate, and Replay Without Silent Loss</SectionTitle>
 
         <div style={{
           background: 'var(--surface)', border: '1px solid var(--border)',
@@ -1054,47 +1437,62 @@ WARNING High DLQ rate in orders_pipeline_incremental: 8.0% of rows rejected.
             display: 'inline-block', marginBottom: 20, letterSpacing: '.1em',
             textTransform: 'uppercase',
           }}>
-            Scenario — FreshCart · Weekly vendor reconciliation file
+            Fictional scenario — FreshCart and ShipFast · Weekly vendor reconciliation file
           </div>
 
           <Para>
-            Every Monday, a logistics partner sends a CSV with 180,000 delivery
-            records for the previous week. This week&rsquo;s file has 5,400 rows where{' '}
-            <code>delivery_fee</code> contains the string &ldquo;N/A&rdquo; instead of a
-            decimal — a data entry issue on the vendor&rsquo;s side. Without proper
-            error handling, the pipeline would crash on the first invalid row and
-            page the on-call engineer at 06:15 AM.
+            Every Monday, fictional logistics partner ShipFast sends a CSV with
+            180,000 delivery records for the previous week. This example file has
+            5,400 rows where <code>delivery_fee</code> contains &ldquo;N/A&rdquo; rather than
+            a decimal. The pipeline does not guess that this means zero: it
+            quarantines the rows, checks the affected cohorts, and consults the
+            vendor&rsquo;s documented data contract before deciding whether any
+            record can be repaired.
           </Para>
 
-          <CodeBox label="Execution log — 3% bad rows, zero downtime">{`06:00:14 INFO  Loaded 180,000 rows from ShipFast weekly report
-06:00:18 WARNING  non_numeric_delivery_fee: 'N/A' (source_key=SFD_001847) → DLQ (count: 1)
+          <CodeBox label="Execution log — a policy-approved partial publication, not a green full success">{`06:00:14 INFO  Loaded 180,000 rows from fictional ShipFast weekly report
+06:00:18 WARNING  invalid_delivery_fee (source key retained in restricted DLQ) → DLQ (count: 1)
 06:00:18 INFO  [continues processing without stopping]
 06:04:22 INFO  Batch 1 complete: 5000 rows (47 rejected → DLQ)
 ...
 06:18:44 INFO  Batch 36 complete: 5000 rows (150 rejected → DLQ)
-06:18:47 WARNING  DLQ count: 5,400 rows (3.0%) — threshold 5.0% — within range
-06:18:49 INFO  Pipeline complete: 174,600/180,000 loaded, duration=18m37s, SUCCESS
+06:18:47 INFO  DLQ count: 5,400 rows (3.0%); no required cohort is incomplete
+06:18:49 INFO  Publication status: PUBLISHED_WITH_REJECTIONS; exclusions and freshness recorded
+06:18:49 INFO  Policy threshold 5.0% is illustrative and contract-approved for this scenario
 
-# P3 alert sent (no P1 — below the 5% threshold):
-📋 [P3] vendor_reconciliation: 5,400 rows in DLQ (3.0%)`}</CodeBox>
+# Notification sent per this fictional dataset's approved policy; an aggregate threshold alone is not sufficient:
+📋 vendor_reconciliation: 5,400 rows quarantined (3.0%); status=PUBLISHED_WITH_REJECTIONS`}</CodeBox>
 
-          <CodeBox label="Monday morning — root cause found and reprocessed in minutes">{`-- Data engineer reviews the DLQ:
-SELECT error_message, COUNT(*) FROM pipeline.dead_letter_queue
-WHERE run_id = 'def456' AND status = 'pending' GROUP BY 1;
--- non_numeric_delivery_fee: 'N/A'   5,400
+          <CodeBox label="Monday morning — verify the source contract before applying a repair">{`-- Review counts and contract versions without exposing raw records in a broad query:
+SELECT error_type, contract_version, COUNT(*)
+FROM pipeline.dead_letter_queue
+WHERE run_id = 'def456' AND status = 'pending'
+GROUP BY 1, 2;
 
-# Root cause: vendor sends "N/A" for NULL delivery fees (cash-on-delivery orders)
-# Fix: treat "N/A" as 0 in the delivery_fee parser, then reprocess:
-$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --dry-run false`}</CodeBox>
+# Vendor's written contract confirms "N/A" means no delivery fee only for a
+# documented cash-on-delivery record type. Verify all affected rows match that
+# type; rows outside it remain quarantined and are not coerced:
+SELECT raw_record ->> 'record_type' AS record_type, COUNT(*)
+FROM pipeline.dead_letter_queue
+WHERE run_id = 'def456' AND status = 'pending'
+GROUP BY 1;
+# record_type=COD  5400
+# Version the parser rule, run a bounded dry run, inspect cohorts, then redrive:
+$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --dry-run
+$ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --apply`}</CodeBox>
 
-          <Output>{`DLQ reprocessing complete: attempted=5400 reprocessed=5400 failed=0
-All 5,400 rows successfully loaded to silver.vendor_deliveries`}</Output>
+          <Output>{`Dry run across 54 batches: selected=5400 would_reprocess=5400 still_invalid=0
+Apply across 54 bounded transactions: reprocessed=5400 still_invalid=0
+Silver publication reconciled; original run remains PUBLISHED_WITH_REJECTIONS with a linked correction run`}</Output>
 
           <Para>
-            Row-level validation errors went to the DLQ without stopping the
-            pipeline. 97% of valid rows loaded on time. The DLQ count stayed
-            below the P1 threshold, so no one was paged at 6 AM — the root cause
-            was found and reprocessed inside ten minutes on Monday morning.
+            The initial run is explicitly partial, not a full success. The
+            contract-backed repair is limited to the documented record type;
+            records outside that rule stay quarantined. A required cohort
+            failure would have blocked publication regardless of the 3%
+            aggregate. Each bounded replay transaction is idempotent and linked
+            to the original run so consumers can distinguish the correction
+            from the first publication.
           </Para>
         </div>
       </section>
@@ -1109,63 +1507,55 @@ All 5,400 rows successfully loaded to silver.vendor_deliveries`}</Output>
         {[
           {
             q: 'Q1. How do you decide whether to retry an error or fail immediately? Walk me through your classification system.',
-            a: `The core principle is simple: transient errors should be retried, permanent errors should fail immediately and alert. The classification determines everything about how the pipeline responds.
+            a: `Start with the operation and its contract, not just the exception name or status class. Ask whether the cause can clear without code or configuration changes, whether the request may already have taken effect, and whether there is enough delivery budget left to retry safely.
 
-Transient errors are failures where the same request would likely succeed if tried again — the underlying cause is temporary and will resolve without code changes. Network timeouts, HTTP 503 service unavailable, 502 bad gateway, database connection timeouts, and HTTP 429 rate limit responses all fall here. A Stripe API returning 503 during a deploy will return 200 seconds later. A database returning a connection timeout during peak load will accept connections a minute later. For these, retry with exponential backoff and jitter.
+Network timeouts and selected 5xx responses are retry candidates, not guarantees that the next attempt will work. A timed-out read can often be repeated; a timed-out write may have committed even though the response was lost. Make that write idempotent with a stable key or reconcile its outcome before replay. For PostgreSQL SQLSTATE 40001 (serialization failure) and 40P01 (deadlock), roll back and retry the complete transaction, including the reads and decisions that produced its writes.
 
-Permanent errors are failures where retrying will produce the same failure — the cause requires a code change, configuration change, or external intervention to fix. HTTP 401 unauthorized means the credentials are wrong and will continue to be wrong until someone rotates them. HTTP 400 bad request means the pipeline is sending a malformed request. A schema mismatch means a column was renamed in the source. Data validation failures mean a specific record is genuinely invalid. For these, fail immediately, send an alert, and do not waste time retrying.
+Authentication and permission failures normally need operator or configuration action. A 404 is not automatically a bad row: it may be an expected absence for one endpoint and a broken reference for another. Treat a record as row-level only when an explicit domain validation rule identifies that record as invalid; do not route every ValueError, TypeError, or JSON parse failure to the DLQ.
 
-The practical implementation is an error classifier function that maps exception types and HTTP status codes to handling strategies. The key principle for unknown errors is to fail safe — treat them as permanent until proven transient. An unknown error that is retried repeatedly is less dangerous than a permanent error that retries indefinitely and delays the alert that would bring human attention.
+Use an explicit classifier to produce a handling candidate, then check operation idempotency, retry limits, elapsed-time/deadline budget, and the dataset's completeness policy. Unknown exceptions should fail visibly without an automatic retry until they are classified; that is a safe default, not proof that the cause is intrinsically permanent.
 
-A critical special case: 429 rate limit errors should be retried, but with a specific delay from the Retry-After header rather than generic exponential backoff. Using the server-specified delay respects the API's capacity planning and gives the best chance of success on retry.`,
+For HTTP 429, parse Retry-After as delay-seconds or HTTP-date when supplied. Do not silently replace a malformed value with a short delay or retry before a valid requested delay. If the requested wait exceeds the remaining run budget, fail/defer the task with an explicit outcome rather than retrying early.`,
           },
           {
             q: 'Q2. What is exponential backoff with jitter and why is jitter necessary?',
-            a: `Exponential backoff is a retry strategy where the wait time between attempts grows exponentially: 1 second, 2 seconds, 4 seconds, 8 seconds, 16 seconds, up to a configured maximum. This gives the downstream system increasing time to recover between attempts rather than hammering it with immediate retries.
+            a: `For retry number k, a capped exponential delay has cap_k = min(max_delay, base_delay × 2^(k-1)); the first retry uses the base delay. Full jitter samples a delay uniformly from zero through that cap. Equal jitter and decorrelated jitter use different distributions/state. There is no single strategy that is correct for every service; choose one that fits the client's concurrency, latency, and retry policy.
 
-The formula is: delay = min(base_delay × 2^attempt, max_delay). Without jitter, every client that started retrying at the same time will retry at exactly the same delays — 1s, 2s, 4s, 8s — all in synchrony. This creates a thundering herd: a server that was briefly overloaded gets hit by 100 simultaneous retry requests at exactly T+1 second, then 100 more at T+2 seconds, then 100 more at T+4 seconds. The synchronised retries prevent the server from recovering.
+Without jitter, many clients that fail together can wake at the same deterministic times and create synchronized request bursts. Randomized delays spread those attempts over a window and can reduce contention. A uniform model can estimate an average rate—for example, 100 retries across a two-second window averages about 50 per second—but real clients, network schedules, and load are not guaranteed to be uniform, so this is not a delivery-rate guarantee.
 
-Jitter introduces randomisation into the delay calculation. Full jitter selects a random value between 0 and the computed cap: delay = random(0, min(base × 2^attempt, max)). This desynchronises the retrying clients — each client independently chooses a random delay, so the 100 clients spread their retries evenly over the entire window rather than clustering at the same instant. The server receives a trickle of retries instead of a wave.
+Backoff does not create an unlimited recovery window. Bound total attempts and elapsed time, set per-call timeouts, and stop before the job's freshness deadline. Respect server-supplied Retry-After minimums, then add only positive jitter if desired. Keep per-operation state for algorithms that need it; never store mutable decorrelated-jitter state on a shared function object.
 
-The practical impact is significant. Without jitter, 100 clients failing simultaneously create 100 requests at T+1s, T+2s, T+4s — peaks that can overwhelm a recovering service. With full jitter, those 100 retries are uniformly distributed over the window — the server sees roughly 50 requests per second instead of 100 requests at a single moment. Recovery becomes possible.
-
-AWS's architecture blog originally popularised full jitter for distributed systems. For data engineering pipelines where multiple parallel consumers or pipeline instances might all hit the same API at the same time, full jitter is the correct strategy.`,
+AWS's Architecture Blog and Builders' Library explain backoff and jitter as tools for reducing synchronized load. Use a supported client SDK's documented policy when it already implements the service's retry contract, and avoid stacking SDK, application, and orchestrator retries without calculating their combined attempt count.`,
           },
           {
             q: 'Q3. What is a Dead Letter Queue, what should it contain, and how should it be monitored?',
-            a: `A Dead Letter Queue is a quarantine for records that cannot be processed by the main pipeline — not a trash can, and not a permanent archive. The metaphor of quarantine is correct: records go there when they have a problem that prevents normal processing, but the intent is to investigate and resolve, not to permanently abandon them.
+            a: `A DLQ is a recoverable quarantine, not a trash can or an automatic guarantee of delivery. Persist enough controlled context to identify the source position, pipeline/run, rejection code, contract/schema version, timestamp, status, and the original record or a governed reference to it. Store only sanitized diagnostics in ordinary logs; raw records may contain personal or confidential data and need access control, encryption, retention, deletion, and audit policies.
 
-The DLQ should contain everything needed to understand why the record failed and to reprocess it correctly. That means the complete original raw record as received from the source, the specific error type and message that caused rejection, the pipeline name and run ID for correlation with pipeline logs, the source system's primary key to enable manual lookup in the source, the timestamp of rejection, and the reprocessing status (pending, reprocessed, discarded, escalated).
+Persist the quarantine outcome before acknowledging the source message or advancing a checkpoint past it. If the source offset and DLQ cannot be committed atomically, use an outbox/ledger or an explicit reconciliation design. A relational table is one implementation; a managed queue has its own retention, receive-count, and redrive behavior, which must be checked in that service's documentation.
 
-A database-backed DLQ table is better than a flat file for analytical pipelines because it is queryable. You can find the top rejection reasons, track DLQ counts over time, and run targeted reprocessing queries without parsing files.
+Monitor both rates and backlog: rejections per run and by error/cohort, pending age and count, redrive success/failure, and whether source progress is blocked. Thresholds such as 5% or fixed pending counts are examples only; derive paging from freshness and completeness contracts. A low aggregate rate must not hide a missing critical cohort.
 
-Monitoring has two layers. First, per-run rate monitoring: calculate the rejection rate (DLQ count / total rows) after every pipeline run. Alert at a threshold — typically 5% rejection rate triggers a P1 alert, 1–5% triggers a P3 warning. A sudden spike in rejection rate often indicates a source schema change. Second, cumulative pending count monitoring: alert if the DLQ has more than a fixed number of unresolved pending records, which indicates a systemic issue that is not being addressed.
-
-The closing of the loop is the most important part of DLQ design that is usually skipped. There must be a defined process: DLQ records are reviewed daily, root causes are identified, pipeline code or validation rules are updated to fix the root cause, and records are reprocessed using a dedicated reprocessing job. A DLQ that accumulates indefinitely without reprocessing is just delayed data loss.`,
+Reprocessing should be bounded and audited. Validate with a dry run, claim records safely when concurrent workers operate, apply idempotent destination writes, and update the DLQ status in the same transaction where possible. Unexpected infrastructure or programming failures should roll back and surface rather than being counted as another invalid row. Keep unresolved records until an authorized resolution; resolved-record retention and deletion are separate policy-controlled steps.`,
           },
           {
             q: 'Q4. Describe the circuit breaker pattern. When would you use it in a data pipeline?',
-            a: `A circuit breaker is a resilience pattern that stops sending requests to a failing downstream system when the failure rate exceeds a threshold. The name comes from electrical circuit breakers: when a circuit overloads, the breaker trips and cuts the circuit to prevent damage.
+            a: `A circuit breaker tracks selected dependency-health failures across calls within its configured scope. In CLOSED, calls flow and eligible failures are counted. At the configured threshold it opens; while OPEN, calls fail fast without contacting the dependency. After a cooldown, HALF_OPEN permits a limited probe. Successful probes close the breaker according to its recovery rule; failed probes reopen it.
 
-The circuit breaker has three states. Closed is normal operation — all requests pass through, failures are counted. Open is the tripped state — all requests fail immediately without even attempting the call, giving the downstream system time to recover without continued load pressure. Half-open is the test state — after a cooldown period, one probe request is allowed through. If the probe succeeds, the circuit closes and normal operation resumes. If it fails, the circuit opens again for another cooldown period.
+Use it when repeated calls to a failing dependency would consume scarce workers, connections, or downstream capacity. Count timeouts, selected server failures, or throttling according to the endpoint contract; do not count row validation, bad credentials, programming defects, or every exception as service-health evidence. Each call should still have a timeout and bounded retry budget.
 
-In data engineering, circuit breakers are most valuable when a pipeline calls external services that can become temporarily unavailable: payment APIs, shipping APIs, geocoding services, CRM systems. Without a circuit breaker, a pipeline calling a temporarily down API keeps trying, consuming connection pool slots, creating timeout delays, and potentially cascading the failure to other parts of the pipeline. With a circuit breaker, once the API is clearly down, new requests fail immediately, the pipeline logs the circuit open state, and the circuit automatically tests recovery.
+A typical in-process breaker protects only that process or instance; it is not a fleet-wide switch. A distributed deployment may also need concurrency limits, shared gateway controls, or coordinated load shedding. A circuit-open result is not an empty successful dataset: propagate a failure or record an explicit deferred/partial state with a recovery cursor. Connection pooling reuses and bounds connections, but does not provide the same health policy.
 
-For internal services like databases, circuit breakers are less necessary because database connection pooling already provides similar protection. But for external third-party APIs where the pipeline has no visibility into the service's health — Stripe, ShipFast, a vendor SFTP — a circuit breaker prevents 15 minutes of timeout waits from blocking an entire pipeline run.
-
-The circuit breaker threshold should be tuned to the service's typical failure patterns. A service with occasional brief 503 errors during deploys should have a higher failure threshold (10 failures in 60 seconds) than a service with consistently high reliability where any failure is unusual.`,
+Tune thresholds and cooldowns from observed service behavior and the pipeline's deadline. A single universal number such as five failures in a minute cannot be assumed correct for every dependency. Measure opens, half-open probes, recovery, and time spent rejecting calls, then test that the breaker does not suppress valid work after recovery.`,
           },
           {
             q: 'Q5. A pipeline processes 50,000 rows and one row causes an unhandled exception that crashes the entire pipeline. How do you redesign the error handling?',
-            a: `The root cause is that the exception propagated from the row-processing logic all the way up to crash the pipeline. The correct redesign has three parts.
+            a: `First, define the row contract and raise an explicit RowValidationError only for a record-specific violation. Catch that type at the row boundary, persist the original record and safe diagnostic to the DLQ, and retain its source key/position. Do not assume ValueError, TypeError, KeyError, or JSONDecodeError always mean bad data; those can also reveal a code defect or an endpoint-wide contract change.
 
-First, wrap row-level processing in a try-except that catches all expected error types and routes failures to the DLQ rather than propagating the exception. Instead of for row in rows: process(row) — which crashes on the first exception — the pattern is: for row in rows: try: result = process(row) except (ValueError, TypeError, KeyError) as e: dlq.write(row, str(e)); continue. The continue statement ensures processing resumes with the next row after a failure. The row goes to the DLQ with the full error context for later investigation.
+Second, let infrastructure, schema-wide, and unknown failures propagate to the batch/orchestrator boundary. Retry only classified transient failures, with a bounded attempt/time budget and an operation-safe replay strategy. For PostgreSQL serialization/deadlock errors, restart the entire transaction. If the write outcome is ambiguous, use idempotency or reconciliation rather than blindly replaying side effects.
 
-Second, distinguish error types at the catch point. Data errors (ValueError, TypeError, KeyError, custom validation errors) should be caught at the row level and sent to the DLQ. Infrastructure errors (network timeouts, database connection failures) should propagate upward to be retried at the batch or pipeline level. Catching all exceptions at the row level and silently continuing would swallow infrastructure failures that indicate the entire pipeline needs to stop and retry.
+Third, checkpoint only after each source record is durably written or quarantined. A DLQ write and source acknowledgment should share a transaction where possible; otherwise reconcile them. Use batch-level transactions and idempotent destination keys so a task restart does not duplicate already committed rows.
 
-Third, monitor the DLQ rate and set an appropriate circuit-breaking threshold. If 20% of rows are being sent to the DLQ, continuing to process the remaining 80% is not useful — the batch has a systemic problem (schema change, source data corruption) that requires investigation before any more processing. Add a check after each batch: if rejection_rate > 0.2, abort the pipeline and send a P0 alert rather than loading data from a systemically broken batch to the destination.
-
-The redesigned error flow: row-level data errors → DLQ (row processed, pipeline continues), infrastructure errors → retry with backoff (batch retried), high DLQ rate → abort and alert (pipeline stops, human investigates). This handles the three realistic failure scenarios correctly without either crashing on one bad row or silently continuing when the entire batch is corrupt.`,
+Finally, evaluate quality before publication: aggregate reject rate, required cohort completeness, freshness, and source counts. A policy-approved partial result must be labeled as such with exclusions and a recovery path. If a critical cohort is missing, block publication even when the overall rejection percentage is small. This separates recoverable row errors from systemic failures without silently dropping data or treating every invalid batch as acceptable.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1192,23 +1582,23 @@ The redesigned error flow: row-level data errors → DLQ (row processed, pipelin
         {[
           {
             q: 'Catching every exception at the row level with except Exception: pass',
-            a: 'This swallows infrastructure failures — a database connection drop looks identical to one bad row, so the pipeline silently "succeeds" while quietly failing to write most of its data. Part 02\'s classifier exists so row-level and infrastructure-level exceptions are caught separately and handled differently, never with one blanket except.',
+            a: 'This swallows infrastructure failures and programming defects: a database connection drop looks identical to one bad row, so the pipeline may silently "succeed" while failing to write data. Catch only an explicit row-contract exception at the row boundary; let other errors propagate to the batch/orchestrator policy. If an exception is logged and deliberately re-raised, do so without exposing raw payloads or secrets.',
           },
           {
             q: 'Retrying without any backoff — just calling the function again in a tight loop',
-            a: 'A tight retry loop against a struggling service is the thundering-herd problem at its worst — no time given for recovery, and CPU spent spinning instead of waiting. Part 03\'s retry_with_backoff exists specifically to replace "try again immediately" with a delay that actually gives the downstream system a chance.',
+            a: 'A tight retry loop adds load precisely when a dependency may be overloaded. Use a capped delay with jitter where appropriate, honor a valid Retry-After value, and limit attempts and elapsed time. A retry policy must also consider call timeouts and the overall freshness deadline; sleeping alone does not bound a blocked call.',
           },
           {
             q: 'Writing to the DLQ but never actually looking at it',
-            a: 'A DLQ nobody queries is functionally the same as silently dropping the data — Part 05\'s entire "closing the loop" section exists because the reprocessing step is the part that\'s usually skipped. Set up the daily monitoring query before the first record ever lands in the table.',
+            a: 'A DLQ nobody monitors becomes delayed data loss. Track pending count and age, rejection reasons, critical cohorts, redrive outcomes, storage/retention, and ownership. Define a dry-run and bounded replay process before the first record lands; keep raw data access-controlled and do not auto-delete unresolved records.',
           },
           {
             q: 'Setting an alert threshold once and never revisiting it as the pipeline\'s scale changes',
-            a: 'A 5% DLQ threshold tuned for a 2,000-row pipeline means 100 bad rows trip a P1 page; the same threshold on a pipeline that grew to 500,000 rows means 25,000 bad rows before anyone is paged. Revisit alert thresholds whenever the underlying data volume changes meaningfully.',
+            a: 'A percentage alone can hide important failures, especially with small denominators or a critical cohort that is entirely absent. Derive thresholds from data contracts and consumer impact, evaluate aggregate and cohort-level counts, and revalidate them as volume, freshness needs, or source behavior changes. A threshold is policy, not a universal constant.',
           },
           {
             q: 'Assuming a circuit breaker replaces the need for retries, or vice versa',
-            a: 'They solve different problems at different scopes — retries handle one call\'s transient failure, the circuit breaker stops an entire fleet of calls once a service is clearly down. Part 04\'s pattern is meant to wrap calls that are ALSO individually retried; using only one of the two leaves a gap the other was built to cover.',
+            a: 'They solve different problems: bounded retries handle an eligible call failure; a circuit breaker limits repeated calls after classified dependency-health failures within its configured scope. A typical process-local breaker does not control an entire fleet. Keep both aligned with concurrency limits, safe replay semantics, and orchestration deadlines; never convert an open breaker into an empty successful result.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1230,29 +1620,34 @@ The redesigned error flow: row-level data errors → DLQ (row processed, pipelin
 
         {[
           {
-            error: `Pipeline retries a 401 Unauthorized API response 5 times with exponential backoff — wastes 63 seconds before failing with the same error`,
-            cause: 'The retry logic catches all HTTP errors without distinguishing transient from permanent. A 401 means the API credentials are wrong — this cannot be fixed by waiting and retrying. The credentials will be wrong on attempt 2, 3, 4, and 5 just as they were on attempt 1. Each retry just adds delay before the inevitable failure alert.',
-            fix: 'Classify errors before retrying. 4xx errors (except 429) are permanent client errors that should fail immediately without retrying: if response.status_code in (400, 401, 403, 404, 405, 410, 422): response.raise_for_status() — no retry loop for these. Reserve retries for 429 (rate limit — wait and retry) and 5xx (server error — backoff and retry). The alert fires immediately on 401, an engineer rotates the credentials, and the pipeline resumes in minutes instead of wasting 63 seconds first.',
+            error: `Pipeline retries a 401 Unauthorized API response five times — every repeat fails and delays the actionable alert`,
+            cause: 'The retry logic catches all HTTP errors without distinguishing transient from permanent. A 401 normally needs a documented token refresh or operator action; waiting and repeating the same request with the same credentials does not fix it.',
+            fix: 'Classify using the endpoint contract and operation semantics. A 401 usually fails fast unless a documented credential-refresh flow applies. Do not encode “all 4xx except 429 fail, all 5xx retry” as a universal rule: 408, 409, 422, 501, and other statuses have endpoint-specific meaning. Retry only selected failures when the operation is safe and the attempt/deadline budget allows it. For 429, parse Retry-After and defer if it exceeds the run budget.',
           },
           {
             error: `Circuit breaker never opens — service has been returning 503 for 10 minutes but the pipeline keeps creating new connections and timeouts`,
-            cause: 'The circuit breaker is counting exceptions but the requests are timing out (requests.Timeout) rather than returning 503 responses. The circuit breaker was implemented to count only HTTP 503 status codes but not timeout exceptions. Timeouts never increment the failure counter.',
-            fix: 'The circuit breaker must count all failure types, not just specific HTTP status codes. In the _on_failure method, count both HTTP error responses AND network exceptions (Timeout, ConnectionError). Alternatively, wrap the circuit breaker at a higher level that catches all exceptions from the function call rather than inside the HTTP response handling. Any exception that escapes the wrapped function increments the failure counter.',
+            cause: 'The breaker may only observe successful HTTP transport: if the wrapper returns a 503 response without calling raise_for_status(), no exception reaches the breaker. Alternatively, the predicate may omit classified transport failures or count unrelated exceptions.',
+            fix: 'Make the wrapped operation turn unsuccessful HTTP responses into exceptions (for example, raise_for_status()), then classify failures before updating breaker state. Count dependency-health failures such as eligible timeouts, selected 5xx, and throttling; do not count row validation, authorization, or programming errors as service outages. Test OPEN, HALF_OPEN, and recovery paths, including a probe exception.',
           },
           {
             error: `DLQ file grows to 10 GB and fills the pipeline server disk — pipeline crashes with "No space left on device"`,
             cause: 'The DLQ is writing large raw records (each order row is ~2 KB including JSON serialisation) to a local NDJSON file. Over several weeks of accumulation — due to a recurring validation issue that was never investigated — 5 million rejected records fill the disk. The DLQ was designed as a file with no size limit, monitoring, or cleanup.',
-            fix: 'Three changes: (1) Switch to a database-backed DLQ table — database storage is managed and monitored differently from local disk. (2) Add DLQ size monitoring: alert when pending_count > 100,000 records or when the DLQ table exceeds a size threshold. (3) Add automatic cleanup of resolved records: DELETE FROM pipeline.dead_letter_queue WHERE status IN (\'reprocessed\', \'discarded\') AND rejected_at < NOW() - INTERVAL \'30 days\'. For the immediate incident: free disk space with truncate -s 0 /data/dlq/*.ndjson (preserves the file but empties it) and fix the underlying validation issue.',
+            fix: 'First stop growth and preserve evidence: check storage by status and age, confirm backups/replicas, and identify whether any records are unresolved or under a retention/legal hold. Move or archive only resolved records using an audited, verified process; never truncate or delete unresolved DLQ data to clear space. Then address the root cause, add capacity/byte-age alerts and retention controls, and test restore/replay from the archive. A database-backed DLQ still needs storage monitoring and lifecycle policy.',
           },
           {
             error: `Retry logic creates duplicate records — the write succeeded on the first attempt but the response was not received due to a network timeout, causing the retry to insert the same row again`,
             cause: 'The write to the destination succeeded and committed, but the network connection was interrupted before the response was delivered to the pipeline. The pipeline saw a Timeout exception and retried the write, which inserted a second copy of the same row. This is the at-least-once delivery problem — timeouts on writes are ambiguous: the write may or may not have succeeded.',
-            fix: 'Two complementary fixes. First, make the destination write idempotent: use ON CONFLICT (order_id) DO UPDATE so the retry upserts the same data as the first successful write rather than inserting a duplicate. Second, add a UNIQUE constraint on the business key so the conflict can actually be detected. With these in place, a timed-out write that is retried produces the same final state as a single successful write — the retry is harmless. For external API calls where idempotency keys are available, include the idempotency key in the request so the server also handles the duplicate gracefully.',
+            fix: 'Treat the timeout as an ambiguous outcome. For a database sink, use a stable business/idempotency key backed by an enforced unique constraint and an upsert whose arbiter exists; PostgreSQL ON CONFLICT requires a matching unique or exclusion constraint. Reconcile the committed state before retrying when needed. For an external API, use the provider-supported idempotency key and understand its scope/retention; a key is not an eternal guarantee. Retry the entire transaction for serialization/deadlock errors.',
           },
           {
             error: `Alert fatigue — on-call engineers start ignoring Slack alerts because 90% of them resolve automatically within minutes`,
             cause: 'The alerting threshold is set to fire on every transient error, including ones that the retry logic handles successfully within 2 minutes. Engineers receive dozens of alerts per day that say "Pipeline Error" and then "Pipeline Recovered" immediately after. Over weeks, the alert channel becomes noise and real P1 alerts are missed in the flood.',
-            fix: 'Implement tiered alerting. Only fire alerts for conditions that require human action: all retries exhausted and pipeline failed (not first retry), rejection rate exceeds threshold (systemic data quality issue), SLA deadline missed (data is actually stale for analysts), permanent errors like 401/403/schema mismatch (need human fix). Transient errors that resolve within the retry budget should be logged at WARNING level but not trigger alerts. Use a 5-minute resolution window: only alert if the condition persists for more than N minutes rather than alerting the instant it appears. This separates transient noise from real problems.',
+            fix: 'Implement policy-based alerting. Alert on exhausted retries, contract/credential failures, violated freshness or completeness objectives, and critical-cohort failures; record transient retries as metrics/logs unless they breach a service-specific budget. Use an observation or resolution window only where it fits the dependency and data deadline. Avoid a universal fixed wait or aggregate percentage, and ensure alert delivery itself is monitored.',
+          },
+          {
+            error: `Aggregate DLQ rate is below threshold, but an entire required store or region is absent from the published dataset`,
+            cause: 'The pipeline evaluates only total rejected rows / total rows. A small critical cohort can be completely rejected while a much larger healthy population keeps the aggregate percentage below threshold.',
+            fix: 'Track expected, accepted, rejected, and missing counts for required cohorts. Block publication when a required cohort violates its completeness contract, even if the aggregate rate passes. If the dataset contract permits partial publication, label it explicitly, record exclusions and freshness, and provide a replay/reconciliation path.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1283,6 +1678,29 @@ The redesigned error flow: row-level data errors → DLQ (row processed, pipelin
         ))}
       </section>
 
+      <section style={{ marginBottom: 64 }} data-toc-kind="plain">
+        <SectionTag text="// Official References" />
+        <SectionTitle>Standards and Service Documentation</SectionTitle>
+        <Para>
+          These references support specific protocol and product behaviors in
+          this lesson. Check the documentation for the exact versions and
+          endpoints deployed in your own pipeline; service retry and retention
+          behavior is not interchangeable across providers.
+        </Para>
+        <ul style={{ color: 'var(--muted)', lineHeight: 1.9, paddingLeft: 24 }}>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3" target="_blank" rel="noopener noreferrer">RFC 9110 §10.2.3 — Retry-After</a></li>
+          <li><a href="https://www.postgresql.org/docs/current/mvcc-serialization-failure-handling.html" target="_blank" rel="noopener noreferrer">PostgreSQL — Serialization Failure Handling and complete-transaction retries</a></li>
+          <li><a href="https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/" target="_blank" rel="noopener noreferrer">Amazon Builders&rsquo; Library — Timeouts, retries, and backoff with jitter</a></li>
+          <li><a href="https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/" target="_blank" rel="noopener noreferrer">AWS Architecture Blog — Exponential Backoff and Jitter</a></li>
+          <li><a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-configure-dead-letter-queue-redrive.html" target="_blank" rel="noopener noreferrer">Amazon SQS — Dead-letter queue redrive behavior</a></li>
+          <li><a href="https://docs.stripe.com/api/idempotent_requests" target="_blank" rel="noopener noreferrer">Stripe API — Idempotent requests and key retention</a></li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/tasks.html" target="_blank" rel="noopener noreferrer">Apache Airflow 3.4.1 — Task retries, retry policies, and execution timeouts</a></li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/deadline-alerts.html" target="_blank" rel="noopener noreferrer">Apache Airflow 3.4.1 — Experimental Deadline Alerts</a></li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/administration-and-deployment/logging-monitoring/callbacks.html" target="_blank" rel="noopener noreferrer">Apache Airflow 3.4.1 — Callback types and callback logging</a></li>
+          <li><a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/sla-to-deadlines.html" target="_blank" rel="noopener noreferrer">Apache Airflow 3.4.1 — Migrating from removed SLAs to Deadline Alerts</a></li>
+        </ul>
+      </section>
+
       {/* ── Key Takeaways ────────────────────────────────────────────── */}
 
       <DEWorkshop title="Budget retries against the delivery deadline"
@@ -1310,16 +1728,18 @@ print(f"accepted={accepted} rejected={rejected} "
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Classify every error before deciding what to do: transient errors (network timeout, 5xx, 429, deadlock) should be retried with backoff. Permanent errors (401, 403, schema mismatch, disk full, bad credentials) should fail immediately and alert. Never retry a permanent error — it wastes time and delays the human intervention the error requires.',
-        'Exponential backoff formula: delay = min(base × 2^attempt, max_delay). Attempt 1: ~1s, attempt 2: ~2s, attempt 3: ~4s, attempt 4: ~8s. Always add jitter. Full jitter selects a random value between 0 and the computed cap, spreading retries from multiple parallel clients evenly across the window and preventing thundering herds.',
-        'Rate limit (429) responses require special handling: read the Retry-After header for the exact wait time instead of using exponential backoff. The API is telling you exactly how long to wait. Using a shorter generic backoff will result in another 429 immediately.',
-        'The circuit breaker has three states: closed (normal operation), open (all requests fail immediately — service gets time to recover), half-open (one probe request allowed to test recovery). Use circuit breakers for external third-party APIs where repeated timeouts would waste pipeline execution time and add load to a failing service.',
-        'A Dead Letter Queue is a quarantine, not a trash can. Store the complete raw record, the error type, the error message, the run ID, and the source key. Monitor pending DLQ counts. Alert at 5% rejection rate. Build a reprocessing job that can retry quarantined records after fixing the root cause.',
-        'The DLQ rejection rate threshold determines alert urgency. Below 1%: normal DLQ activity, log only. 1–5%: P3 warning, investigate next business day. Above 5%: P1 alert, investigate immediately. Above 20%: P0 — abort the pipeline — the batch has a systemic problem.',
-        'Handle errors at the right level. Row-level data errors (ValueError, invalid field) go to DLQ — catch them per row, continue processing. Infrastructure errors (connection timeout, 5xx) propagate up to the batch level for retry. High DLQ rate triggers pipeline abort rather than loading corrupted data.',
-        'Alert quality is as important as alert quantity. A good alert contains: pipeline name and run ID, error message, data impact (how stale is the data), rows processed before failure, DLQ count, checkpoint position, diagnostic links to Airflow logs and Snowflake query history, and automated recovery status.',
-        'Alert fatigue is a reliability risk. If engineers ignore alerts because 90% resolve automatically, real P1 incidents get missed. Only alert on conditions that require human action: all retries exhausted, SLA missed, permanent errors, high DLQ rate. Transient errors that resolve within the retry budget should be logged, not alerted.',
-        'The five-tier alerting model: P0 (abort the pipeline) — DLQ count exceeds 20% of processed rows, a systemic problem too large for row-level quarantine to absorb. P1 (page immediately) — SLA breach, authentication failure, schema mismatch, 5% DLQ rate. P2 (investigate within 1 hour) — all retries exhausted, DLQ growing across consecutive runs. P3 (investigate within 24 hours) — single run failed but recovered, DLQ has new records. No alert — log only — transient errors that resolved, successful runs.',
+        "Classify using the endpoint/data contract, database SQLSTATE, operation semantics, and impact. A 404 or 5xx is not enough by itself to decide; only an explicit row-contract violation belongs in a row-level DLQ.",
+        "A timeout after a write is an ambiguous outcome. Use a stable idempotency key, enforced unique constraint/upsert, or reconciliation before replaying side effects.",
+        "Bound retries by attempt count, elapsed time, per-call timeouts, and the pipeline freshness deadline. Five attempts includes the initial call in the example decorator; Airflow's retries count is a separate, versioned setting.",
+        "Use capped exponential backoff with an appropriate jitter distribution to reduce synchronized retry bursts. Jitter reduces contention but does not guarantee a uniform request rate; keep state per operation.",
+        "For HTTP 429, parse Retry-After as delay-seconds or HTTP-date. Do not silently replace malformed values or retry before a valid server-requested time; defer/fail explicitly if the wait exceeds the remaining budget.",
+        "For PostgreSQL SQLSTATE 40001 and 40P01, roll back and retry the complete transaction, including the reads and decisions that generated its writes. Retry only known conditions with bounded attempts.",
+        "A circuit breaker counts classified dependency-health failures within its scope. A typical process-local breaker is not fleet-wide, and OPEN must never be reported as a successful empty dataset.",
+        "Persist a DLQ record before acknowledging/checkpointing beyond its source position. Protect raw payloads with access, encryption, audit, and retention controls; keep secrets and raw data out of normal logs.",
+        "Redrive in bounded, concurrency-safe batches. Use dry runs, idempotent destination writes, and an atomic status update where possible; let unexpected infrastructure/programming errors roll back and surface.",
+        "Publication gates must check aggregate and critical-cohort completeness. A low overall rejection percentage cannot make a missing required store, region, or partition complete.",
+        "Thresholds, paging tiers, and resolution windows are dataset/service policies, not universal constants. Alerts should state impact, safe error classification, progress, checkpoint, remaining budget, and owner while avoiding sensitive payloads.",
+        "Airflow APIs are version-specific: Airflow 3 removed SLA; Deadline Alerts are experimental in Airflow 3.1+. Deadline alerts notify but do not cancel a task, and task execution_timeout applies per attempt.",
       ]} />
 
 
