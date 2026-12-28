@@ -1136,28 +1136,32 @@ LIMIT 3;
   },
 
   [`${E}/security-compliance`]: {
-    answer: 'Data engineers secure data in transit (TLS) and at rest (encryption), restrict access with least privilege, treat personally identifiable information (PII) carefully, and build pipelines that can meet GDPR and CCPA duties such as deleting or exporting a person\'s data on request.',
+    answer: 'Data engineers use least-privilege identities, protect personal data in transit and at rest, and implement approved privacy-request workflows. GDPR and CCPA scope, rights, exceptions, and deadlines differ, so technical controls must follow the responsible privacy owner’s decision.',
     points: [
-      'Encryption in transit and at rest are separate; you need both.',
-      'Tag, minimise and mask PII; keep it out of dev environments.',
-      'Design deletion and access-export into every pipeline that touches personal data.',
+      'Test actual permissions with each service and analyst identity; role names alone do not prove least privilege.',
+      'Prefer synthetic non-production data; stable hashes and pseudonyms can remain linkable personal data.',
+      'Track approved request scope and destination-level verification; a SQL DELETE or scheduled key deletion is not proof of completion.',
     ],
     example: {
-      label: 'A right-to-erasure request across tables',
+      label: 'A transactional deletion is only one step',
       lang: 'sql',
-      code: `-- delete a person's data; keep anonymised facts for reporting
+      code: `-- Disposable FreshCart playground data only; this is not a complete rights workflow.
+-- Run only after the responsible privacy owner approves the request and scope.
 BEGIN;
-UPDATE orders SET customer_id = NULL WHERE customer_id = 20;
+DELETE FROM orders WHERE customer_id = 20;
 DELETE FROM customers WHERE customer_id = 20;
 COMMIT;
 
-SELECT COUNT(*) AS remaining FROM customers WHERE customer_id = 20;`,
+-- This verifies only the customers table in this in-memory example.
+SELECT COUNT(*) AS remaining
+FROM customers
+WHERE customer_id = 20;`,
     },
     check: {
       question: 'Which right lets a person ask a company to delete their personal data?',
       options: ['Right to portability', 'Right to erasure', 'Right to object', 'Purpose limitation'],
       answer: 1,
-      explanation: 'These rights provide deletion mechanisms subject to each law’s scope, conditions and exceptions. Follow the approved request-handling process.',
+      explanation: 'The right and response depend on the applicable law, request verification, scope, conditions, and exceptions. A completed SQL transaction is only one destination’s evidence.',
     },
   },
 

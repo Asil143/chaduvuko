@@ -10,7 +10,7 @@ import { Metadata } from 'next'
 export const metadata: Metadata = {
   title: 'Security and Compliance for Data Engineers | Chaduvuko',
   description:
-    'GDPR and the CCPA — what they mean for your pipelines and how to build systems that are compliant by design.',
+    'Apply least-privilege security and privacy-aware data engineering. Understand GDPR and CCPA scope, request handling, breach duties, pseudonymisation and deletion verification.',
 }
 
 /* ─── Local components ───────────────────────────────────────────────────── */
@@ -189,9 +189,9 @@ export default function SecurityCompliancePage() {
   return (
     <LearnLayout
       title="Security and Compliance for Data Engineers"
-      description="GDPR and the CCPA — what they mean for your pipelines and how to build systems that are compliant by design."
+      description="Apply least-privilege controls and privacy-aware pipeline design; verify data rights workflows without treating technical controls as legal advice."
       section="Data Engineering — Lesson 44"
-      readTime="50 min"
+      readTime="75 min"
     >
 
       {/* ── Last Verified ──────────────────────────────────────────────── */}
@@ -209,21 +209,21 @@ export default function SecurityCompliancePage() {
         marginBottom: 36,
       }}>
         <span style={{ fontSize: 9, opacity: 0.9 }}>✦</span>
-        Engineering guidance — consult the linked official rules for applicability and current requirements
+        Engineering guidance — checked December 27, 2026; confirm current rules and applicability
       </div>
 
       {/* ── Why This Matters ───────────────────────────────────────────── */}
       <Para>
-        Most data engineering tutorials teach you how to build pipelines that work.
-        Almost none teach you how to build pipelines that are <em>legal</em>. That gap
-        will cost you at some point — either in production when your company faces a GDPR
-        audit, or in an interview when a hiring manager at Stripe or Venmo asks how
-        you handle PII in your Kafka topics.
+        A pipeline can be technically correct and still expose personal data through
+        excessive permissions, uncontrolled copies, or an untested rights workflow.
+        Security and privacy controls belong in the design, deployment, and recovery
+        paths—not only in a policy document or an audit checklist.
       </Para>
       <Para>
-        This lesson covers what you actually need to know as a data engineer: encryption,
-        PII handling, access control, GDPR, and the CCPA (California Consumer Privacy
-        Act). Not legal theory — practical decisions your pipelines must make.
+        This lesson connects encryption, personal-data handling, access control, GDPR,
+        and the California Consumer Privacy Act (CCPA, as amended by the CPRA) to
+        concrete engineering work. The examples are not a legal determination that a
+        particular law applies to an organization or request.
       </Para>
 
       <Callout type="tip">
@@ -245,12 +245,12 @@ export default function SecurityCompliancePage() {
           {
             icon: '👤',
             title: 'Insider access',
-            body: 'A junior analyst can SELECT * from the customer table and export 2 million email addresses to a CSV. Most breaches come from inside, not outside.',
+            body: 'An overprivileged or compromised account can read or export data it does not need. Limit each identity, monitor sensitive access, and test the denied path.',
           },
           {
             icon: '🌐',
             title: 'External breach',
-            body: 'An attacker who gets into your Kafka broker or S3 bucket reads every event your system has ever produced. Data at rest must be encrypted.',
+            body: 'An attacker who gains access to a broker or storage account may expose the retained data available to that identity. Limit retention and permissions as well as protecting data at rest.',
           },
           {
             icon: '📋',
@@ -321,8 +321,8 @@ export default function SecurityCompliancePage() {
       <Table
         headers={['Key type', 'What it means', 'When to use it']}
         rows={[
-          ['SSE-S3 / SSM managed', 'Cloud provider manages the keys. Easy, free, zero ops.', 'Default for most data. Use unless compliance requires customer-managed keys.'],
-          ['Customer-Managed Keys (CMK)', 'You create and control keys in KMS / Azure Key Vault. You can rotate and revoke.', 'PII, financial data, healthcare. Required by PCI-DSS and many enterprise customers.'],
+          ['Provider-managed keys', 'The cloud provider manages the storage-encryption keys.', 'A common baseline. Confirm the service, account, and configuration actually enable it.'],
+          ['Customer-managed keys', 'Your organization controls key policies, rotation settings, and selected lifecycle actions in KMS / Key Vault.', 'Use when a documented threat model, contract, or control requirement justifies the additional operations and recovery work. A key choice alone does not establish compliance.'],
           ['Client-side encryption', 'You encrypt before sending to the cloud. Cloud never sees plaintext.', 'Highest sensitivity. Significant operational overhead. Rare in practice.'],
         ]}
       />
@@ -331,9 +331,11 @@ export default function SecurityCompliancePage() {
       <Para>
         Full-disk encryption protects you if storage is stolen. It does not protect you
         from a legitimate database user running <code>SELECT email, phone FROM users</code>.
-        For fields like SSN numbers, phone numbers, and payment card data, you need
-        column-level encryption — the field is stored as ciphertext in the database, and
-        only systems with the decryption key can read the real value.
+        For high-impact fields, consider field-level encryption, tokenisation, a
+        restricted vault, or a combination of controls based on the threat model and
+        query needs. Field-level encryption stores ciphertext in the database; only
+        systems with the required key can decrypt it, which also changes search,
+        joins, rotation, and recovery behavior.
       </Para>
 
       <CodeBlock lang="python" code={`# Column-level encryption with Python (Fernet symmetric encryption)
@@ -395,12 +397,21 @@ row = {
         rows={[
           ['Direct identifiers', 'Full name, SSN number, driver\'s license number, passport, phone, email', 'High — identifies person directly'],
           ['Quasi-identifiers', 'Zip Code + birthdate + gender (can re-identify when combined)', 'Medium — risky in combination'],
-          ['Sensitive personal data (CCPA / GDPR)', 'Health data, financial data, biometrics, precise geolocation, race, religion, sexual orientation', 'Very high — stricter rules apply'],
+          ['Sensitive or specially protected categories', 'Examples differ by law: GDPR Article 9 includes health, genetic, and certain biometric data and listed sensitive categories; CCPA defines sensitive personal information separately.', 'Use the applicable law’s definitions. Do not assume that GDPR Article 9 and CCPA sensitive-personal-information categories are identical.'],
           ['Derived data', 'Credit score, location history, behaviour profile built from raw data', 'High — still personal data even if derived'],
-          ['Pseudonymous data', 'user_id replacing email (mapping table exists separately)', 'Medium — still PII if re-identification is possible'],
-          ['Anonymous data', 'Aggregated stats with no re-identification path', 'Not PII — regulations do not apply'],
+          ['Pseudonymous data', 'A token or identifier that needs separately protected additional information to attribute it to a person.', 'Treat it as personal data when the applicable law and context do so. A stable token or hash can remain linkable.'],
+          ['Deidentified or anonymous data', 'Data assessed against the applicable law’s identifiability test and any statutory safeguards.', 'Do not infer anonymity from hashing, masking, removing names, or aggregation alone. Record the assessment and safeguards.'],
         ]}
       />
+
+      <Callout type="info">
+        A plain hash of an email or phone number is often guessable and can remain a
+        stable join key. Under GDPR, pseudonymisation is a safeguard applied to personal
+        data, not a synonym for anonymisation. California law has its own definitions
+        and safeguards for pseudonymised and deidentified information. Keep any
+        re-identification data separate and access-controlled; ask the privacy owner
+        to assess the actual dataset and use.
+      </Callout>
 
       <H3>The four things you must do with PII in pipelines</H3>
 
@@ -434,22 +445,30 @@ models:
           pii_type: direct_identifier`} />
       </Card>
 
-      <Card title="3 — Mask or pseudonymise in non-production" accent="#ff9900">
+      <Card title="3 — Prefer synthetic data; protect approved test data" accent="#ff9900">
         <Para>
-          Production data must never be used in development or testing environments without
-          masking. Developers don't need real email addresses to debug a pipeline — they
-          need data in the right format with the right shape.
+          Prefer generated fixtures. If an approved test requires production-derived data,
+          minimize it and apply controls before the copy leaves the protected environment.
+          A stable pseudonym may preserve joins, but it is still linkable and is not a
+          substitute for authorization, access limits, or a privacy review.
         </Para>
         <CodeBlock lang="python" code={`# Data masking for dev/test environments
 import hashlib
+import hmac
 import re
 
-def mask_email(email: str) -> str:
-    """Replace real email with consistent but fake email."""
-    if not email:
-        return email
-    hashed = hashlib.sha256(email.encode()).hexdigest()[:8]
-    return f"user_{hashed}@masked.dev"
+def pseudonymize(value: str, test_only_key: bytes) -> str:
+    """Create a stable, linkable test token; this is not anonymisation."""
+    if not value:
+        return value
+    if not test_only_key:
+        raise ValueError("A separately managed test-only key is required")
+    return hmac.new(test_only_key, value.encode(), hashlib.sha256).hexdigest()
+
+def mask_email(email: str, test_only_key: bytes) -> str:
+    """Preserve join behavior with a separately protected test-only key."""
+    token = pseudonymize(email, test_only_key)[:16]
+    return f"user_{token}@example.test"
 
 def mask_phone(phone: str) -> str:
     """Keep format, replace digits with X except last 4."""
@@ -461,7 +480,8 @@ def mask_ssn(ssn: str) -> str:
     digits = re.sub(r'\D', '', ssn)
     return 'XXX-XX-' + digits[-4:] if len(digits) >= 4 else 'XXX-XX-XXXX'
 
-# Apply during the staging → dev copy process, not in production pipelines`} />
+# Prefer synthetic records. Keep test_only_key outside the dataset and production secrets.
+# Stable pseudonyms remain linkable; never label them anonymous.`} />
       </Card>
 
       <Card title="4 — Control access" accent="#00e676">
@@ -508,11 +528,12 @@ ALTER TABLE customers
       <Table
         headers={['Role', 'Typical permissions']}
         rows={[
-          ['Data Engineer', 'Read/write to raw, silver, gold layers. Create and modify pipelines. No access to prod secrets.'],
-          ['Analyst', 'Read-only on gold/reporting layer. Masked PII columns. No access to raw or silver.'],
-          ['Pipeline Service Account', 'Read source systems. Write to specific target tables only. No login access to database.'],
-          ['Privacy Admin', 'Read unmasked PII. Execute deletion jobs. Access to audit logs.'],
-          ['Admin', 'Full access. Requires approval workflow. Every action logged.'],
+          ['Data Engineer', 'Use task-scoped deployment and debugging access. No routine blanket access to production PII, secrets, or every data layer.'],
+          ['Analyst', 'Read approved reporting views; sensitive columns are masked or excluded unless a separate approved need exists.'],
+          ['Pipeline Service Account', 'Read named sources and write named destinations only. No interactive login or unrelated policy/key administration.'],
+          ['Privacy Request Approver', 'Review identity, applicable scope, exceptions, and destination plan; approval does not grant broad data access.'],
+          ['Deletion Executor', 'Run an approved, narrowly scoped operation and report destination outcomes; no unrestricted platform administration.'],
+          ['Platform Administrator', 'Time-bound, just-in-time access for defined tasks; separate routine administration from data access and audit review.'],
         ]}
       />
 
@@ -526,26 +547,91 @@ ALTER TABLE customers
       </Para>
 
       <CodeBlock lang="sql" code={`-- Row-level security in PostgreSQL
--- Each analyst can only see rows for their assigned region
+-- Illustrative role-bound policy. The application must authenticate the user
+-- as this database role; do not trust a caller-controlled region setting.
 
-CREATE POLICY region_isolation ON customers
-  USING (region = current_setting('app.user_region'));
+CREATE ROLE analyst_northeast NOLOGIN;
+GRANT USAGE ON SCHEMA analytics TO analyst_northeast;
+GRANT SELECT ON analytics.customers TO analyst_northeast;
 
-ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY northeast_only ON analytics.customers
+  TO analyst_northeast
+  USING (region = 'northeast');
 
--- In your application / pipeline connection:
--- SET app.user_region = 'northeast';
--- Now queries on customers only return northeast rows`} />
+ALTER TABLE analytics.customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE analytics.customers FORCE ROW LEVEL SECURITY;
+
+-- Keep application roles away from table ownership, superuser, and BYPASSRLS.
+-- This assumes no broader permissive policy also grants rows; review every policy.
+-- For many regions, use a protected entitlement mechanism and test its trust boundary.`} />
+
+      <H3>Lab: prove each identity has only its required permissions</H3>
+      <Para>
+        Run this example only in a disposable PostgreSQL database with synthetic rows.
+        The group roles express capabilities; the test logins are separate identities.
+        In production, use your normal identity provider and connection controls instead
+        of copying these local role names or authentication settings. Configure local
+        test authentication outside the SQL; never embed a password in the lesson.
+      </Para>
+      <CodeBlock lang="sql" code={`-- Provision with a database administrator in a disposable database
+CREATE SCHEMA raw;
+CREATE SCHEMA analytics;
+
+CREATE TABLE raw.customer_events (
+  event_id text PRIMARY KEY,
+  customer_key text NOT NULL,
+  payload jsonb NOT NULL
+);
+
+CREATE TABLE analytics.customer_summary (
+  customer_key text PRIMARY KEY,
+  order_count bigint NOT NULL
+);
+
+CREATE ROLE pipeline_writer NOLOGIN;
+CREATE ROLE analyst_reader NOLOGIN;
+CREATE ROLE writer_test LOGIN;
+CREATE ROLE analyst_test LOGIN;
+
+GRANT pipeline_writer TO writer_test;
+GRANT analyst_reader TO analyst_test;
+
+REVOKE ALL ON SCHEMA raw, analytics FROM PUBLIC;
+GRANT USAGE ON SCHEMA raw TO pipeline_writer;
+GRANT USAGE ON SCHEMA analytics TO analyst_reader;
+REVOKE ALL ON raw.customer_events, analytics.customer_summary FROM PUBLIC;
+GRANT INSERT ON raw.customer_events TO pipeline_writer;
+GRANT SELECT ON analytics.customer_summary TO analyst_reader;
+
+INSERT INTO raw.customer_events VALUES ('event-1', 'synthetic-1', '{"kind":"test"}');
+INSERT INTO analytics.customer_summary VALUES ('synthetic-1', 1);`} />
+      <CodeBlock lang="sql" code={`-- Connect as analyst_test: the first query should succeed; the second must be denied.
+SELECT * FROM analytics.customer_summary;
+SELECT * FROM raw.customer_events;
+
+-- Connect as writer_test: INSERT should succeed; SELECT must be denied.
+INSERT INTO raw.customer_events VALUES ('event-2', 'synthetic-2', '{"kind":"test"}');
+SELECT * FROM raw.customer_events;`} />
+      <Para>
+        Observe the actual database error for each denied query; do not infer access from
+        a role name or a policy screenshot. Also test the effective permissions of service
+        identities, inherited roles, object owners, and any administrative or break-glass
+        path. Revoke broad inherited grants and set default privileges for future objects
+        where appropriate.
+      </Para>
 
       {/* ── 5. GDPR ────────────────────────────────────────────────────── */}
       <H2>5. GDPR — What Data Engineers Need to Know</H2>
 
       <Para>
-        GDPR (General Data Protection Regulation) is a European Union law that came into
-        force in 2018. Its territorial scope is defined by Article 3, including establishment
-        in the Union and specified offering/monitoring of people in the Union. Residency alone
-        is not the applicability test. The engineering task is to implement the approved data
-        handling obligations and preserve evidence that those controls work.
+        GDPR (General Data Protection Regulation) is an EU regulation in force since 2018.
+        Article 3 covers processing in the context of an establishment in the Union,
+        regardless of where the processing takes place, and certain processing by a
+        non-EU controller or processor when it relates to offering goods or services to
+        people who are in the Union or monitoring their behavior there. Citizenship or a
+        database field saying “EU resident” is not, by itself, the territorial-scope test.
+        The controller and privacy/legal owners determine applicability; engineers
+        implement the approved handling and retain evidence that controls work.
       </Para>
       <Para>
         You don't need to read all 99 articles. As a data engineer, these are the 5 GDPR
@@ -556,13 +642,13 @@ ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
         {[
           {
             article: 'Right to Erasure (Art. 17)',
-            what: 'Article 17 provides a right to erasure in specified circumstances, with exceptions.',
-            de_action: 'Inventory relevant copies and implement the approved deletion or retention decision. Article 12 generally requires a response without undue delay and within one month, with conditional extensions; do not replace this with a universal 30-day rule or assume every backup must be rewritten identically.',
+            what: 'Article 17 provides a right to erasure in specified circumstances and includes exceptions.',
+            de_action: 'Inventory relevant systems and recipients, then implement the controller’s approved decision. Article 12 generally requires a response without undue delay and within one month; a permitted extension can add up to two months with notice. Do not turn that response period into a blanket instruction to rewrite every backup immediately.',
           },
           {
             article: 'Right to Access (Art. 15)',
-            what: 'A user can request a copy of all data you hold about them.',
-            de_action: 'You must be able to extract all records for user_id = X from your data warehouse and deliver them in a readable format. Your data catalogue must tell you every table that contains user data.',
+            what: 'A data subject can request confirmation, access to their personal data, and the information listed in Article 15, subject to the law’s conditions.',
+            de_action: 'Make it possible for the controller’s approved workflow to find and export relevant data in a clear form. A raw dump of every table is not automatically the required response; verify identity, scope, recipient systems, and applicable limits with the privacy owner.',
           },
           {
             article: 'Data Minimisation (Art. 5)',
@@ -571,13 +657,13 @@ ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
           },
           {
             article: 'Purpose Limitation (Art. 5)',
-            what: 'Purpose limitation and lawful-basis requirements govern further processing; fresh consent is not the only possible basis.',
-            de_action: 'Record approved purposes and processing restrictions. Route a proposed new use, including model training, through the responsible privacy review before enabling the pipeline.',
+            what: 'Purpose limitation and a lawful basis govern processing; consent is one possible basis, not a universal prerequisite.',
+            de_action: 'Record the approved purpose and restrictions. Route a proposed new use, including model training, through the responsible privacy review before enabling the pipeline.',
           },
           {
             article: 'Data Breach Notification (Art. 33)',
-            what: 'Article 33 requires notification without undue delay and, where feasible, within 72 hours after awareness, unless the breach is unlikely to risk rights and freedoms.',
-            de_action: 'Maintain audit logs. Know exactly what data was accessed, when, and by whom. Without logs, you cannot scope a breach.',
+            what: 'A controller notifies the competent supervisory authority without undue delay and, where feasible, within 72 hours of becoming aware, unless the breach is unlikely to risk people’s rights and freedoms. A processor notifies its controller without undue delay.',
+            de_action: 'Escalate suspected incidents through the response plan and preserve evidence. The controller/privacy team decides notification; engineers should not treat 72 hours as a universal deadline for every incident or make the legal determination themselves.',
           },
         ].map((item) => (
           <div key={item.article} style={{
@@ -611,52 +697,54 @@ ALTER TABLE customers ENABLE ROW LEVEL SECURITY;
         copies or recovery paths remain. Deleting one key does not prove that every copy is
         erased. Validate the design and legal outcome through the responsible privacy process.
       </Para>
+      <Para>
+        In a production design, evaluate envelope encryption and the boundary at which data
+        keys are scoped before considering per-person keys. A KMS key per end user can create
+        quota, cost, mapping, and operations problems. Keep key identifiers and mappings
+        separate from direct identifiers, and prove that every encrypted copy uses the
+        intended key hierarchy.
+      </Para>
 
-      <CodeBlock lang="python" code={`# Crypto-erasure pattern
-# Each user's PII is encrypted with a unique per-user key
-# Deletion = deleting the key from KMS
+      <CodeBlock lang="python" code={`# Conceptual AWS KMS lifecycle call, not a complete erasure implementation.
+# Provision keys through reviewed infrastructure; do not put personal identifiers in
+# KMS descriptions/tags or create one customer-managed key per person by default.
 
 import boto3
 kms = boto3.client('kms', region_name='us-east-1')
 
-def create_user_key(user_id: str) -> str:
-    """Creation primitive only; callers need an atomic persisted key mapping."""
-    # Review key quotas/costs and make retries safe; never create one key per retry.
-    response = kms.create_key(
-        Description=f'PII encryption key for user {user_id}',
-        Tags=[{'TagKey': 'user_id', 'TagValue': user_id}]
-    )
-    return response['KeyMetadata']['KeyId']
-
-def erase_user(user_id: str, key_id: str):
+def schedule_key_deletion(key_id: str, pending_window_days: int = 30) -> dict:
     """
-    Key-deletion scheduling illustration, not proof of legal erasure.
-    Schedules key deletion — AWS KMS minimum waiting period is 7 days.
-    Verify all keys, plaintext copies, caches and restore paths separately.
+    Schedule a key lifecycle action; this does not verify data erasure.
+    AWS KMS accepts a 7–30 day pending window. In PendingDeletion the key
+    cannot perform cryptographic operations; deletion happens after the window
+    and can be cancelled before it ends.
     """
-    kms.schedule_key_deletion(
+    if not 7 <= pending_window_days <= 30:
+        raise ValueError("AWS KMS pending window must be 7–30 days")
+    return kms.schedule_key_deletion(
         KeyId=key_id,
-        PendingWindowInDays=7  # Minimum allowed by AWS KMS
+        PendingWindowInDays=pending_window_days
     )
-    print(f"Key deletion scheduled for {user_id}; verification remains required.")
-    # Log this action to your audit trail
-    log_audit_event('ERASURE_REQUESTED', user_id=user_id, key_id=key_id)`} />
+
+# Record the returned KeyState/DeletionDate against an opaque approved-request reference.
+# Independently verify all keys, plaintext copies, caches, replicas and restore paths.`} />
 
       {/* ── 6. CCPA ──────────────────────────────────────────────── */}
       <H2>6. California Consumer Privacy Act (CCPA/CPRA)</H2>
 
       <Para>
-        The California Consumer Privacy Act took effect January 1, 2020, and was
-        substantially expanded by the California Privacy Rights Act (CPRA), effective
-        January 1, 2023, with enforcement beginning July 1, 2023. It is the most
-        comprehensive US state privacy law and the de facto standard most companies build
-        to, since a growing list of other states — Virginia, Colorado, Connecticut, Utah,
-        and more — have passed similar laws largely modeled on it.
+        The California Consumer Privacy Act (CCPA), as amended by the California Privacy
+        Rights Act (CPRA), gives covered California consumers specified privacy rights
+        and imposes duties on businesses that meet the statutory definition. Applicability
+        depends on current definitions, thresholds, exemptions, roles, and processing
+        context—not simply on having a customer with a California address. Other state
+        privacy laws have their own scope and requirements; do not treat the CCPA as a
+        substitute for checking the law that applies to a particular system.
       </Para>
 
       <Callout type="info">
-        CCPA applicability depends on statutory definitions, exemptions and qualifying thresholds,
-        including monetary thresholds that are adjusted. Check the <a href="https://cppa.ca.gov/regulations/">current CPPA law, rules and thresholds</a>
+        CCPA applicability depends on statutory definitions, exemptions, business roles, and
+        qualifying thresholds; monetary thresholds are adjusted. Check the <a href="https://cppa.ca.gov/regulations/">current CPPA statutes, rules and thresholds</a>
         rather than copying a historical dollar figure into an engineering policy.
       </Callout>
 
@@ -666,12 +754,12 @@ def erase_user(user_id: str, key_id: str):
         headers={['CCPA Term', 'Plain meaning', 'Your pipeline implication']}
         rows={[
           ['Consumer', 'The California resident whose data is being processed (your user)', 'You must be able to identify all data for a given user_id across your systems'],
-          ['Business', 'The company that decides what data to collect and how to use it (your employer)', 'Your company must maintain a privacy policy and a process for honouring consumer rights requests'],
+          ['Business', 'A defined legal role subject to statutory criteria and exemptions—not simply any company that stores a Californian’s data.', 'Confirm the organization’s role and applicability. Service-provider and contractor duties also depend on the law and written terms.'],
           ['Right to opt-out of sale/share', 'Consumers can opt out of having their data sold or shared for cross-context advertising', 'Pipelines must respect opt-out signals (e.g. Global Privacy Control) and stop sharing that user\'s data downstream'],
-          ['Purpose limitation', 'Data used only for the disclosed purpose at collection', 'Same as GDPR — documented business purpose required per field'],
-          ['Right to delete', 'Consumer can request deletion. Business must delete, with some exceptions.', 'Same deletion capability as GDPR — locate and delete/anonymise across every table and layer'],
-          ['Sensitive personal information', 'SSN, precise geolocation, health data, biometric data, and more get stricter handling rules', 'Extra access controls, plus a consumer right to limit use of this category'],
-          ['Right to correct', 'Consumer can request correction of inaccurate personal information', 'Pipeline must support upserts/corrections that propagate to all downstream tables, not just appends'],
+          ['Purpose and use limits', 'Notice, purpose, and use restrictions apply under the CCPA and its regulations.', 'Record approved uses and propagate opt-outs and other applicable restrictions to covered downstream sharing.'],
+          ['Right to delete', 'A consumer may request deletion, subject to statutory exceptions and applicable procedures.', 'Route the verified request through the approved workflow. Identify covered destinations and recipients; do not assume every backup must be rewritten in place or that setting a key to NULL anonymises a record.'],
+          ['Sensitive personal information', 'The CCPA defines this category and gives consumers a right to limit certain uses or disclosures, subject to exceptions.', 'Classify against the California definition and implement applicable limits; do not infer that every sensitive field has the same handling rule.'],
+          ['Right to correct', 'A consumer may request correction of inaccurate personal information, subject to the law’s conditions.', 'Support approved corrections across relevant systems and preserve source-of-truth and audit semantics.'],
         ]}
       />
 
@@ -680,14 +768,14 @@ def erase_user(user_id: str, key_id: str):
       <Table
         headers={['Area', 'GDPR', 'CCPA/CPRA']}
         rows={[
-          ['Scope', 'Territorial criteria in GDPR Article 3', 'California consumers and qualifying entities, subject to definitions/exemptions'],
-          ['Legal basis', 'Consent, legitimate interest, contract, legal obligation, vital interest, public task', 'Notice-and-opt-out model — collection generally does not require consent, but sale/sharing requires an opt-out'],
-          ['Rights-response timing', 'Generally one month; conditional extensions under Article 12', 'Generally 45 days for specified requests; conditional extension to 90 days total'],
+          ['Scope', 'Article 3 establishment and specified offering/monitoring criteria', 'California consumers and covered businesses, subject to definitions, thresholds and exemptions'],
+          ['Lawful basis / use rules', 'A lawful basis is required; consent is only one possible basis.', 'Notice, purpose limits, opt-out and other duties depend on the right, role, and processing context.'],
+          ['Rights-response timing', 'Generally one month; an Article 12 extension of up to two additional months may apply with notice.', 'Generally 45 calendar days for covered requests; one extension of up to 45 more days may apply with notice. Check current rules and exceptions.'],
           ['Right to access', 'Yes — detailed Subject Access Request', 'Yes — right to know what categories and specific pieces of data are collected'],
-          ['Data breach notification', '72 hours to regulator', 'No fixed statutory deadline under CCPA itself; state breach-notification statutes apply separately'],
+          ['Data breach notification', 'A controller generally notifies the supervisory authority within 72 hours of awareness unless the breach is unlikely to risk people’s rights and freedoms; processors notify controllers without undue delay.', 'CCPA rights and California’s separate breach-notification statute are distinct. California Civil Code §1798.82 currently generally requires covered individual notices within 30 calendar days, with statutory delay exceptions. Other duties may also apply.'],
           ['Penalties', 'Depend on the infringed provision and statutory criteria', 'Consult current adjusted amounts and enforcement rules'],
-          ['DPO requirement', 'Required for certain organisations', 'No formal DPO requirement, but CPRA requires a cybersecurity audit and risk assessment for high-risk processing'],
-          ['Cross-border transfer', 'Adequacy decisions or standard clauses', 'No CCPA-specific cross-border transfer restrictions'],
+          ['Governance requirements', 'A DPO is required only in specified cases; check Article 37 criteria.', 'Some covered businesses have risk-assessment duties from January 1, 2026; cybersecurity-audit certifications are phased from 2028–2030, and ADMT rules begin in 2027. Check the current CPPA regulations for applicability and transition dates.'],
+          ['Cross-border transfer', 'Adequacy decisions or standard clauses may be relevant.', 'The CCPA does not create a GDPR-style adequacy regime; other privacy, security, contract, and sectoral requirements may still constrain a transfer.'],
         ]}
       />
 
@@ -701,9 +789,9 @@ def erase_user(user_id: str, key_id: str):
       <H2>7. Compliance by Design — A Practical Checklist</H2>
 
       <Para>
-        Compliance bolted on after a pipeline is live is expensive and incomplete.
-        Compliance built into the pipeline from the start is cheap and reliable. Here is
-        the checklist you run when designing any pipeline that touches personal data.
+        Controls added after producers and consumers depend on a pipeline may require
+        coordinated changes across storage, exports, access roles, and recovery paths.
+        Use this checklist while designing any pipeline that touches personal data.
       </Para>
 
       <div style={{ display: 'grid', gap: 12, margin: '20px 0' }}>
@@ -712,33 +800,33 @@ def erase_user(user_id: str, key_id: str):
             phase: 'Before you build',
             checks: [
               'What personal data does this pipeline touch? List every field.',
-              'What is the documented business purpose for each field?',
-              'Do we have valid consent (or a legitimate interest) for each use?',
+              'What approved purpose and lawful basis apply? Do not assume consent is always required or that legitimate interest always applies.',
+              'Which controller, processor, service-provider, or contractor roles and jurisdictions are in scope?',
               'Is there a simpler version of this data that achieves the same goal (minimisation)?',
               'Where will data be stored? Which region? Who has access?',
-              'What is the retention period? How will it be enforced?',
+              'What retention and deletion rules have the responsible owner approved, including exceptions and restore paths?',
             ],
           },
           {
             phase: 'When you build',
             checks: [
               'TLS enforced on all connections — no plaintext data in transit.',
-              'Encryption at rest enabled — using CMK if data is sensitive.',
+              'Encryption at rest enabled; choose key management from documented control, threat, and recovery requirements.',
               'PII columns tagged in the data catalogue.',
-              'PII masked or pseudonymised in dev/test environments.',
-              'Column masking policies applied in the warehouse — analysts see masked data by default.',
+              'Use synthetic data in dev/test where possible; protect approved derived data because masking may remain linkable.',
+              'Test warehouse masking policies and effective roles rather than assuming a default presentation.',
               'Access is role-based — no direct grants to individual users.',
-              'Audit logging enabled — who read what, when.',
-              'Deletion logic exists and is tested — can delete all records for user_id = X.',
+              'Audit evidence records sensitive actions without copying unnecessary personal payloads.',
+              'Rights-request workflows are tested for verification, approved scope, destinations, retries, and evidence.',
             ],
           },
           {
             phase: 'When you go live',
             checks: [
-              'Retention job scheduled — old data deleted automatically after retention period.',
+              'Retention controls are monitored; deletion and backup-restoration behavior are tested.',
               'Breach response runbook exists — know who to call and what to do.',
               'Data location documented — regulator can ask "where is this data stored?"',
-              '"Right to access" query documented — can export all data for one user on request.',
+              'Approved access/correction/deletion workflows are documented, tested, and routed to the responsible privacy owner.',
             ],
           },
         ].map((group) => (
@@ -775,10 +863,11 @@ def erase_user(user_id: str, key_id: str):
       <H2>8. Audit Logging</H2>
 
       <Para>
-        Audit logs answer "who did what, to which data, and when." They are your proof of
-        compliance, your first tool in a breach investigation, and your defence in a
-        regulatory audit. They are also one of the most commonly skipped pieces of data
-        infrastructure.
+        Audit logs can answer "which identity did what, to which resource, and when."
+        They provide evidence for incident response and control testing, but a log entry
+        alone does not prove that a request was legally applicable or fully completed.
+        Capture enough context to investigate while avoiding unnecessary copies of
+        personal data in the log itself.
       </Para>
 
       <CodeBlock lang="python" code={`# Minimal audit log event — write this to an immutable audit log table
@@ -789,9 +878,9 @@ import json
 
 def log_audit_event(
     action: str,            # READ_PII, DELETE_RECORD, EXPORT_DATA, SCHEMA_CHANGE
-    actor: str,             # user_id or service_account_name of who did it
+    actor: str,             # authenticated principal or service-account identifier
     resource: str,          # table name, pipeline name, file path
-    record_id: str = None,  # user_id or record_id affected (if applicable)
+    request_ref: str = None,  # opaque request reference; do not log raw personal data
     metadata: dict = None,  # any additional context
 ):
     event = {
@@ -799,7 +888,7 @@ def log_audit_event(
         'action': action,
         'actor': actor,
         'resource': resource,
-        'record_id': record_id,
+        'request_ref': request_ref,
         'metadata': metadata or {},
     }
     # Write to immutable audit log — append only, no updates, no deletes
@@ -807,14 +896,14 @@ def log_audit_event(
     print(json.dumps(event))  # Replace with your log sink
 
 # Examples
-log_audit_event('READ_PII', 'analyst_jordan', 'customers', metadata={'purpose': 'support_ticket_123'})
-log_audit_event('DELETE_RECORD', 'privacy_admin', 'customers', record_id='U98765', metadata={'reason': 'GDPR_erasure_request'})
-log_audit_event('EXPORT_DATA', 'data_engineer', 'orders', record_id='U12345', metadata={'reason': 'CCPA_access_request'})`} />
+log_audit_event('READ_PII', 'analyst_role', 'customers', metadata={'purpose': 'approved_support_workflow'})
+log_audit_event('DELETE_REQUEST_COMPLETED', 'privacy_executor', 'customers', request_ref='req_opaque_7f31', metadata={'destinations_verified': 4})
+log_audit_event('ACCESS_EXPORT', 'privacy_executor', 'orders', request_ref='req_opaque_7f32', metadata={'status': 'controller_review'})`} />
 
       <Callout type="warning">
-        Audit logs must be stored in a separate, append-only location that pipeline
-        engineers cannot modify. If the person who could delete records can also delete
-        the audit trail, your audit log is worthless.
+        Separate the audit writer from routine pipeline identities, restrict changes to
+        the evidence store, and monitor administrative access. No storage mode makes an
+        audit trail infallible; document who can alter, retain, export, or delete it.
       </Callout>
 
       {/* ── 9. Secrets management ──────────────────────────────────────── */}
@@ -873,19 +962,19 @@ connection_string = (
           },
           {
             wrong: '"GDPR only applies to companies based in Europe"',
-            right: 'Section 5 states this directly: GDPR applies to any company that processes personal data of EU residents, including US companies with EU customers — location of the company is irrelevant, whose data you process is what matters.',
+            right: 'GDPR Article 3 has specific establishment and offering/monitoring tests. A non-EU organization is not covered merely because a database contains a person described as an EU resident; assess the processing context and the person’s location for the relevant activity with the privacy owner.',
           },
           {
             wrong: '"Deleting a user\'s rows from the database satisfies a GDPR or CCPA deletion request"',
-            right: 'Section 5\'s Right to Erasure row and the crypto-erasure section both make clear that deletion must reach every layer — raw, silver, gold — and every backup, not just the queryable warehouse tables. Section 5\'s crypto-erasure pattern exists specifically because a data lake\'s immutable, versioned storage makes true deletion much harder than a single DELETE statement.',
+            right: 'A row-level DELETE is only one possible implementation step. The responsible owner determines the applicable right, scope, exceptions, recipients, and response; engineers inventory relevant destinations and test propagation, retained copies, and restore controls. The law does not translate into a universal instruction to rewrite every backup immediately.',
           },
           {
             wrong: '"If GDPR and CCPA seem similar, building for one automatically covers the other"',
-            right: 'The regimes differ in scope, rights, response periods, exceptions and other duties. Shared technical capabilities help, but one architecture does not establish compliance with another law. Consult the official rules linked in this lesson.',
+            right: 'The regimes have different scope tests, roles, rights, exceptions, and response rules. Shared capabilities help implement controls, but the same architecture does not establish compliance with another law. Check the official rules and the organization’s approved interpretation.',
           },
           {
             wrong: '"Audit logging is a nice-to-have that can be added once the pipeline is stable"',
-            right: 'Section 8 frames audit logs as your proof of compliance and your first tool in a breach investigation — not an optional addition. Section 5\'s Data Breach Notification requirement (72-hour regulator notice under GDPR) is structurally impossible to meet without logs that already exist before the breach happens.',
+            right: 'Useful audit evidence should exist before an incident, but logs alone do not prove a request was applicable or completely fulfilled. Under GDPR, the 72-hour authority-notification rule applies to a controller when its conditions are met; processors notify controllers without undue delay. Incident responders—not pipeline code—make the notification decision.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -902,7 +991,7 @@ connection_string = (
       <section data-toc-kind="story">
         <H2>10. What This Looks Like at Work</H2>
 
-        <Card title="Day 1 at a fintech (Stripe / Venmo / Brex)" accent="#00e676">
+        <Card title="Illustrative fintech scenario" accent="#00e676">
           <Para>
             Your first task might be: "We have a new CCPA compliance requirement — audit the
             raw layer and flag every column that contains personal data." You open the data
@@ -912,7 +1001,7 @@ connection_string = (
           </Para>
         </Card>
 
-        <Card title="At a healthcare company (Oscar Health / Teladoc)" accent="#0078d4">
+        <Card title="Illustrative healthcare scenario" accent="#0078d4">
           <Para>
             Classify health information according to the applicable law and organization.
             HIPAA's scope depends on regulated entities and protected information, not merely
@@ -925,7 +1014,7 @@ connection_string = (
         <Card title="In an interview" accent="#7b61ff">
           <Para>
             "How would you handle a GDPR deletion request in your current architecture?"
-            is a common senior DE interview question. The right answer covers: locating all
+            is a possible senior DE interview question. A strong answer covers: locating all
             records for the user_id across all layers, the deletion mechanism (hard delete
             vs crypto-erasure for the lake), updating aggregates if the user contributed to
             pre-computed tables, and logging the deletion with a timestamp and actor.
@@ -941,11 +1030,11 @@ connection_string = (
         {[
           {
             q: 'Q1. Walk through how you would handle a GDPR right-to-erasure request in a pipeline that spans raw, silver, and gold layers plus backups.',
-            a: `I'd start by identifying every location that could hold this user's data: the data catalogue (Section 3) should already tag every table containing PII, so that's my starting checklist rather than a manual search. For each layer, the deletion mechanism differs — a warehouse table supports a straightforward DELETE, but the raw layer in an immutable data lake (S3/ADLS with versioning) is much harder to truly delete from.
+            a: `I would route the verified request to the controller/privacy owner first. That team determines whether the right applies, the covered data and recipients, any exception or retention obligation, and the response deadline. Article 17 is not an unconditional instruction to erase every copy in the same way.
 
-For the lake, I'd use crypto-erasure (Section 5): if the user's PII was encrypted with a per-user key at ingestion, deletion becomes deleting that key from the key management service rather than rewriting files. Every encrypted record for that user becomes permanently unreadable without touching a single file.
+As the engineer, I would use the data inventory and lineage to enumerate relevant source, raw, curated, derived, export, and recipient systems. I would execute the approved action through an idempotent workflow, record a per-destination status, verify affected records and dependent outputs, and retain a minimal evidence reference rather than another copy of the personal payload.
 
-I'd also check whether the user contributed to any pre-computed aggregates — a daily revenue rollup that included their transactions needs to be recomputed, not just have their row deleted, or the aggregate becomes silently wrong. Finally, I'd log the entire deletion action to the audit trail (Section 8) with a timestamp and actor, since "prove you deleted it" is itself a compliance requirement.`,
+For versioned storage and backups, I would document how access is restricted, how a restore reapplies required decisions before data is released, and which retention or exception rules apply. Crypto-erasure is one possible design, not the default legal answer; it needs a complete key/plaintext inventory and a tested recovery path. An audit event supports evidence but does not by itself prove legal completion.`,
           },
           {
             q: 'Q2. Why is TLS (encryption in transit) not sufficient on its own to protect sensitive data?',
@@ -965,19 +1054,19 @@ I'd default to RBAC for most of a data platform's access model since it's easier
           },
           {
             q: 'Q4. A regulator asks you to prove a specific user\'s data was deleted within the required window. What evidence do you actually need?',
-            a: `This is exactly the scenario Section 1 names as one of the three concrete threats a data engineer has to think about, and it's a good test of whether "we deleted it" is a real claim or just an assumption.
+            a: `First, I would confirm with the controller/privacy owner which law, request, scope, deadline, and exceptions apply. I would not assume that every regulator request uses the same clock or that an internal key-scheduling event is proof of erasure.
 
-I need an audit log entry (Section 8) recording the deletion action itself — timestamp, actor, what was deleted or what key was scheduled for deletion, and why (the specific erasure request). For crypto-erasure specifically, I need the KMS key deletion event with its own timestamp, since that's the actual moment the data became unreadable, not the moment someone clicked a button in an internal tool.
+For the approved workflow, I would produce a minimal evidence bundle: an opaque request reference, approval and scope version, destination/task inventory, timestamps and outcomes for each action, failed/retried tasks, verification results, and any approved exception or retention reason. Evidence should show how restore/replay controls prevent an erased record from silently returning, without copying the deleted payload into the audit log.
 
-I also need to show the deletion actually reached every layer — not just the warehouse table, but raw storage and any aggregates the user's data contributed to. Without a data catalogue mapping which tables contain this user's data (Section 3), I can't even enumerate what needed deleting in the first place, let alone prove I covered all of it. The proof isn't the deletion — it's the audit trail around the deletion.`,
+For a crypto-erasure design, I would distinguish the request time, key-disable/scheduling time, and confirmed key-deletion state, then check all key copies, plaintexts, replicas, exports, caches, and recovery paths. The responsible privacy/legal owner interprets whether the evidence satisfies the applicable obligation.`,
           },
           {
-            q: 'Q5. Why is crypto-erasure the standard approach for GDPR deletion in a data lake instead of just rewriting the files?',
-            a: `Rewriting files in an object store to remove one user's records sounds simple but usually isn't, at scale. Data lake files (Parquet, often in Delta Lake or Iceberg tables) are frequently large and partitioned by something like date, not by user — a single user's records could be scattered across thousands of files. Rewriting all of them to physically remove specific rows is expensive, slow, and risky to get exactly right, especially with versioned storage where "deleted" versions may still be recoverable.
+            q: 'Q5. When might crypto-erasure be considered for a data lake, and what must be verified before relying on it?',
+            a: `Crypto-erasure is a possible technical control when the relevant data was encrypted before storage under keys whose lifecycle is actually controlled by the organization. It is not a standard legal answer for GDPR requests, and selecting it does not decide whether Article 17 applies or whether an exception permits retention.
 
-Section 5's crypto-erasure pattern sidesteps this entirely: encrypt each user's PII with a unique, per-user key at write time, and store that key in a key management service. "Deleting" the user becomes deleting their key — a single, fast, auditable operation. Every record encrypted with that key becomes permanently unreadable without touching a single file in the lake.
+I would map every ciphertext copy to its key hierarchy, including wrapped data keys, replicas, exports, caches, backups, and disaster-recovery copies. I would verify that no usable key or plaintext copy remains and test how restore and replay procedures apply the approved request before data becomes available again.
 
-The trade-off is architectural commitment upfront — you need per-user encryption designed into the pipeline from the start, not bolted on later, which is the same "compliance by design beats compliance retrofitted" principle Section 7 makes as its central point.`,
+For AWS KMS specifically, scheduling deletion moves a key to PendingDeletion and makes it unavailable for cryptographic operations during the waiting period; the key is not deleted until that period ends, and deletion can be cancelled before then. Record the state transition accurately, restrict who can schedule or cancel it, and have the privacy owner review whether the complete design supports the organization’s decision.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1006,7 +1095,7 @@ The trade-off is architectural commitment upfront — you need per-user encrypti
           },
           {
             q: 'Treating "the data was deleted from the warehouse table" as equivalent to a completed GDPR erasure request',
-            a: 'Section 5\'s Right to Erasure row and Interview Prep Q1 both make the same point: a real erasure has to reach raw, silver, gold, and backups — and any aggregate the user contributed to needs recomputing, not just their source row deleted.',
+            a: 'Section 5 and Interview Prep Q1 distinguish a table operation from the controller\'s full decision. Inventory the destinations and recipients in scope, verify approved actions and derived outputs, and test restore/replay controls. Do not assume every backup must be rewritten immediately or that a SQL NULL is anonymous.',
           },
           {
             q: 'Hardcoding a credential "just for now" during development with a plan to move it to a secrets manager later',
@@ -1014,11 +1103,11 @@ The trade-off is architectural commitment upfront — you need per-user encrypti
           },
           {
             q: 'Building a pipeline that touches personal data first, and only thinking about compliance requirements once it\'s in production',
-            a: 'Section 7\'s entire framing — and its closing Key Takeaway — is that compliance retrofitted after the fact is roughly 10× harder than compliance designed in from the start. The "Before you build" checklist exists specifically to front-load these questions.',
+            a: 'Retrofitting controls can require changes across producers, derived tables, exports, access roles, backups, and downstream contracts. Use the "Before you build" checklist to identify owners, approved purposes, access boundaries, and deletion/restore behavior while those system boundaries are still being designed.',
           },
           {
             q: 'Assuming GDPR-level compliance automatically satisfies CCPA, or vice versa, without checking the specific differences',
-            a: 'Section 6\'s comparison table and this lesson\'s Misconceptions section both show real gaps — different deadlines, different legal bases, different fine structures. Section 6\'s own Callout is careful to say GDPR-level rigor covers "most" CCPA requirements, not all of them.',
+            a: 'Section 6 compares scope, roles, rights, exceptions, and response periods. Shared infrastructure can support multiple regimes, but the privacy owner must confirm each applicable law and its current requirements.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1081,21 +1170,71 @@ Audit reader            Inspect operation evidence       Read full deleted recor
         <p>Hashing an email or stable identifier usually creates a pseudonymous join key, not an anonymous dataset. Guessed inputs, linkage and retained mappings can identify a person. Classify derived identifiers and embeddings as carefully as obvious names when they retain such linkage.</p>
         <h3>Practice: verify the complete deletion path</h3>
         <p>Run a synthetic deletion, then replay an old input and restore an older backup in an isolated test. Explain what prevents the customer from reappearing in current outputs.</p>
+        <WorkshopCode>{`-- Disposable PostgreSQL exercise. Store no names, emails, or deleted payloads here.
+CREATE SCHEMA privacy;
+REVOKE ALL ON SCHEMA privacy FROM PUBLIC;
+
+CREATE TABLE privacy.request_destination (
+  request_ref text NOT NULL,
+  destination text NOT NULL,
+  approval_ref text NOT NULL,
+  PRIMARY KEY (request_ref, destination)
+);
+
+CREATE TABLE privacy.deletion_task (
+  request_ref text NOT NULL,
+  destination text NOT NULL,
+  status text NOT NULL CHECK (status IN ('pending', 'completed', 'failed', 'verified')),
+  attempt_count integer NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+  verified_at timestamptz,
+  evidence_ref text,
+  PRIMARY KEY (request_ref, destination),
+  FOREIGN KEY (request_ref, destination)
+    REFERENCES privacy.request_destination (request_ref, destination),
+  CHECK (status <> 'verified' OR (verified_at IS NOT NULL AND evidence_ref IS NOT NULL))
+);
+
+INSERT INTO privacy.request_destination VALUES
+  ('demo-req-1', 'warehouse', 'approved-scope-v1'),
+  ('demo-req-1', 'object-store', 'approved-scope-v1'),
+  ('demo-req-1', 'analytics-export', 'approved-scope-v1');
+
+-- Simulate one verified destination and one failed attempt; leave one task absent.
+INSERT INTO privacy.deletion_task
+  (request_ref, destination, status, attempt_count, verified_at, evidence_ref)
+VALUES
+  ('demo-req-1', 'warehouse', 'verified', 1, now(), 'test-evidence-001'),
+  ('demo-req-1', 'object-store', 'failed', 1, NULL, 'test-failure-001');
+
+-- This returns failed, pending, unverified, or missing tasks for approved destinations.
+SELECT d.destination, COALESCE(t.status, 'missing_task') AS status
+FROM privacy.request_destination AS d
+LEFT JOIN privacy.deletion_task AS t
+  ON t.request_ref = d.request_ref
+ AND t.destination = d.destination
+WHERE d.request_ref = 'demo-req-1'
+  AND (t.status IS DISTINCT FROM 'verified'
+       OR t.verified_at IS NULL
+       OR t.evidence_ref IS NULL);`}</WorkshopCode>
+        <p>The query should return the failed object-store task and the missing analytics-export task. Retry failed work idempotently, add destination-specific verification evidence, and rerun the query; an empty result means the ledger is complete, not that the external system is truthful. Verify each destination independently and test old-input replay and isolated backup restoration.</p>
         <WorkshopAnswer>
-          <p>Use a governed suppression/deletion ledger, replay filters and restore procedures that reapply required deletions before making data available. Verify active table versions, object versions, retained snapshots, exports and downstream systems. Keep evidence about the request and checks without retaining an unnecessary copy of the deleted personal payload.</p>
-          <p>Crypto-erasure is a possible design only when all relevant keys, plaintext copies, caches, replicas and recovery paths are covered. Scheduling one key deletion is not proof of erasure. Legal applicability, response periods and exceptions must come from the responsible privacy process; one control set does not automatically satisfy every jurisdiction.</p>
+          <p>Use a governed request ledger with an opaque request reference and one idempotent task per approved destination. The privacy owner supplies the approved scope; the engineering workflow records pending, completed, failed, and verified states without copying the deleted payload into audit logs.</p>
+          <p>Verify current table versions, object versions, exports, recipient systems, and downstream outputs. Restore an older backup in isolation and confirm the required deletion/suppression is reapplied before serving data. Record the test inputs, destination checks, timestamps, and evidence references so a reviewer can reproduce the result.</p>
+          <p>Crypto-erasure is one possible design only when the complete key hierarchy, plaintext copies, caches, replicas, exports, and recovery paths are covered. A scheduled key deletion is not a completed deletion event. Legal applicability, response periods, exceptions, and retention decisions come from the responsible privacy process; no single control set establishes compliance in every jurisdiction.</p>
         </WorkshopAnswer>
-        <p>Official references: <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR</a>, <a href="https://oag.ca.gov/privacy/ccpa">California consumer rights</a>, and <a href="https://cppa.ca.gov/regulations/">current CPPA rules and monetary thresholds</a>.</p>
+        <p>Official references: <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR (Articles 3, 4, 12, 17, 19 and 33)</a>, <a href="https://www.oag.ca.gov/privacy/ccpa">California DOJ consumer-rights guidance</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.82.&lawCode=CIV">California Civil Code §1798.82</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV">California Civil Code §1798.140 definitions</a>, <a href="https://cppa.ca.gov/regulations/">current CPPA laws, regulations and thresholds</a>, <a href="https://cppa.ca.gov/announcements/2025/20250923.html">CPPA regulation timelines</a>, and <a href="https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html">AWS KMS key-deletion behavior</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'Encryption in transit (TLS) and at rest are separate problems — you need both.',
         'PII is any data that can identify a person, directly or in combination. Tag it, minimise it, mask it in dev, and control access to it in prod.',
-        'GDPR and CCPA both require: purpose limitation, right to erasure, right to access, and breach-relevant audit trails. Build deletion and access-export capability into every pipeline that touches personal data.',
-        'Crypto-erasure requires control of all relevant keys and plaintext copies; verify retained snapshots, exports, backups and restore behavior independently.',
-        'Audit logs must be immutable, append-only, and stored separately from the systems being audited.',
+        'GDPR and CCPA define different scopes, roles, rights, exceptions, and response duties. Shared engineering controls help, but a privacy owner must determine which rule applies.',
+        'Pseudonymisation does not automatically make data anonymous. Keep linkage material separate, restrict it, and assess the applicable legal standard and context.',
+        'Deletion workflows need approved scope, destination-level evidence, retry handling, and tested restore/replay behavior; do not assume every backup must be rewritten immediately.',
+        'Crypto-erasure is a conditional design choice. Verify all keys, plaintext copies, replicas, exports, caches, and recovery paths; scheduling key deletion is not the same as confirming deletion.',
+        'Audit logs provide evidence but do not prove a request was applicable or complete. Minimise logged personal data and protect the evidence store.',
         'Never hardcode credentials. Use environment variables in dev, secrets managers in production, and managed identities where the cloud supports them.',
-        'Compliance is cheapest when built in at design time. Retrofitting a non-compliant pipeline is 10× harder.',
+        'Build privacy and least-privilege controls into design, deployment, and recovery; retrofits can cross many systems and teams.',
       ]} />
 
     
@@ -1105,7 +1244,7 @@ Audit reader            Inspect operation evidence       Read full deleted recor
           What comes next
         </p>
         <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.85, margin: '0 0 20px' }}>
-          Lesson 22 covers streaming data — event-driven architecture, producers and consumers, offsets, consumer groups, and replay — the core concepts behind every streaming system, without locking you to a specific tool.
+          Lesson 45 builds on these controls with distributed-systems concepts such as consistency, replication, fault tolerance, and recovery boundaries.
         </p>
         <Link href="/learn/data-engineering/distributed-systems" style={{ background: '#00e676', color: '#000', padding: '11px 24px', borderRadius: 7, fontWeight: 700, fontSize: 13, textDecoration: 'none', display: 'inline-block' }}>Lesson 45 → Distributed Systems for Data Engineers</Link>
       </div>
