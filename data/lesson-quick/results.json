@@ -742,7 +742,7 @@
  },
  "/learn/data-engineering/message-brokers-queues": {
   "kind": "text",
-  "text": "queue: {'w1': ['job-1', 'job-3'], 'w2': ['job-2']} | left: []\ntopic: billing sees ['evt-1', 'evt-2'] | analytics sees ['evt-1', 'evt-2']"
+  "text": "queue work: {'w1': ['evt-1', 'evt-3'], 'w2': ['evt-2']}\nbilling subscription: ['evt-1', 'evt-2', 'evt-3']\nanalytics subscription: ['evt-1', 'evt-2', 'evt-3']"
  },
  "/learn/data-engineering/monitoring-observability": {
   "kind": "text",

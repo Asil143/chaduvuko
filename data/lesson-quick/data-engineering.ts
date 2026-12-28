@@ -1197,31 +1197,29 @@ print("offsets  ", offsets)`,
   },
 
   [`${E}/message-brokers-queues`]: {
-    answer: 'A message broker decouples producers from consumers in time, location and speed. A queue hands each message to one consumer and removes it (work distribution); a topic keeps messages for every subscriber until retention expires (fan-out and replay).',
+    answer: 'A message broker decouples producers and consumers while preserving product-specific work distribution, acknowledgement, replay and ordering rules. A queue competes workers for work; a topic or subscription model can fan out retained or independently consumed event data.',
     points: [
-      'The commit log is append-only and sequential, which is why brokers are fast.',
-      'Replication across brokers protects against losing a node.',
-      'A dead letter queue holds messages that keep failing.',
+      'Ack/visibility, retry, redrive and delete behavior differ across RabbitMQ, SQS, Pub/Sub, Service Bus, NATS and Kafka.',
+      'A stable inbox/effect or outbox relay separates broker acknowledgement from database or external-sink completion.',
+      'Kafka exact-once is scoped; external APIs and databases need idempotency or reconciliation.',
     ],
     example: {
-      label: 'A queue consumes messages; a topic keeps them for everyone',
+      label: 'A queue competes workers; independent subscriptions preserve separate positions',
       lang: 'python',
-      code: `from collections import deque
-
-queue = deque(["job-1", "job-2", "job-3"])
+      code: `events = ["evt-1", "evt-2", "evt-3"]
 workers = {"w1": [], "w2": []}
-for i in range(len(queue)):
-    workers["w1" if i % 2 == 0 else "w2"].append(queue.popleft())
-print("queue:", workers, "| left:", list(queue))
+for i, event in enumerate(events):
+    workers["w1" if i % 2 == 0 else "w2"].append(event)
 
-topic = ["evt-1", "evt-2"]
-print("topic: billing sees", topic, "| analytics sees", topic)`,
+print("queue work:", workers)
+print("billing subscription:", events)
+print("analytics subscription:", events)`,
     },
     check: {
       question: 'Several services must each receive every order event. Which fits?',
       options: ['A work queue', 'A topic with one subscription per service', 'A cron job', 'A shared database table'],
       answer: 1,
-      explanation: 'A topic delivers every message to every subscriber; a queue would split messages between them.',
+      explanation: 'Independent subscriptions or consumer groups let separate services observe the feed. A competing work queue divides deliveries instead.',
     },
   },
 

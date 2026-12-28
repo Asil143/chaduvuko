@@ -174,7 +174,7 @@ export default function MessageBrokersQueuesModule() {
       title="Message Brokers and Queues — How They Work Internally"
       description="How messages flow from producer to consumer. Queues vs topics, durability, replication, compaction, backpressure, dead letter queues, ordering guarantees, and exactly-once semantics — the internal mechanics without tool noise."
       section="Data Engineering — Lesson 23"
-      readTime="50 min"
+      readTime="70 min"
     >
 
       {/* ── Part 01 — What a Message Broker Actually Is ──────────────── */}
@@ -252,14 +252,16 @@ export default function MessageBrokersQueuesModule() {
           for a use case produces subtle bugs that are hard to diagnose.
         </Para>
 
-        <SubTitle>Queues — competing consumers, destructive reads</SubTitle>
+        <SubTitle>Queues — competing consumers and acknowledgement state</SubTitle>
 
         <Para>
           Many work queues distribute messages among competing consumers.
           Depending on the broker, a delivered message may remain unacknowledged
           or temporarily invisible until it is acknowledged, rejected or its
           visibility timeout expires. Retries can redeliver it; FIFO and completion
-          ordering depend on the queue type and configuration.
+          ordering depend on the queue type and configuration. In some products,
+          an acknowledged or deleted queue delivery is removed or eligible for
+          removal, while the broker may retain other metadata or redrive copies.
         </Para>
 
         <Para>
@@ -365,6 +367,26 @@ export default function MessageBrokersQueuesModule() {
           differs: some queues support fan-out, retention or redrive, and a
           Kafka topic cannot replay records already removed.
         </Callout>
+
+        <SubTitle>Do not infer one broker's delivery semantics from another's</SubTitle>
+        <Table
+          headers={['Product', 'Work distribution', 'Acknowledgement', 'Ordering/replay caveat']}
+          rows={[
+            { '0': 'RabbitMQ classic/quorum queue', '1': 'Consumers share work through competing consumers', '2': 'Manual ack commits processing; prefetch limits outstanding deliveries; redelivery is possible', '3': 'Queue priority/FIFO depends on queue type and requeue timing; quorum queues improve replication but do not prove effect once' },
+            { '0': 'Amazon SQS', '1': 'Standard or FIFO queue; workers compete for work', '2': 'Receive and Delete or visibility timeout; DeleteMessage is the acknowledgement', '3': 'Standard ordering is best effort; FIFO uses groups/deduplication; redelivery remains possible' },
+            { '0': 'Google Pub/Sub', '1': 'One subscription distributes messages; separate subscriptions fan out', '2': 'Ack deadline or exactly-once pull acknowledgement state', '3': 'Ordering keys are for in-order delivery within a scope; push subscriptions do not share pull exactly-once semantics' },
+            { '0': 'Azure Service Bus', '1': 'Queue or topic subscriptions distribute work', '2': 'Peek-lock settle, or receive-and-delete; sessions add broker-managed ordering/state', '3': 'Duplicate detection windows and session/message order differ; duplicate detection is not receive-side idempotency' },
+            { '0': 'NATS JetStream', '1': 'Queue groups compete; independent consumers can observe a stream', '2': 'Ack floor plus Ack Wait, redelivery and limits', '3': 'Redelivery can arrive after later messages; MaxAckPending=1 can force a strict single-message window' },
+            { '0': 'Kafka', '1': 'Consumer groups share partitions; independent groups retain separate positions', '2': 'Commit offsets after processing; transactions can coordinate Kafka writes and offsets', '3': 'Append order is partition-scoped; retention/compaction and external sinks remain separate boundaries' },
+          ]}
+        />
+        <Para>
+          Terms such as “ack”, “delete”, “visibility timeout”, “commit” and
+          “redrive” describe product-specific protocols. An acknowledgment usually
+          tells the broker not to deliver the message again, but it does not prove
+          a database effect is committed. The receive-side effect and broker-side
+          acknowledgement require a separate state machine.
+        </Para>
 
         <TryThis>
           Pick one integration you know of between two services (an order
@@ -965,6 +987,79 @@ process_with_dlq(event, process_fn, dedicated_dlq_producer, "freshcart.orders.dl
 
       <Divider />
 
+      {/* ── Inbox and Outbox ─────────────────────────────────────────── */}
+      <section style={{ marginBottom: 64 }}>
+        <SectionTag text="// Inbox and Outbox" />
+        <SectionTitle>Outbox Publishes; Inbox Deduplicates — Without Cross-System Atomicity</SectionTitle>
+        <Para>
+          Publishing a database transaction and a broker delivery in separate
+          steps leaves a crash window. If the broker publish happens first and
+          the database state does not commit, retry may duplicate the event; if
+          the database commits and the broker publish fails, the event may never
+          leave the database. The transactional outbox keeps publish intent in
+          the same transaction as the business state and uses a relay to deliver
+          it after commit.
+        </Para>
+        <CodeBox label="PostgreSQL — one transaction writes business state and publish intent">{`BEGIN;
+INSERT INTO payments (payment_id, status, amount_minor)
+VALUES ('pay-2041', 'captured', 12500)
+ON CONFLICT (payment_id) DO NOTHING;
+
+INSERT INTO outbox_events (
+  event_id, aggregate_id, event_type, payload, published_at
+) VALUES (
+  'evt-8d31f4', 'pay-2041', 'payment.captured',
+  '{"payment_id":"pay-2041","amount_minor":12500}',
+  NULL
+);
+COMMIT;
+
+-- Relay claim:
+UPDATE outbox_events
+SET publish_attempted_at = NOW()
+WHERE event_id = 'evt-8d31f4'
+  AND published_at IS NULL
+  AND publish_attempted_at IS NULL
+RETURNING *;
+
+-- Mark published only after broker acknowledgement or a transport-specific success.
+-- A timeout or lost acknowledgement can leave the relay eligible to publish again.`}</CodeBox>
+        <Para>
+          The outbox makes the database state and publish intent atomic. It does
+          not prove that the broker accepted the relay or that the receiver
+          processed it. The relay must retry, recheck acknowledgement, and keep
+          a stable event ID so a receiver can deduplicate publication retries.
+        </Para>
+        <SubTitle>Inbox deduplicates with the local effect</SubTitle>
+        <CodeBox label="PostgreSQL — claim and effect commit together">{`BEGIN;
+INSERT INTO inbox_events (event_id, source_topic, source_offset)
+VALUES ('evt-8d31f4', 'payments', 98417)
+ON CONFLICT (event_id) DO NOTHING;
+
+-- If the insert returned no new row, stop and acknowledge the delivery:
+-- the effect was already recorded or is covered by another transaction.
+
+UPDATE account_balance
+SET balance_minor = balance_minor + 12500
+WHERE account_id = 'acct-91';
+
+COMMIT;
+
+-- Ack the broker only after this transaction commits.
+-- An ack lost after commit yields redelivery, but the inbox claim prevents
+-- the second execution of the same effect.
+-- For external effects, use an outbox, provider idempotency key or reconciliation.`}</CodeBox>
+        <Para>
+          Recording an inbox marker in a separate transaction before the effect
+          is unsafe: a crash can leave a “done” marker with no effect. Recording
+          the marker after a non-idempotent external effect is also unsafe: a
+          crash can duplicate the external call. The local database pattern is
+          strongest when the inbox claim and database effect share one transaction.
+        </Para>
+      </section>
+
+      <Divider />
+
       {/* ── Part 09 — Exactly-Once Internals ─────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 09 — Exactly-Once Internals" />
@@ -1415,6 +1510,7 @@ print(f"deliveries={len(deliveries)} unique_effects={count} total_minor={amount}
             that accounts for every downstream subscriber and ordering effects.</p>
         </WorkshopAnswer>
         <p>Official references: <a href="https://kafka.apache.org/37/generated/topic_config.html">Kafka topic configuration</a>, <a href="https://kafka.apache.org/42/javadoc/org/apache/kafka/clients/producer/KafkaProducer.html">Kafka producer semantics</a>, and <a href="https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html">Confluent Python client API</a>. Check the exact broker and client versions used by your deployment.</p>
+        <p>Official product references: <a href="https://www.rabbitmq.com/docs/confirms">RabbitMQ confirms and acknowledgements</a>, <a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html">Amazon SQS visibility timeout</a>, <a href="https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-fifo-queues.html">Amazon SQS FIFO and deduplication</a>, <a href="https://docs.cloud.google.com/pubsub/docs/exactly-once-delivery">Google Pub/Sub exactly-once delivery</a>, <a href="https://learn.microsoft.com/en-us/azure/service-bus-messaging/message-sessions">Azure Service Bus sessions and FIFO</a>, and <a href="https://docs.nats.io/learn/jetstream/delivery-and-acknowledgment">NATS JetStream delivery and acknowledgment</a>. These guarantees are product and configuration specific.</p>
         <p>Further reading: <a href="/learn/apache-kafka">the Kafka track</a>; verify the selected broker's redelivery, dead-letter and ordering behavior.</p>
       </DEWorkshop>
 

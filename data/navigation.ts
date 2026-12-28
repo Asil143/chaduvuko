@@ -47,7 +47,7 @@ export const PAGE_ORDER: PageMeta[] = [
   { href: '/learn/data-engineering/data-contracts-schema-evolution', title: 'Data Contracts and Schema Evolution', section: 'Data Engineering', difficulty: 'Advanced', color: '#00c2ff', readTime: '75 min' },
   { href: '/learn/data-engineering/error-handling-retries',     title: 'Error Handling & Retries',          section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '12 min' },
   { href: '/learn/data-engineering/pipeline-orchestration',     title: 'Pipeline Orchestration',            section: 'Data Engineering', difficulty: 'Intermediate', color: '#00c2ff', readTime: '14 min' },
-  { href: '/learn/data-engineering/message-brokers-queues',     title: 'Message Brokers & Queues',          section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
+  { href: '/learn/data-engineering/message-brokers-queues',     title: 'Message Brokers & Queues',          section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '70 min' },
   { href: '/learn/data-engineering/distributed-systems',        title: 'Distributed Systems',               section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '65 min' },
   { href: '/learn/data-engineering/files-at-scale',             title: 'Files at Scale',                    section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '14 min' },
   { href: '/learn/data-engineering/performance-tuning',         title: 'Performance Tuning',                section: 'Data Engineering', difficulty: 'Advanced',     color: '#00c2ff', readTime: '70 min' },
