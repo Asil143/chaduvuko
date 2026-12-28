@@ -950,6 +950,166 @@ Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
 
       <Divider />
 
+      {/* ── Publication Decision Ledger ───────────────────────────────── */}
+      <section style={{ marginBottom: 64 }}>
+        <SectionTag text="// Part 08 — Publication Decision" />
+        <SectionTitle>Turn Check Results into a Reproducible Publication Decision</SectionTitle>
+
+        <Para>
+          A test result says whether an assertion passed. It does not decide whether
+          a data product may be published. The publication decision should separately
+          record the run/version, critical failures, approved exception, owner, and
+          whether the result is held, partial, stale, quarantined, or published.
+          Store the decision beside the checks, not only in a Slack thread or CI
+          log, so an analyst or on-call engineer can reproduce it later.
+        </Para>
+
+        <CodeBox label="PostgreSQL — durable publication decision evidence">{`CREATE TABLE monitoring.publication_decision (
+  decision_id UUID PRIMARY KEY,
+  run_id UUID NOT NULL,
+  model_name VARCHAR(200) NOT NULL,
+  version_or_commit VARCHAR(200) NOT NULL,
+  source_interval_start TIMESTAMPTZ,
+  source_interval_end TIMESTAMPTZ,
+  decision VARCHAR(20) NOT NULL
+    CHECK (decision IN ('published', 'partial', 'held', 'stale', 'quarantined')),
+  critical_failures BIGINT NOT NULL,
+  warning_failures BIGINT NOT NULL,
+  approved_exception_ref VARCHAR(200),
+  owner_team VARCHAR(200) NOT NULL,
+  decided_at TIMESTAMPTZ NOT NULL,
+  evidence_ref VARCHAR(500)
+);
+
+-- A held or quarantined result is evidence of a stop, not proof of repair.
+-- Partial/stale publication requires a named scope and consumer notification.`}</CodeBox>
+
+        <SubSubTitle>Decision function — conservative, deterministic and auditable</SubSubTitle>
+        <CodeBox label="Python — derive one decision from check outcomes">{`from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class CheckOutcome:
+    name: str
+    severity: str
+    status: str
+
+def publication_decision(outcomes: list[CheckOutcome],
+                         approved_exception: str | None = None) -> str:
+    runtime_errors = [o for o in outcomes if o.status == 'runtime_error']
+    critical = [o for o in outcomes
+                if o.status == 'fail' and o.severity == 'error']
+    warnings = [o for o in outcomes
+                if o.status in {'fail', 'warn'} and o.severity == 'warn']
+    if runtime_errors:
+        return 'held'
+    if critical and approved_exception:
+        return 'partial'
+    if critical:
+        return 'held'
+    if warnings:
+        return 'published'
+    return 'published'
+
+checks = [
+    CheckOutcome('source_freshness', 'error', 'fail'),
+    CheckOutcome('silver_unique_key', 'warn', 'warn'),
+]
+print(publication_decision(checks, approved_exception=None))
+print(publication_decision(checks, approved_exception='PRIV-2026-044'))`}</CodeBox>
+
+        <Para>
+          The function is illustrative. In a real pipeline, runtime errors and
+          source-freshness failures may carry different publication semantics,
+          an exception may cover only a named interval, and partial publication
+          requires consumer-visible scope. The decision must not be inferred from
+          a pass percentage or a dbt test severity alone.
+        </Para>
+
+        <SubSubTitle>Independent reconciliation — do not use the same transformation twice</SubSubTitle>
+        <CodeBox label="PostgreSQL — source-to-gold reconciliation with missing and mismatched keys">{`WITH source_keys AS (
+  SELECT order_id, SUM(order_amount) AS source_amount
+  FROM bronze.orders
+  WHERE settled_at >= DATE '2026-03-17'
+    AND settled_at <  DATE '2026-03-18'
+  GROUP BY order_id
+),
+gold_keys AS (
+  SELECT order_id, SUM(order_amount) AS gold_amount
+  FROM gold.daily_orders
+  WHERE business_date = DATE '2026-03-17'
+  GROUP BY order_id
+),
+comparison AS (
+  SELECT s.order_id,
+         s.source_amount,
+         g.gold_amount,
+         CASE
+           WHEN g.order_id IS NULL THEN 'missing_in_gold'
+           WHEN s.source_amount IS DISTINCT FROM g.gold_amount THEN 'mismatched'
+           ELSE 'matched'
+         END AS reconciliation_status
+  FROM source_keys s
+  LEFT JOIN gold_keys g USING (order_id)
+  UNION ALL
+  SELECT g.order_id,
+         NULL::NUMERIC AS source_amount,
+         g.gold_amount,
+         'missing_in_source' AS reconciliation_status
+  FROM gold_keys g
+  LEFT JOIN source_keys s USING (order_id)
+  WHERE s.order_id IS NULL
+)
+SELECT reconciliation_status, COUNT(*) AS keys, SUM(source_amount) AS source_amount,
+       SUM(gold_amount) AS gold_amount
+FROM comparison
+GROUP BY reconciliation_status
+ORDER BY reconciliation_status;`}</CodeBox>
+
+        <Para>
+          Reconcile by the declared grain, population, currency and time window.
+          A perfect row count does not prove exact agreement, and exact totals do
+          not prove that keys are complete or that the source classification is
+          correct. Publish only after the owner has accounted for missing,
+          mismatched and late-correction rows.
+        </Para>
+      </section>
+
+      <Divider />
+
+      <section style={{ marginBottom: 64 }} data-toc-kind="prep">
+        <SectionTag text="// Interview Prep" />
+        <SectionTitle>5 Data Quality Interview Questions With Complete Answers</SectionTitle>
+        {[
+          {
+            q: 'How do you decide where to put a data-quality check?',
+            a: 'Choose a boundary where the result can trigger an action: reject or preserve at source, quarantine or hold at staging, reconcile at serving, or notify a consumer when a data product is stale or partial. The same check at several layers may add cost but duplicate coverage can be useful if it validates a distinct invariant or independent source.',
+          },
+          {
+            q: 'Does a dbt test failure always mean the pipeline should stop?',
+            a: 'No. dbt severity and orchestration policy are separate. A critical invariant with a clear downstream harm may hold publication; a warning may publish with a visible owner and follow-up; an approved partial exception can cover a named population or interval. Runtime errors and assertion failures also need different handling.',
+          },
+          {
+            q: 'How do you validate an anomaly alert?',
+            a: 'Start with expected intervals and like-for-like history. Verify source completeness, timezone, missing scheduled slots, backfills and late data before attributing a volume deviation to corruption. An anomaly is evidence for investigation, not an immediate proof of defect.',
+          },
+          {
+            q: 'How is data accuracy different from validity?',
+            a: 'Validity asks whether values satisfy format, range and domain rules. Accuracy asks whether a valid value represents the real-world fact. An order amount can be positive and correctly formatted but wrong because it uses the wrong event, currency, adjustment or source. Accuracy often requires independent reconciliation or a trusted source.',
+          },
+          {
+            q: 'What evidence do you need before publishing after a quality incident?',
+            a: 'Record the root cause, affected interval and population, source evidence, repair and retry state, exact reconciliation differences, late/correction handling, owner approval and a consumer notification. Reprocess only with idempotent boundaries and close the decision only after the repaired interval is verified.',
+          },
+        ].map((item, i) => (
+          <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '18px 20px', marginBottom: 14 }}>
+            <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text)', marginBottom: 8 }}>{item.q}</div>
+            <Para>{item.a}</Para>
+          </div>
+        ))}
+      </section>
+
+      <Divider />
+
       {/* ── Part 08 — Misconceptions ──────────────────────────────────── */}
       <section style={{ marginBottom: 64 }} data-toc-kind="myth">
         <SectionTag text="// Part 08 — Misconceptions" />

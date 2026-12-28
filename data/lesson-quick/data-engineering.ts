@@ -1002,11 +1002,11 @@ print("null_differs_from_empty:", hash_key("crm", None) != hash_key("crm", ""))`
   },
 
   [`${E}/data-quality`]: {
-    answer: 'Data quality covers completeness, accuracy, consistency, timeliness, uniqueness at the declared grain, and validity. Tests and monitors provide evidence about specific properties; choose where to run them and whether to warn, quarantine, or hold publication from the data contract and recovery policy.',
+    answer: 'Data quality covers completeness, accuracy, consistency, timeliness, uniqueness at the declared grain and validity. Tests and monitors provide evidence about specific properties; a separate publication decision records the run, owner, failures, exception scope and held, partial or published result.',
     points: [
-      'Test explicit invariants at source, transformation and serving boundaries.',
-      'Contracts need executable checks, owners, and an agreed violation response.',
-      'Anomaly monitors compare suitable baselines; a deviation is a signal to investigate.',
+      'Test explicit invariants at source, transformation and serving boundaries, and reconcile independently.',
+      'A dbt test, runtime error and publication decision are different states with different responses.',
+      'Persist exception scope and recovery evidence so held or partial publication can be reproduced.',
     ],
     example: {
       label: 'A few concrete quality checks over the FreshCart orders fixture',
