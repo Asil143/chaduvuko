@@ -1432,6 +1432,43 @@ Backfill parameters:
   maximum active runs, source connection pool, sink writer limits
   expected correction policy and validation before publication`}</WorkshopCode>
         <p>Use half-open intervals so adjacent runs do not both include midnight. The interpretation of logical date and data intervals depends on the timetable and trigger type; manually triggered or event-driven runs must not be assumed to follow one daily cron rule. Match code examples to the installed orchestration version.</p>
+        <WorkshopCode language="python" expectedOutput={"first_interval=['before_midnight']\nsecond_interval=['midnight']\npublish_before_reconcile=False\nnotify_before_publish=False\npublished=run-2026-01-02\nnotify_after_publish=True"}>{`from datetime import datetime, timedelta, timezone
+
+start = datetime(2026, 1, 2, tzinfo=timezone.utc)
+split = start + timedelta(days=1)
+end = split + timedelta(days=1)
+events = [
+    ("before_midnight", split - timedelta(seconds=1)),
+    ("midnight", split),
+]
+first = [name for name, at in events if start <= at < split]
+second = [name for name, at in events if split <= at < end]
+
+requires = {
+    "validate_manifest": {"extract"},
+    "transform_to_staging": {"validate_manifest"},
+    "reconcile_checks": {"transform_to_staging"},
+    "publish_version": {"reconcile_checks"},
+    "notify_consumers": {"publish_version"},
+}
+completed = {"extract", "validate_manifest", "transform_to_staging"}
+ready = lambda task: requires[task] <= completed
+publish_before_reconcile = ready("publish_version")
+notify_before_publish = ready("notify_consumers")
+
+published = None
+completed.add("reconcile_checks")
+if ready("publish_version"):
+    # Model one version-pointer commit; use the target's atomic commit protocol.
+    published = "run-2026-01-02"
+    completed.add("publish_version")
+
+print(f"first_interval={first}")
+print(f"second_interval={second}")
+print(f"publish_before_reconcile={publish_before_reconcile}")
+print(f"notify_before_publish={notify_before_publish}")
+print(f"published={published}")
+print(f"notify_after_publish={ready('notify_consumers')}")`}</WorkshopCode>
         <h3>Practice: a repair collides with the live schedule</h3>
         <p>A historical backfill and the current daily run both write the same output partition. Explain the coordination mechanism and which run should publish.</p>
         <WorkshopAnswer>
