@@ -76,6 +76,16 @@ def initialize(connection: sqlite3.Connection) -> None:
             source_name TEXT PRIMARY KEY,
             last_offset INTEGER NOT NULL CHECK (last_offset >= 0)
         );
+
+        CREATE TABLE IF NOT EXISTS github_releases (
+            repository TEXT NOT NULL,
+            release_id INTEGER NOT NULL,
+            tag_name TEXT NOT NULL,
+            published_at TEXT,
+            updated_at TEXT NOT NULL,
+            prerelease INTEGER NOT NULL CHECK (prerelease IN (0, 1)),
+            PRIMARY KEY (repository, release_id)
+        );
         """
     )
     connection.execute(

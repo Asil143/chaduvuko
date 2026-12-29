@@ -20,7 +20,7 @@ The measurement/hash snapshot remains the November 8 live-site baseline. The con
 
 ## Local capstone reference project — December 29, 2026
 
-The batch-and-streaming capstone now links to `examples/data-engineering-capstone/`, a dependency-free Python/SQLite reference project. Its deterministic fixtures exercise batch ingestion, exact duplicate replay, invalid-record quarantine, transactional checkpointing, late-event correction, currency-aware reconciliation, and rollback/restart behavior. Four focused `unittest` cases pass, and the CLI output matches the lesson's documented baseline and corrected manifests. The fixture uses contiguous local offsets; broker-specific gaps and partition progress remain out of scope. This is a local correctness demonstration, not a distributed streaming deployment, cloud integration, live-data feed, or production-readiness certification.
+The batch-and-streaming capstone now links to `examples/data-engineering-capstone/`, a dependency-free Python/SQLite reference project. Its deterministic fixtures exercise batch ingestion, exact duplicate replay, invalid-record quarantine, transactional checkpointing, late-event correction, currency-aware reconciliation, and rollback/restart behavior. An optional GitHub mode makes one read-only request for public release metadata and stores only an explicit field allowlist; offline tests mock the HTTP response and make no network calls. The fixture uses contiguous local offsets; broker-specific gaps and partition progress remain out of scope. Neither mode is a distributed streaming deployment, cloud integration, or production-readiness certification.
 
 ## Evidence and method
 

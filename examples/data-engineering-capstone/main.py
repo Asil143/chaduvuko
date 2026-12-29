@@ -3,8 +3,15 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import sqlite3
+import sys
 from typing import Any
 
+from github_releases import (
+    GitHubAPIError,
+    fetch_public_releases,
+    store_release_metadata,
+)
 from pipeline import (
     BatchResult,
     connect,
@@ -63,6 +70,29 @@ def print_result(prefix: str, result: BatchResult) -> None:
     )
 
 
+def run_live_releases(connection: sqlite3.Connection) -> None:
+    releases = fetch_public_releases()
+    inserted, updated = store_release_metadata(connection, releases)
+    print(
+        f"github_repository=microsoft/vscode received={len(releases)} "
+        f"inserted={inserted} updated={updated}"
+    )
+    for release in releases[:3]:
+        print(
+            json.dumps(
+                {
+                    "release_id": release.release_id,
+                    "tag_name": release.tag_name,
+                    "published_at": release.published_at,
+                    "updated_at": release.updated_at,
+                    "prerelease": release.prerelease,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the local capstone reference project.")
     parser.add_argument(
@@ -70,10 +100,19 @@ def main() -> None:
         default=":memory:",
         help="SQLite database path; use :memory: for a fresh run (default).",
     )
+    parser.add_argument(
+        "--live-releases",
+        action="store_true",
+        help="make one read-only request for public Microsoft VS Code release metadata",
+    )
     args = parser.parse_args()
 
     connection = connect(args.database)
     try:
+        if args.live_releases:
+            run_live_releases(connection)
+            return
+
         starting_offset = get_checkpoint(connection)
         batch_records = read_json_lines(FIXTURES / "events.jsonl")
         late_records = read_json_lines(FIXTURES / "late_events.jsonl")
@@ -110,4 +149,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except GitHubAPIError as error:
+        print(f"Live GitHub release request failed: {error}", file=sys.stderr)
+        raise SystemExit(1) from error

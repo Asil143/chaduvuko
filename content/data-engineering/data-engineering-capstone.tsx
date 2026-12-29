@@ -30,7 +30,7 @@ export default function DataEngineeringCapstoneModule() {
       <section style={{ marginBottom: 56 }}>
         <SectionTag text="// Run the Reference Project" />
         <SectionTitle>Exercise Replay, Recovery, and Reconciliation Locally</SectionTitle>
-        <Para>The companion project turns the core capstone into a runnable Python and SQLite example. It ingests deterministic fictional events, quarantines an invalid amount, deduplicates an exact replay, applies a late event, and checks daily totals against separate manifests. Python 3.10 or later is required; no third-party packages, credentials, cloud account, or live service are used.</Para>
+        <Para>The companion project turns the core capstone into a runnable Python and SQLite example. It ingests deterministic fictional events, quarantines an invalid amount, deduplicates an exact replay, applies a late event, and checks daily totals against separate manifests. Python 3.10 or later is required; the default run and offline tests need no third-party packages, credentials, cloud account, or live service. An optional one-request GitHub snapshot exercise is documented below.</Para>
         <CodeBox language="bash">{`cd examples/data-engineering-capstone
 python3 -m unittest discover -s tests -v
 python3 main.py --database :memory:`}</CodeBox>
@@ -41,6 +41,12 @@ late_accepted=1 duplicates=0 quarantined=0 checkpoint=7
 corrected_S1_USD_minor=2000
 corrected_S2_INR_minor=5000
 full_replay_accepted=0 duplicates=0 quarantined=0 checkpoint=7`}</CodeBox>
+        <h3>Optional live company-project data: one request</h3>
+        <CodeBox language="bash">{`python3 main.py --live-releases --database capstone.sqlite3`}</CodeBox>
+        <Para>This opt-in command fetches up to ten published release records from Microsoft's public VS Code repository and stores only release ID, tag, publication/update timestamps, and prerelease status. It ignores release notes, author fields, and assets. This is one poll of a changing API snapshot, not a push stream; the unauthenticated GitHub REST API limit is 60 requests per hour per originating IP, so do not run it in a loop. The offline fixtures and tests remain the default path.</Para>
+        <p style={{ marginBottom: 20 }}>
+          Official references: <a href="https://docs.github.com/en/rest/releases/releases" target="_blank" rel="noreferrer">releases endpoint</a>, <a href="https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api" target="_blank" rel="noreferrer">rate limits</a>, and <a href="https://docs.github.com/en/rest/guides/best-practices-for-integrators" target="_blank" rel="noreferrer">API usage guidance</a>.
+        </p>
         <Para>The tests also reopen a file-backed database, reject conflicting content for an existing event ID, and inject a transaction failure to prove events, quarantine, and checkpoint roll back together. This fixture uses contiguous local offsets; real brokers can have gaps or partition-specific checkpoints, so use their documented progress semantics. The local SQLite transaction is not a distributed transaction or a claim about a cloud provider.</Para>
         <p style={{ marginBottom: 20 }}>
           <a href="https://github.com/Asil143/chaduvuko/tree/main/examples/data-engineering-capstone" target="_blank" rel="noreferrer">
