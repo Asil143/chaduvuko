@@ -115,7 +115,7 @@ Quality          dbt tests / Great Expectations`,
   },
 
   [`${E}/de-vs-other-roles`]: {
-    answer: 'The four data roles answer different questions. Data engineers: is data moving reliably? Analysts: what happened? Data scientists: what will happen? ML engineers: how do predictions reach users at scale? Each builds on the data engineer\'s pipelines.',
+    answer: 'The four roles emphasize different questions: data engineers ask whether data is available and reliable; analysts examine what happened and why; data scientists investigate patterns, predictions, and experiments; ML engineers operationalize models. These are common emphases, not fixed boundaries; pipeline ownership may be shared or combined.',
     points: [
       'Data engineers own pipelines and platforms, not dashboards or models.',
       'Analysts work mostly in SQL and BI tools.',
