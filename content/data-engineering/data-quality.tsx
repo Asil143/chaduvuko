@@ -1419,6 +1419,37 @@ print(f"conservation={len(rows) == len(valid) + len(invalid)}")
 print(f"unique_business_keys={unique}")
 print(f"publish={unique and not invalid}")`}</WorkshopCode>
         <p>The example blocks publication because this contract requires unique business keys and no invalid amounts. Another dataset may permit duplicates at event grain. Write the contract before selecting tests; applying a uniqueness rule at the wrong grain discards legitimate business events.</p>
+        <p>Now add an independent source manifest: it promises two priority orders and two standard orders. The delivery below contains valid, unique rows, but one standard order is missing. Do not let a passing global row check hide a cohort-level gap.</p>
+        <WorkshopCode language="python" expectedOutput={"accepted=3 quarantined=0 conservation=True\nunique_business_keys=True\npriority=2 standard=1\ncohort_complete=False manifest_complete=False\npublish=False"}>{`rows = [
+    {"id": 21, "amount": 100, "cohort": "priority"},
+    {"id": 22, "amount": 200, "cohort": "priority"},
+    {"id": 23, "amount": 300, "cohort": "standard"},
+]
+expected_by_cohort = {"priority": 2, "standard": 2}
+observed_by_cohort = {}
+for row in rows:
+    cohort = row["cohort"]
+    observed_by_cohort[cohort] = observed_by_cohort.get(cohort, 0) + 1
+
+def valid_amount(row):
+    return type(row["amount"]) is int and row["amount"] >= 0
+
+valid = [r for r in rows if valid_amount(r)]
+invalid = [r for r in rows if not valid_amount(r)]
+unique = len({r["id"] for r in valid}) == len(valid)
+conservation = len(rows) == len(valid) + len(invalid)
+cohort_complete = all(
+    observed_by_cohort.get(cohort, 0) == expected
+    for cohort, expected in expected_by_cohort.items()
+)
+manifest_complete = len(rows) == sum(expected_by_cohort.values()) and cohort_complete
+publish = not invalid and unique and conservation and manifest_complete
+
+print(f"accepted={len(valid)} quarantined={len(invalid)} conservation={conservation}")
+print(f"unique_business_keys={unique}")
+print(f"priority={observed_by_cohort['priority']} standard={observed_by_cohort['standard']}")
+print(f"cohort_complete={cohort_complete} manifest_complete={manifest_complete}")
+print(f"publish={publish}")`}</WorkshopCode>
         <h3>Practice: design a schema change</h3>
         <p>A producer adds a new status value. The data type remains text, so schema validation passes. List the semantic checks and release coordination needed before consumers receive the new value.</p>
         <WorkshopAnswer>
