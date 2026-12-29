@@ -14,7 +14,7 @@ const SectionTag = ({ text }: { text: string }) => <div style={{ fontSize: 10, f
 const SectionTitle = ({ children }: { children: React.ReactNode }) => <h2 style={{ fontSize: 'clamp(20px,2.5vw,28px)', fontWeight: 900, letterSpacing: '-1px', color: 'var(--text)', marginBottom: 18, fontFamily: 'var(--font-display)', lineHeight: 1.2 }}>{children}</h2>
 const Para = ({ children }: { children: React.ReactNode }) => <p style={{ fontSize: 15, color: 'var(--text)', lineHeight: 1.9, marginBottom: 20 }}>{children}</p>
 const CodeBox = ({ children, language = 'text' }: { children: string; language?: string }) => <div style={{ marginBottom: 22 }}><div style={{ fontSize: 11, color: 'var(--muted)', fontFamily: 'var(--font-mono)', marginBottom: 6 }}>{language}</div><pre style={{ background: 'var(--bg2)', border: '1px solid var(--border)', borderRadius: 10, padding: '18px 22px', overflowX: 'auto', fontSize: 13, lineHeight: 1.8, color: 'var(--text)', fontFamily: 'var(--font-mono)', margin: 0, whiteSpace: 'pre-wrap' }}><code>{children}</code></pre></div>
-const Table = ({ rows }: { rows: string[][] }) => <div style={{ overflowX: 'auto', marginBottom: 24 }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}><thead><tr>{['Area', 'Evidence', 'Points'].map(x => <th key={x} style={{ textAlign: 'left', padding: 10, color: 'var(--muted)', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>{x}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j} style={{ padding: 10, color: 'var(--text)', borderBottom: '1px solid var(--border)', verticalAlign: 'top' }}>{cell}</td>)}</tr>)}</tbody></table></div>
+const Table = ({ rows }: { rows: string[][] }) => <div style={{ overflowX: 'auto', marginBottom: 24 }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}><thead><tr>{['Area', 'Performance criteria', 'Evidence to submit', 'Points'].map(x => <th key={x} style={{ textAlign: 'left', padding: 10, color: 'var(--muted)', borderBottom: '1px solid var(--border)', background: 'var(--bg2)' }}>{x}</th>)}</tr></thead><tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j} style={{ padding: 10, color: 'var(--text)', borderBottom: '1px solid var(--border)', verticalAlign: 'top' }}>{cell}</td>)}</tr>)}</tbody></table></div>
 
 export default function DataEngineeringCapstoneModule() {
   return (
@@ -169,13 +169,14 @@ GROUP BY region, CAST(event_time AS DATE);`}</CodeBox>
         <SectionTag text="// Part 08 — Rubric and Extensions" />
         <SectionTitle>Assess the Data Product, Not Just the Demo</SectionTitle>
         <Table rows={[
-          ['Correctness', 'Contract, units, event time, state transitions, and duplicates are handled explicitly.', '25'],
-          ['Reliability', 'Progress/checkpoint boundaries, retries, backfills, and recovery are tested.', '20'],
-          ['Data quality', 'Validation, quarantine, reconciliation, and freshness checks are measurable.', '15'],
-          ['Architecture', 'Batch and streaming paths share semantics and have justified technology choices.', '15'],
-          ['Operations', 'Configuration, access, observability, runbook, and rollback are documented.', '15'],
-          ['Communication', 'Trade-offs, limitations, and consumer-facing metric definitions are clear.', '10'],
+          ['Correctness', 'Contract, units, event time, state transitions, and duplicates are handled explicitly.', 'Submit the schema/contract, event-grain explanation, duplicate tests, and reconciled totals by currency.', '25'],
+          ['Reliability', 'Progress/checkpoint boundaries, retries, backfills, and recovery are tested.', 'Show failure/restart test output, the commit/checkpoint boundary, and an unchanged result after full replay.', '20'],
+          ['Data quality', 'Validation, quarantine, reconciliation, and freshness checks are measurable.', 'Submit validation rules, quarantine reasons, manifest reconciliation, and freshness/result evidence.', '15'],
+          ['Architecture', 'Batch and streaming paths share semantics and have justified technology choices.', 'Provide a diagram showing both paths, shared contracts, data grain, and which components are simulated versus deployed.', '15'],
+          ['Operations', 'Configuration, access, observability, runbook, and rollback are documented.', 'Submit configuration/access notes, metric definitions, a recovery runbook, and rollback/replay steps.', '15'],
+          ['Communication', 'Trade-offs, limitations, and consumer-facing metric definitions are clear.', 'Provide a README with assumptions, acceptance results, limitations, and consumer-facing metric definitions.', '10'],
         ]} />
+        <Para>Score only evidence that is present and reproducible. The 100-point rubric is a self-review tool, not a certification or an unstated pass threshold; do not claim a provider deployment when the project uses a local simulation.</Para>
         <Para>Extension ideas: add a CDC source with delete handling; use a stream processor for event-time windows; publish a governed reverse-ETL projection for support; add schema compatibility checks in CI; model order history with a slowly changing dimension; or add cost and capacity estimates. Each extension must include a test and an operational consequence, not only a new tool.</Para>
       </section>
 

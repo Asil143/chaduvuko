@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { LearnLayout } from '@/components/content/LearnLayout'
 import { TrackStats } from '@/components/content/TrackStats'
-import { DE_CURRICULUM } from '@/data/de-curriculum'
+import { DE_CURRICULUM, DE_EXERCISE_NOTES } from '@/data/de-curriculum'
 
 type PhaseFilter = 'all' | '1' | '2' | '3' | '4' | '5' | '6' | '7'
 
@@ -17,6 +17,7 @@ interface Module {
   phase: number
   description: string
   topics: string[]
+  exerciseNote?: string
   color: string
 }
 
@@ -37,6 +38,7 @@ const modules: Module[] = DE_CURRICULUM.flatMap(s => s.modules.map(m => ({
   phase: s.id,
   description: m.description,
   topics: m.tags,
+  exerciseNote: DE_EXERCISE_NOTES[m.slug],
   color: s.color,
 })))
 
@@ -50,6 +52,8 @@ export default function DataEngineeringTrack() {
 
   const liveModules = modules.filter(m => m.status === 'live')
   const totalTopics  = liveModules.reduce((sum, m) => sum + m.topics.length, 0)
+  const totalReadMinutes = liveModules.reduce((sum, m) => sum + Number.parseInt(m.readTime, 10), 0)
+  const totalReadTime = `${Math.floor(totalReadMinutes / 60)}h ${totalReadMinutes % 60}m`
 
   return (
     <LearnLayout
@@ -57,7 +61,7 @@ export default function DataEngineeringTrack() {
       description="A structured Data Engineering course: foundations, core engineering skills, practical pipelines, storage, production systems, and a complete capstone."
       section="Data Engineering"
       readTime="Self-paced"
-      updatedAt="November 2026"
+      updatedAt="December 2026"
     >
 
       {/* ── Who This Is For ────────────────────────────────────────────── */}
@@ -107,12 +111,12 @@ export default function DataEngineeringTrack() {
       }}>
         <strong style={{ color: 'var(--accent)' }}>Know what the examples require.</strong>{' '}
         The lessons discuss cloud and platform tools including Azure, AWS, GCP, Spark, Airflow, Kafka, and Snowflake.
-        Most guided workshops use local or self-contained examples; some cloud examples require a separate account, setup,
-        and may incur provider charges. Check each lesson before running an external service.
+        Cards with an exercise note identify a local model or simulation and what it does not run. Other provider-specific
+        examples may require an account, setup, and incur charges; check the lesson before starting an external service.
       </div>
 
       <p style={{ margin: '-20px 0 32px', color: 'var(--muted)', fontSize: 13, lineHeight: 1.7 }}>
-        No prior Data Engineering job experience is required. Lessons 14 and 15 assume Python and SQL basics; if needed, start with the dedicated foundation lessons: <Link href="/learn/data-engineering/python-for-de" style={{ color: 'var(--accent)' }}>Python for Data Engineering</Link> and <Link href="/learn/data-engineering/sql-for-de" style={{ color: 'var(--accent)' }}>SQL for Data Engineers</Link>.
+        No prior Data Engineering job experience is required. Lessons 14 and 15 assume Python and SQL basics; if needed, start with the dedicated foundation lessons: <Link href="/learn/data-engineering/python-for-de" style={{ color: 'var(--accent)' }}>Python for Data Engineering</Link> and <Link href="/learn/data-engineering/sql-for-de" style={{ color: 'var(--accent)' }}>SQL for Data Engineers</Link>. The 56 catalog estimates total {totalReadTime}; these are approximate reading estimates, not measured completion times, and do not include workshop practice or environment setup. Lessons use titled parts or sections that can be studied separately.
       </p>
 
       {/* ── Curriculum heading + phase filter ─────────────────────────── */}
@@ -138,8 +142,7 @@ export default function DataEngineeringTrack() {
               Core curriculum: 56 lessons.
             </h2>
             <p style={{ fontSize: 14, color: 'var(--muted)', lineHeight: 1.7, maxWidth: 520, margin: 0 }}>
-              Follow in order. Each module builds on the last. Every concept is
-              introduced exactly when you need it, not before.
+              Follow the seven phases for the recommended progression. Each lesson lists workshop prerequisites; revisit or skip ahead when your experience meets them.
             </p>
           </div>
 
@@ -282,6 +285,11 @@ export default function DataEngineeringTrack() {
                           </span>
                         ))}
                       </div>
+                      {mod.exerciseNote && (
+                        <p style={{ margin: '12px 0 0', fontSize: 12, color: 'var(--muted)', lineHeight: 1.6 }}>
+                          <strong style={{ color: mod.color }}>Exercise boundary:</strong> {mod.exerciseNote}
+                        </p>
+                      )}
                     </div>
 
                     {/* Right — read time + CTA */}
@@ -296,7 +304,7 @@ export default function DataEngineeringTrack() {
                         }}>
                           {mod.readTime}
                         </div>
-                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>read time</div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>estimated read time</div>
                       </div>
 
                       {isLive ? (
@@ -364,16 +372,23 @@ export default function DataEngineeringTrack() {
           color: 'var(--text)', fontFamily: 'var(--font-display)',
           letterSpacing: '-1px', marginBottom: 12,
         }}>
-          Modules are dropping weekly.
+          All 56 lessons are available now.
         </h3>
         <p style={{
           fontSize: 14, color: 'var(--muted)', lineHeight: 1.7,
           maxWidth: 480, margin: '0 auto 24px',
         }}>
-          Start with Lesson 01 the moment it goes live. Each module is self-contained
-          enough to read on its own — but follow the order. Every concept earns the next one.
+          Start with Lesson 01 for the foundations or choose a later phase when its prerequisites fit your experience. The final capstone includes a weighted rubric and submission checklist.
         </p>
         <div style={{ display: 'flex', gap: 12, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <Link href="/learn/data-engineering/data-engineering-capstone" style={{
+            display: 'inline-block', background: 'var(--surface)',
+            color: 'var(--text)', fontWeight: 600, fontSize: 13,
+            borderRadius: 8, padding: '10px 24px', textDecoration: 'none',
+            border: '1px solid var(--border)',
+          }}>
+            Review capstone rubric →
+          </Link>
           <Link href="/learn/roadmap" style={{
             display: 'inline-block', background: 'var(--green)',
             color: '#000', fontWeight: 700, fontSize: 13,

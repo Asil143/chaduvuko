@@ -641,6 +641,219 @@
     padding: 1.25rem 1.5rem;
     margin: 2rem 0;
   }
+
+  .career-guide {
+    max-width: 1080px;
+    margin-inline: auto;
+  }
+  .career-guide > h2:first-of-type {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .career-guide ul:not([class]),
+  .career-guide ol:not([class]) {
+    margin: 0 0 1.5rem;
+    padding-left: 1.45rem;
+  }
+  .career-guide ul:not([class]) { list-style: disc; }
+  .career-guide ol:not([class]) { list-style: decimal; }
+  .career-guide ul:not([class]) > li,
+  .career-guide ol:not([class]) > li {
+    margin: 0.55rem 0;
+    padding-left: 0.2rem;
+    color: var(--text2);
+    line-height: 1.75;
+  }
+  .career-guide__overview {
+    margin: 0 0 2.25rem;
+    padding: clamp(18px, 2.5vw, 28px);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--brand-green);
+    border-radius: 16px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  .career-guide__eyebrow {
+    display: inline-flex;
+    align-items: center;
+    min-height: 26px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--brand-soft);
+    color: var(--brand-green);
+    font: 600 0.68rem/1.2 var(--font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .career-guide__overview > p {
+    max-width: 760px;
+    margin: 12px 0 0;
+    color: var(--text);
+    font: 500 1.05rem/1.65 var(--font-sans);
+  }
+  .career-guide__overview-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 20px;
+  }
+  .career-guide__overview-card {
+    min-width: 0;
+    padding: 15px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+  }
+  .career-guide__overview-card > span {
+    display: block;
+    margin-bottom: 8px;
+    color: var(--brand-green);
+    font: 600 0.72rem/1.2 var(--font-mono);
+  }
+  .career-guide__overview-card > strong {
+    display: block;
+    color: var(--text);
+    font: 700 0.95rem/1.35 var(--font-sans);
+  }
+  .career-guide__overview-card > small {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+    font: 400 0.82rem/1.55 var(--font-sans);
+  }
+  .career-guide__cards,
+  .career-guide__steps,
+  .career-guide__checklist {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+    gap: 12px;
+    margin: 1.1rem 0 2rem !important;
+    padding: 0 !important;
+    list-style: none !important;
+  }
+  .career-guide__cards > li,
+  .career-guide__steps > li,
+  .career-guide__checklist > li {
+    min-width: 0;
+    margin: 0 !important;
+    padding: 17px !important;
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    background: var(--surface);
+    color: var(--text2);
+    font: 400 0.94rem/1.65 var(--font-sans);
+    box-shadow: var(--shadow);
+  }
+  .career-guide__cards > li {
+    border-top: 3px solid var(--brand-green);
+  }
+  .career-guide__cards > li strong:first-child {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--text);
+    font: 700 0.95rem/1.4 var(--font-sans);
+  }
+  .career-guide__steps {
+    counter-reset: career-guide-step;
+  }
+  .career-guide__steps > li {
+    position: relative;
+    counter-increment: career-guide-step;
+    padding-top: 52px !important;
+  }
+  .career-guide__steps > li::before {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    display: grid;
+    width: 26px;
+    height: 26px;
+    place-items: center;
+    border-radius: 50%;
+    background: var(--brand-soft);
+    color: var(--brand-green);
+    content: counter(career-guide-step, decimal-leading-zero);
+    font: 600 0.67rem/1 var(--font-mono);
+  }
+  .career-guide__checklist > li {
+    position: relative;
+    padding-left: 46px !important;
+  }
+  .career-guide__checklist > li::before {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    display: grid;
+    width: 20px;
+    height: 20px;
+    place-items: center;
+    border: 1px solid var(--brand-green);
+    border-radius: 6px;
+    color: var(--brand-green);
+    content: "✓";
+    font: 700 0.75rem/1 var(--font-sans);
+  }
+  .career-guide__callout {
+    margin: 1.35rem 0 2rem;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--brand-green);
+    border-radius: 12px;
+    background: var(--brand-soft);
+  }
+  .career-guide__callout > strong {
+    display: block;
+    margin-bottom: 6px;
+    color: var(--brand-green);
+    font: 700 0.76rem/1.3 var(--font-mono);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .prose-chaduvuko .career-guide__callout p {
+    max-width: none;
+    margin: 0;
+    color: var(--text);
+    font: 400 0.96rem/1.7 var(--font-sans);
+  }
+  .career-guide__stages {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 1rem 0 1.5rem !important;
+    padding: 0 !important;
+    list-style: none !important;
+  }
+  .career-guide__stages > li {
+    padding: 8px 11px !important;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text2);
+    font: 600 0.76rem/1.25 var(--font-sans);
+  }
+  .career-guide__stages > li:not(:last-child)::after {
+    padding-left: 10px;
+    color: var(--brand-green);
+    content: "›";
+  }
+  @media (max-width: 800px) {
+    .career-guide__overview-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 520px) {
+    .career-guide__overview-grid,
+    .career-guide__cards,
+    .career-guide__steps,
+    .career-guide__checklist {
+      grid-template-columns: 1fr;
+    }
+    .career-guide__overview {
+      padding: 17px;
+    }
+  }
 }
 
 ::-webkit-scrollbar { width: 5px; height: 5px; }

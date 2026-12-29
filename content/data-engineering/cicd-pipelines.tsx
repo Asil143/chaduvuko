@@ -104,6 +104,15 @@ export default function CICDPipelinesModule() {
           builds FreshCart&rsquo;s dbt and Airflow CI/CD pipeline around that asymmetry.
         </Para>
 
+        <Para>
+          DataOps has no single universal definition. In this lesson, it means
+          collaborative, automated, measurement-driven practices for developing,
+          testing, releasing, and operating data products. The practices used here
+          include versioned changes, reproducible checks, small reviewed releases,
+          environment promotion, consumer-aware quality gates, operational
+          observability, and a documented recovery path.
+        </Para>
+
         <HighlightBox>
           <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text)', fontFamily: 'var(--font-display)', marginBottom: 16 }}>
             What CI/CD must catch before a data deployment reaches production

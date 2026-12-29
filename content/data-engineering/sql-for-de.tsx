@@ -8,7 +8,7 @@ import { DEWorkshop, WorkshopCode, WorkshopAnswer } from '@/components/content/D
 export const metadata: Metadata = {
   title: 'SQL for Data Engineers — Beyond the Basics — Data Engineering | Chaduvuko',
   description:
-    'Window functions, complex CTEs, deduplication patterns, NULL handling, SCD in SQL, performance optimisation, and the advanced queries every DE interview actually tests.',
+    'Window functions, complex CTEs, deduplication patterns, NULL handling, SCD in SQL, and query patterns commonly useful in data engineering interviews.',
 }
 
 const SectionTag = ({ text }: { text: string }) => (
@@ -119,7 +119,7 @@ export default function SQLForDEModule() {
   return (
     <LearnLayout
       title="SQL for Data Engineers — Beyond the Basics"
-      description="Window functions, CTEs, deduplication, NULL handling, and the queries every interview tests."
+      description="Window functions, CTEs, deduplication, NULL handling, and query patterns commonly useful in interviews. Actual questions vary by role and employer."
       section="Data Engineering — Lesson 15"
       readTime="80 min"
     >
@@ -1711,7 +1711,7 @@ for order_id, status in db.execute(query):
 
       <KeyTakeaways items={[
         'Window functions perform calculations across related rows without collapsing them like GROUP BY does. The OVER clause defines the window: PARTITION BY divides rows into groups, ORDER BY sequences them, and the frame clause (ROWS/RANGE BETWEEN) defines which rows are included per calculation.',
-        'ROW_NUMBER, RANK, and DENSE_RANK all assign sequential numbers within a partition. Use ROW_NUMBER for deduplication — it guarantees exactly one row per group. RANK allows ties and skips numbers. DENSE_RANK allows ties without skipping. ROW_NUMBER is the correct choice when you need exactly one row kept per key.',
+        'ROW_NUMBER, RANK, and DENSE_RANK all assign sequential numbers within a partition. To keep one row per key, filter ROW_NUMBER() to rn = 1 and use a stable, meaningful ordering with a unique tie-breaker when the selected row must be reproducible. RANK and DENSE_RANK can keep multiple rows when values tie.',
         'LAG and LEAD access previous and next rows, not necessarily adjacent dates. Their optional third argument applies when the offset row does not exist, not when its value is NULL. Choose a default only when it matches the business meaning.',
         'CTEs (WITH clauses) can make multi-step data engineering SQL readable and maintainable. Name meaningful stages, and compare alternatives and actual plans; nested subqueries are also valid when they make the query clearer.',
         'Deduplication can use ROW_NUMBER() over a business key and a stable, meaningful ordering. Add explicit NULL handling and a unique tie-breaker, or surface unresolved ties. In Snowflake and BigQuery, QUALIFY can eliminate a wrapping CTE.',

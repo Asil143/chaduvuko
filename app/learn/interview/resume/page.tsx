@@ -22,6 +22,17 @@ export default function ResumeGuidePage() {
         { label: 'Resume', href: '/learn/interview/resume' },
       ]}
     >
+      <div className="career-guide">
+        <section className="career-guide__overview" aria-label="Resume guide approach">
+          <span className="career-guide__eyebrow">Practical playbook</span>
+          <p>Make the resume easy to scan, tailored to one role family, and backed by evidence you can defend.</p>
+          <div className="career-guide__overview-grid">
+            <div className="career-guide__overview-card"><span>01</span><strong>Choose the role</strong><small>Start from a real job description.</small></div>
+            <div className="career-guide__overview-card"><span>02</span><strong>Match your proof</strong><small>Connect requirements to work you did.</small></div>
+            <div className="career-guide__overview-card"><span>03</span><strong>Show the outcome</strong><small>Use truthful, verifiable evidence.</small></div>
+            <div className="career-guide__overview-card"><span>04</span><strong>Review the file</strong><small>Check the content and reading order.</small></div>
+          </div>
+        </section>
       <h2>What a resume is for</h2>
       <p>
         A resume does not get you a job. It gets you a conversation. Its only job is to make a recruiter or hiring manager think
@@ -34,7 +45,7 @@ export default function ResumeGuidePage() {
       </p>
 
       <h2>The structure that works</h2>
-      <ol>
+      <ol className="career-guide__steps">
         <li><strong>Header</strong> — name, city or &ldquo;Remote&rdquo;, email, phone, LinkedIn, GitHub or portfolio. No photo, date of birth, or full address.</li>
         <li><strong>Summary (2 lines, optional)</strong> — the role you want and your strongest proof. &ldquo;Data engineer with 2 years building Spark and Airflow pipelines on Azure; cut a daily batch from 4 hours to 35 minutes.&rdquo;</li>
         <li><strong>Skills</strong> — grouped by category (Languages, Data, Cloud, Tools). Only list what you could discuss in an interview.</li>
@@ -53,7 +64,7 @@ export default function ResumeGuidePage() {
         <li><strong>Prioritise:</strong> put the strongest, most relevant proof near the top and remove details that do not help this role.</li>
       </ol>
       <p>A simple working matrix can live in your notes; it does not need to appear on the resume:</p>
-      <ul>
+      <ul className="career-guide__cards">
         <li><strong>Role requirement:</strong> build reliable batch pipelines.</li>
         <li><strong>Your evidence:</strong> a scheduled project pipeline with retries and data-quality checks.</li>
         <li><strong>Proof to verify:</strong> repository, run logs, tests, and a README explaining the failure handling.</li>
@@ -63,7 +74,7 @@ export default function ResumeGuidePage() {
       <h2>Write impact bullets, not duty lists</h2>
       <p>Each bullet should answer: <em>what did you do, with what, and what changed because of it?</em> A reliable pattern is <strong>action verb + what you built + tools + measurable result</strong>.</p>
       <p>The numbers in the examples below are illustrative only. Use a metric only when you can explain its source, measurement window, and your contribution to the result.</p>
-      <ul>
+      <ul className="career-guide__cards">
         <li>Weak: &ldquo;Responsible for ETL pipelines.&rdquo;</li>
         <li>Strong: &ldquo;Rebuilt 12 nightly ETL jobs as incremental Spark pipelines on Databricks, cutting run time by 70%.&rdquo;</li>
         <li>Weak: &ldquo;Worked on a chatbot.&rdquo;</li>
@@ -74,7 +85,7 @@ export default function ResumeGuidePage() {
         (users, rows, services, latency). Never invent numbers — interviewers will ask how you measured them.
       </p>
       <p>For a stronger bullet, keep a private evidence note for yourself: the baseline, the change you made, how you measured the result, and what was outside your control. If you cannot explain the measurement or reproduce it, use a qualitative outcome instead.</p>
-      <ul>
+      <ul className="career-guide__cards">
         <li><strong>Template:</strong> Improved <em>[workflow or user outcome]</em> by <em>[action]</em> using <em>[tools]</em>; verified through <em>[test, benchmark, or operational measure]</em>.</li>
         <li><strong>Illustrative project example:</strong> Replaced a full-table refresh with an incremental load in a portfolio pipeline; documented the rerun behavior and compared processing time on the same sample dataset.</li>
         <li><strong>Illustrative collaboration example:</strong> Added validation and actionable error messages to an API integration, reducing manual investigation during repeatable test runs.</li>
@@ -95,7 +106,7 @@ export default function ResumeGuidePage() {
         <li>Reorder bullets so the most relevant ones come first.</li>
         <li>Keep a long &ldquo;master resume&rdquo; and cut a one-page version per role family — AI, data, backend, and so on.</li>
       </ul>
-      <ol>
+      <ol className="career-guide__steps">
         <li>Save a clean master copy and make a role-specific copy for each application.</li>
         <li>Confirm the exact title, seniority, location, and must-have requirements before tailoring.</li>
         <li>Use the posting&apos;s terminology only when it accurately describes your experience; do not repeat keywords unnaturally.</li>
@@ -105,7 +116,7 @@ export default function ResumeGuidePage() {
       <p>ATS tools differ by employer and configuration. A text-readable file and clear headings improve machine and human readability, but cannot guarantee ranking, selection, or an interview.</p>
 
       <h2>Choose content for your career stage</h2>
-      <ul>
+      <ul className="career-guide__cards">
         <li><strong>Early career or career transition:</strong> lead with relevant projects, internships, practical labs, and transferable work. Label learning projects honestly and explain the part you personally built.</li>
         <li><strong>Experienced individual contributor:</strong> prioritise scope, technical decisions, reliability, quality, and outcomes. Keep older or unrelated roles concise.</li>
         <li><strong>Senior or lead roles:</strong> show technical direction, ownership boundaries, cross-team decisions, mentoring, and results across a system or programme; do not rely on a tool inventory.</li>
@@ -113,7 +124,7 @@ export default function ResumeGuidePage() {
       </ul>
 
       <h2>Final checklist</h2>
-      <ul>
+      <ul className="career-guide__checklist">
         <li>A concise, single-column layout appropriate to your experience, exported in the requested format with a clear file name (Firstname-Lastname-Data-Engineer.pdf).</li>
         <li>Every bullet starts with an action verb and most include a result.</li>
         <li>Every skill listed is one you could answer questions about.</li>
@@ -121,7 +132,7 @@ export default function ResumeGuidePage() {
         <li>No spelling mistakes — read it aloud and ask someone else to read it.</li>
         <li>Consistent dates, tense, and formatting throughout.</li>
       </ul>
-      <ul>
+      <ul className="career-guide__checklist">
         <li>The target role is clear, and the strongest matching evidence is easy to locate.</li>
         <li>Claims distinguish your own contribution from team outcomes and can be explained in an interview.</li>
         <li>Dates, titles, links, and project status are accurate; no confidential information or secrets are exposed.</li>
@@ -134,6 +145,7 @@ export default function ResumeGuidePage() {
         Back up every resume claim with a project people can open — see the <Link href="/learn/interview/portfolio">portfolio guide</Link>.
         Then practise talking about each bullet with the <Link href="/learn/interview/mock-interviews">mock interview guide</Link>.
       </p>
+      </div>
     </LearnLayout>
   )
 }

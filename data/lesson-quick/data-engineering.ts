@@ -63,7 +63,7 @@ print(warehouse, "| dropped", len(raw) - len(rows), "bad row")`,
     answer: 'Trace data through source, ingestion, validated storage, modeled outputs and consumers. Landing and Bronze/Silver/Gold are one useful design, not a mandatory path. Define and reconcile the boundaries actually operated.',
     points: [
       'Source systems run the business; pipelines must not slow them down.',
-      'Never delete the landing zone: it lets you reprocess from scratch.',
+      'Retain landing-zone data only for an approved replay window; define access and deletion rules.',
       'Each layer has a contract consumers can rely on.',
     ],
     example: {
@@ -117,8 +117,8 @@ Quality          dbt tests / Great Expectations`,
   [`${E}/de-vs-other-roles`]: {
     answer: 'The four roles emphasize different questions: data engineers ask whether data is available and reliable; analysts examine what happened and why; data scientists investigate patterns, predictions, and experiments; ML engineers operationalize models. These are common emphases, not fixed boundaries; pipeline ownership may be shared or combined.',
     points: [
-      'Data engineers own pipelines and platforms, not dashboards or models.',
-      'Analysts work mostly in SQL and BI tools.',
+      'Pipeline, dashboard, and model ownership can overlap; confirm team boundaries and expected deliverables.',
+      'Analysts often work with SQL and BI tools, but responsibilities vary by organization.',
       'ML engineers turn models into reliable production services.',
     ],
     example: {
@@ -391,10 +391,10 @@ ORDER BY customer_id
 LIMIT 5;`,
     },
     check: {
-      question: 'Which function guarantees exactly one row per group when deduplicating?',
+      question: 'Which window function can select one row per group when you partition and filter to rn = 1?',
       options: ['RANK', 'DENSE_RANK', 'ROW_NUMBER', 'COUNT'],
       answer: 2,
-      explanation: 'ROW_NUMBER gives unique numbers even for ties, so rn = 1 keeps exactly one row.',
+      explanation: 'ROW_NUMBER assigns a unique sequence within each partition. Filtering to rn = 1 keeps one row; use a stable unique tie-breaker in ORDER BY when the chosen row must be reproducible.',
     },
   },
 
