@@ -147,17 +147,21 @@ export default function InfrastructureAsCodeModule() {
         <SubSubTitle>Providers and the core workflow</SubSubTitle>
 
         <CodeBox label="providers.tf — declaring the providers and remote state backend">{`terraform {
+  # S3 native lockfiles require Terraform 1.10.0 or later.
+  required_version = ">= 1.10.0"
   required_providers {
     aws       = { source = "hashicorp/aws",              version = "~> 5.0"  }
     snowflake = { source = "Snowflake-Labs/snowflake",    version = "~> 0.87" }
   }
-  # Remote state backend (required for team use):
+  # Remote state backend. Pin the same Terraform CLI release in local and CI tooling.
   backend "s3" {
     bucket         = "freshcart-terraform-state"
     key            = "data-platform/terraform.tfstate"
     region         = "us-east-1"
     encrypt        = true
-    dynamodb_table = "freshcart-terraform-locks"   # legacy example; see version note in the workshop
+    use_lockfile   = true
+    # Keep only during a controlled dual-lock migration; remove after all writers migrate.
+    dynamodb_table = "freshcart-terraform-locks"
   }
 }
 
@@ -755,8 +759,8 @@ jobs:
         <CodeBox label="Locking down production resources">{`resource "aws_s3_bucket" "data_lake_prod" {
   # ... bucket config ...
   lifecycle {
-    prevent_destroy = true   # terraform destroy fails with an error
-    # to actually destroy: remove this block, plan, review, apply
+    prevent_destroy = true   # rejects Terraform destroy/replacement while this config remains
+    # It does not block out-of-band deletion or protect after this resource is removed from config.
   }
 }
 
@@ -767,10 +771,10 @@ resource "snowflake_database" "freshcart_prod" {
 
         <Callout type="tip">
           Five safety features working together: plan-on-PR (see changes before
-          merge), human approval via GitHub Environments, DynamoDB state
-          locking (only one apply at a time), a restricted IAM role for CI
+          merge), human approval via GitHub Environments, a backend-supported
+          state lock (coordinates Terraform state writers), a restricted IAM role for CI
           (never admin keys), and <code>prevent_destroy</code> on anything
-          genuinely catastrophic to lose.
+          genuinely catastrophic to lose while its resource configuration remains present.
         </Callout>
       </section>
 
@@ -879,9 +883,10 @@ Marcus's checklist (30 minutes total):
             on day 1, a follow-up on day 2, a Snowflake user created with the
             wrong role on day 3, an AWS access request form on day 4, and dbt
             setup finally working on day 5 — five days, six Slack messages, two
-            tickets, one frustrated engineer. Offboarding Marcus later is just as
-            simple: remove his email from the list, merge, and every piece of
-            access is revoked in one automated step.
+            tickets, one frustrated engineer. Offboarding can also be partly
+            automated: remove the access managed by this configuration, apply
+            the reviewed change, and separately verify identity-provider groups,
+            active sessions, credentials, direct grants and other access paths.
           </Para>
         </div>
       </section>
@@ -906,17 +911,17 @@ Specifically for data engineering: the security configuration is critical. IAM r
           },
           {
             q: 'Q2. Explain Terraform state. Why is remote state important for a team?',
-            a: `Terraform state is a JSON file that records the mapping between the resources defined in Terraform configuration files and the real infrastructure objects that Terraform has created. It stores the resource IDs, attributes, and dependencies for every managed resource. Terraform uses this state file to determine what currently exists, what needs to be created or updated, and what should be destroyed.
+            a: `Terraform state is a JSON file that records the mapping between the resources defined in Terraform configuration files and the real infrastructure objects that Terraform has created. It stores resource IDs, attributes, and dependencies for managed resources. Terraform uses this state file to determine what currently exists, what needs to be created or updated, and what should be destroyed.
 
 Without state, Terraform cannot know what already exists. Every terraform plan would show all resources as "to be created" because Terraform would have no record of previously applied changes. State is the memory of what Terraform has done.
 
-Remote state — stored in S3 rather than locally — is essential for a team for three reasons. First, sharing: when an engineer runs terraform apply locally and the state file is on their laptop, no other team member can see what infrastructure exists or run Terraform without conflicts. Remote state in S3 means every team member and every CI run reads and writes the same authoritative state.
+Remote state — stored in S3 rather than locally — gives a team a shared state location. It does not by itself serialize writers: enable a backend lock supported by every Terraform client using that state, and keep non-Terraform changes in the team's change process.
 
-Second, locking: without locking, two engineers can run terraform apply simultaneously, both reading the same state, both making changes, and overwriting each other's state file with inconsistent results. DynamoDB locking (combined with S3 state storage) ensures only one apply can run at a time — the second engineer's apply waits until the first completes.
+For S3, Terraform 1.10.0 introduced native lockfiles through use_lockfile. DynamoDB-based locking is deprecated in current Terraform documentation. For a controlled transition, first align local and CI Terraform CLI versions, then configure both locking mechanisms so compatible clients acquire both; remove the DynamoDB setting only after the migration is complete. The provider dependency lock file pins providers, not the Terraform CLI version.
 
-Third, durability: a state file on a laptop can be lost or accidentally deleted. S3 provides 11-nines durability and versioning so state history is preserved. If state is accidentally corrupted, previous versions can be recovered.
+S3 bucket versioning is a separate bucket setting that must be enabled to retain recoverable object versions; the backend configuration does not enable it. Validate recovery procedures rather than assuming version history exists.
 
-The backend configuration in Terraform specifies where state is stored: an S3 bucket, a DynamoDB table for locking, and encryption for the state file (which may contain sensitive values like database passwords). This is typically set up once per environment as the first infrastructure resource created — before any other Terraform can be applied.`,
+The backend configuration specifies where state is stored and how Terraform coordinates writers. Protect state and saved plan artifacts: sensitive values can remain in them even when CLI output is redacted. Configure encryption, object-level access controls, bucket versioning and recovery according to the backend's capabilities.`,
           },
           {
             q: 'Q3. What is a Terraform module and when would you create one for a data platform?',
@@ -938,7 +943,7 @@ Using modules means adding a new environment requires changing variable values, 
 
 Replace operations are the most dangerous. They appear in the plan as minus-then-plus operations (resource type will be replaced). A replaced S3 bucket is deleted and recreated — losing all data. A replaced Snowflake warehouse causes a brief service interruption. Before any apply that contains a replace, the engineer must understand why the replace is needed and whether there is a way to avoid it. Some resource attributes trigger replacement when changed (immutable attributes). Moving to update-in-place requires restructuring the change.
 
-The prevent_destroy lifecycle block on critical resources adds a hard safety net. Terraform will refuse to destroy any resource with prevent_destroy = true, even if instructed to by a configuration change that would otherwise result in replacement. To actually destroy such a resource requires explicitly removing the lifecycle block in a separate PR first, which forces a deliberate review step.
+The prevent_destroy lifecycle rule can reject Terraform plans that destroy or replace a resource while that resource's configuration containing the rule remains present. Terraform does not retain this rule in state: removing the resource configuration also removes the protection. It does not block deletion outside Terraform. A separate reviewed change can make intent clearer, but this guard is not a substitute for plan review, backups, access controls or recovery testing.
 
 For high-risk changes to production Snowflake configuration — like changing a warehouse to a larger size that might need brief suspension — I use a maintenance window: pause the affected pipelines in Airflow, apply the Terraform change during a low-activity period, verify the resources are healthy, then resume pipelines.
 
@@ -948,17 +953,17 @@ Finally, the CI pipeline requires manual approval for production applies via Git
           },
           {
             q: 'Q5. A Snowflake warehouse was accidentally deleted by a Terraform apply. What happened and how do you prevent it?',
-            a: `A Snowflake warehouse was deleted because Terraform's state showed the warehouse as a managed resource, a configuration change triggered Terraform to determine the warehouse needed to be replaced (not just updated in place), and the apply ran without a human reviewing the plan output that showed the minus operation.
+            a: `A Snowflake warehouse can be deleted when Terraform plans a destroy or replacement and the apply proceeds without an effective review or safeguard.
 
-The most common cause is renaming a Terraform resource block. When a resource is renamed from snowflake_warehouse.analytics to snowflake_warehouse.analyst, Terraform does not know this is the same resource — it sees the old name to be destroyed and the new name to be created. This produces a replace operation in the plan that deletes the existing warehouse.
+One possible cause is changing a Terraform resource address. Unless the move is declared, Terraform can plan destruction at the old address and creation at the new one; that is not necessarily shown as a single replacement. A provider ForceNew attribute can also require replacement. Read the actual plan to identify the operation.
 
-Three measures prevent this. First, the prevent_destroy lifecycle block: adding lifecycle { prevent_destroy = true } to all production Snowflake warehouses, databases, and schemas means terraform apply will fail with an error if it tries to destroy any of them. The engineer must deliberately remove the lifecycle block, open a PR to review that specific intent to destroy, and only then is the destroy possible.
+Three measures reduce this risk. First, prevent_destroy can reject a Terraform destroy or replacement while the protected resource configuration remains present. Removing the resource configuration also removes this guard, and it does not prevent deletion through the Snowflake console or another API client.
 
-Second, plan review in CI: the CI pipeline on every PR runs terraform plan and posts the full plan output as a PR comment. Any minus operation on a production resource must be explicitly reviewed and approved by a second engineer before the PR can merge. This review step catches accidental destroys before they reach production.
+Second, plan review in CI: have the pipeline generate and publish a plan, then require an authorized reviewer for destructive production changes. This gate reduces risk but depends on correct CI permissions and review of the actual plan.
 
-Third, the moved block (Terraform 1.1+): when renaming a resource block, use a moved block to tell Terraform that the old resource and the new resource are the same: moved { from = snowflake_warehouse.analytics; to = snowflake_warehouse.analyst }. This instructs Terraform to update the state record (rename it) rather than destroy and recreate.
+Third, a moved block (Terraform 1.1+): when the address changes but the real object is the same, use a moved block such as moved { from = snowflake_warehouse.analytics; to = snowflake_warehouse.analyst }. Review the resulting plan to confirm Terraform moves the state address rather than replacing the object.
 
-For the immediate recovery after an accidental delete: a Snowflake warehouse holds no data — it is a compute resource. Recreate it with terraform apply and pipelines resume using the restored warehouse. The much more dangerous case is an accidentally deleted database or schema — recover from Snowflake's time travel (if within the retention window) or from a backup.`,
+For recovery, first identify whether the deleted object was compute or data-bearing. Recreate a deleted warehouse from reviewed configuration and verify its settings and dependent pipelines before resuming them. For a deleted database or schema, use the platform's supported recovery options and confirm retention and backup coverage; do not assume recovery is available.`,
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -994,7 +999,7 @@ For the immediate recovery after an accidental delete: a Snowflake warehouse hol
           },
           {
             q: 'Skipping prevent_destroy on production because "we\'re always careful with applies"',
-            a: 'Careful applies still get bitten by resource renames that look like harmless refactors — the exact accidental-warehouse-deletion scenario in this lesson\'s Interview Prep Q5. prevent_destroy costs nothing to add and turns a silent production incident into a Terraform error that stops the apply cold.',
+            a: 'Careful applies still get bitten by resource-address changes that look like harmless refactors — see Interview Prep Q5. prevent_destroy can reject Terraform destroy/replacement plans while its resource configuration remains present, but it does not protect against removing that configuration or out-of-band deletion. Keep the guard, review plans and test recovery.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
@@ -1014,13 +1019,13 @@ For the immediate recovery after an accidental delete: a Snowflake warehouse hol
         {[
           {
             error: `terraform apply fails with "Error: state lock is already held by another process" — no other apply is running`,
-            cause: 'A previous terraform apply was interrupted (process killed, network loss, laptop closed) without properly releasing the DynamoDB state lock. The lock entry remains in DynamoDB pointing to a stale apply that no longer exists. Terraform cannot acquire the lock because it sees the existing entry, even though no process actually holds it.',
-            fix: 'Verify that no apply is genuinely running (check CI, check teammates). Then force-unlock: terraform force-unlock <LOCK_ID>. The lock ID is shown in the error message. Run terraform plan after unlocking to confirm the state is consistent — the interrupted apply may have partially applied changes. If the plan shows the expected state, you are safe to continue. Add a CI step that runs terraform force-unlock on stale locks that are older than 2 hours (with human approval), since CI job cancellations are a common source of stale locks.',
+            cause: 'A previous Terraform operation may have been interrupted before releasing its backend lock. The lock can be in a supported remote backend; an error alone does not prove that the recorded operation is stale or that no writer is still active.',
+            fix: 'Check CI runs, local processes and teammates; confirm that no operation can still use the lock. Follow the backend-specific recovery procedure and use terraform force-unlock <LOCK_ID> only when the lock is confirmed stale and you understand the risk of concurrent writers. Do not automatically unlock based only on lock age. After recovery, inspect state and plan because the interrupted operation may have partially changed infrastructure.',
           },
           {
             error: `terraform plan shows "-/+ resource 'snowflake_warehouse.analytics' must be replaced" — the warehouse will be destroyed and recreated`,
             cause: 'The snowflake_warehouse resource block was renamed in the Terraform configuration from analytics to analyst_wh. Terraform does not automatically understand that these refer to the same warehouse — it sees the old resource block gone (destroy it) and a new resource block added (create it). Alternatively, a field was changed that is marked as ForceNew in the Snowflake provider, meaning it cannot be updated in place and requires replacement.',
-            fix: 'For a rename: use a moved block to tell Terraform the resources are the same: moved { from = snowflake_warehouse.analytics; to = snowflake_warehouse.analyst_wh }. This updates the state without destroying anything. For a ForceNew field change: check if the change is truly necessary. If so, schedule it during a maintenance window, ensure no pipelines are actively using the warehouse, and apply with awareness of the brief interruption. Add lifecycle { prevent_destroy = true } to all production warehouses to block accidental replacement while that configuration is present. Removing the resource configuration also removes this safeguard.',
+            fix: 'For a rename: use a moved block to tell Terraform the resources are the same: moved { from = snowflake_warehouse.analytics; to = snowflake_warehouse.analyst_wh }. It declares the address move; inspect the full plan for any other changes. For a ForceNew field change: check if the change is truly necessary. If so, schedule it during a maintenance window, assess dependent pipelines, and apply through the reviewed change process. prevent_destroy can block Terraform replacement while its resource configuration is present; removing that configuration also removes this safeguard.',
           },
           {
             error: `S3 bucket lifecycle policy deletes production Gold data after 30 days — the lifecycle rule was configured for landing/ but accidentally applied to all prefixes`,
@@ -1069,27 +1074,44 @@ Before applying
 After applying
   Check deployed permissions and a synthetic pipeline smoke test.
   Record outputs, verify drift and retain protected recovery evidence.`}</WorkshopCode>
-        <p>Older S3-backend tutorials use DynamoDB locking. Current Terraform also supports S3 lockfiles, and the official backend documentation marks DynamoDB locking deprecated. Choose a backend strategy supported by the team's pinned Terraform version; migrate coordination deliberately rather than enabling incompatible settings on one developer's machine.</p>
+        <p>Terraform 1.10.0 introduced S3-native state lockfiles. Pin and align the Terraform CLI used locally and in CI; the provider dependency lock file does not pin the CLI. Before switching, verify every state writer uses a compatible release. For a controlled transition, configure <code>use_lockfile = true</code> alongside the existing <code>dynamodb_table</code> so compatible clients acquire both locks, then remove the deprecated DynamoDB setting after the migration is complete.</p>
+        <WorkshopCode>{`# Transitional S3 backend settings; retain dynamodb_table only during migration
+backend "s3" {
+  bucket         = "company-terraform-state"
+  key            = "prod/data-platform/terraform.tfstate"
+  region         = "ap-south-1"
+  encrypt        = true
+  use_lockfile   = true
+  dynamodb_table = "terraform-locks"
+}
+
+# Scope backend access by object:
+# State object: s3:GetObject, s3:PutObject
+# Lock object (<key>.tflock): s3:GetObject, s3:PutObject, s3:DeleteObject
+# The S3 backend also needs narrowly scoped s3:ListBucket access.
+# A lock coordinates Terraform writers; it does not prevent direct API changes.`}</WorkshopCode>
+        <p>Test lock contention and recovery in a non-production state before rollout. S3 lockfiles need GetObject, PutObject and DeleteObject on the lock object; the state object does not need DeleteObject for this backend. Bucket versioning is separately enabled and should be tested as a recovery mechanism, not assumed.</p>
+        <p>A variable marked <code>sensitive</code> redacts CLI output, but does not by itself omit its value from state or saved plan files. Protect those artifacts with encryption and narrowly scoped access; where supported by the Terraform version and provider, evaluate ephemeral values or write-only arguments for values that should not be persisted.</p>
         <h3>Practice: a harmless rename plans a replacement</h3>
         <p>A resource address changes and the plan proposes destroying a production table. Explain when a moved/import operation is appropriate and what prevent_destroy can and cannot protect.</p>
         <WorkshopAnswer>
-          <p>If it is the same existing object, record the address move or import through the supported workflow and verify the resulting plan. prevent_destroy helps while its resource configuration remains present; deleting that configuration removes that protection. It also cannot prevent an administrator from deleting the object outside Terraform. State locks coordinate applies, not all operational changes.</p>
+          <p>If it is the same existing object, record the address move or import through the supported workflow and verify the resulting plan. prevent_destroy can reject a Terraform destroy/replacement while the resource configuration remains present; removing that configuration or deleting the object outside Terraform is not blocked. State locks coordinate Terraform writers, not all operational changes.</p>
           <p>Assessment: test recovery from state loss and verify offboarding across cloud roles, external identities, sessions and secrets. Removing one Terraform user block does not prove every access path was revoked.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend locking</a> and <a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">sensitive data in Terraform</a>.</p>
+        <p>References: <a href="https://developer.hashicorp.com/terraform/language/backend/s3">S3 backend locking</a>, <a href="https://developer.hashicorp.com/terraform/language/manage-sensitive-data">sensitive data in Terraform</a>, <a href="https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle">lifecycle rules</a> and <a href="https://github.com/hashicorp/terraform/blob/v1.10.0/CHANGELOG.md">Terraform 1.10.0 release notes</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
         'Infrastructure as Code treats cloud resources — S3 buckets, Snowflake warehouses, IAM roles — like software: defined in version-controlled files, reviewed in PRs, deployed through CI/CD. The benefits: reproducibility, auditability, drift prevention, cost visibility, security by default, and environment parity between dev and prod.',
         'Terraform core workflow: init (download providers, initialise backend) → plan (show what will change, no changes made) → apply (make the changes). Always read the plan before apply. The three change types: + (create), ~ (update in-place), - (destroy). Any destroy operation requires deliberate review.',
-        'Terraform state maps resource blocks to real cloud resource IDs. Remote state (S3 + DynamoDB) is mandatory for teams: S3 provides durability and sharing, DynamoDB prevents concurrent applies from corrupting state. Never edit state manually. If state is lost: expensive to recover via terraform import.',
-        'Variables make Terraform reusable across environments. Use sensitive = true on credential variables — they are redacted in plan output (but still stored in plain text in state, which itself must be encrypted). Use validation blocks to enforce valid values. Use .tfvars files per environment to separate configuration from code.',
+        'Terraform state maps resource blocks to real cloud resource IDs. Teams need a shared backend and a lock supported by every writer; S3 native lockfiles are available from Terraform 1.10.0, while DynamoDB locking is deprecated. S3 bucket versioning is separate and must be enabled to retain versions. Locks coordinate Terraform writers, not direct API changes.',
+        'Variables make Terraform reusable across environments. Use sensitive = true on credential variables to redact CLI output, but protect state and saved plan artifacts because values may still be stored there. Use backend-appropriate encryption, access controls and, where supported, ephemeral or write-only features for values that should not be persisted. Use validation blocks and separate environment values from code.',
         'Terraform modules encapsulate related resources as reusable components. A data_lake module wraps the S3 bucket, encryption, versioning, lifecycle policies, and access logging. A snowflake_env module wraps databases, schemas, roles, warehouses, and grants. Both prod and dev call the same module with different variable values — guaranteeing structural consistency.',
         'S3 lifecycle policies must always specify a filter prefix. A lifecycle rule without a filter applies to ALL objects in the bucket. A 30-day deletion rule intended for landing/ applied without a prefix filter will delete all Silver and Gold data. Review every lifecycle rule in CI for a mandatory filter block.',
-        'The prevent_destroy lifecycle block prevents Terraform from destroying a critical resource. Terraform refuses to apply any plan that would destroy a resource with this flag. To remove a resource intentionally: remove the lifecycle block in a separate PR, review that intent explicitly, then delete. Apply this to all production databases, schemas, and S3 buckets.',
+        'prevent_destroy can reject Terraform destroy or replacement plans while the resource configuration containing the rule remains present. Terraform does not preserve this rule in state when the configuration is removed, and the rule does not block out-of-band deletion. Use it as one guard alongside plan review, access controls and tested recovery.',
         'IAM roles for data platforms follow least privilege: ingestion pipeline (write landing/bronze only), transformation pipeline (read bronze, write silver/gold), analyst (read silver/gold only, no bronze PII), BI service account (read gold only). Define every FUTURE GRANT in Terraform so new tables automatically inherit the correct permissions without manual grants.',
         'Snowflake resource monitors set credit quotas per warehouse per month. Notify at 75% and 90%, suspend at 100%. Without a resource monitor, a runaway analyst query or a misconfigured pipeline can exhaust the entire monthly Snowflake compute budget in one day. Define resource monitors in Terraform so they are always present in all environments.',
-        'Onboarding a new engineer with IaC: add their email to the analysts variable list, open a PR, CI runs terraform plan showing the user creation, merge after review, Terraform provisions the Snowflake user with correct roles, IAM policies, and dev S3 access in minutes. Offboarding is the reverse: remove the email, PR, merge, access revoked automatically. Zero tickets, zero forgotten accounts.',
+        'IaC can provision and remove access it explicitly manages after a reviewed apply succeeds. Offboarding must also cover external identity-provider groups, active sessions, credentials, direct grants and access paths outside Terraform; removing one configuration entry alone does not prove access is revoked.',
       ]} />
 
 
