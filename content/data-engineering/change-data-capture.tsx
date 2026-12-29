@@ -1600,17 +1600,23 @@ Finally, verify the named destinations, archives, restore behavior, and recipien
       <DEWorkshop title="Apply CDC without resurrecting a deleted row"
         objective="Build current state from ordered change versions while tolerating duplicate and stale delivery."
         prerequisites="Ingestion patterns, primary keys, source change positions and at-least-once delivery.">
-        <p>A delete arrives, followed by an older update delayed in transit. Applying every event blindly resurrects the customer. Preserve the highest applied source version even when the current row is absent. The source connector determines how positions and transaction ordering should be compared.</p>
-        <WorkshopCode language="python" expectedOutput={"current={}\nlast_applied=3"}>{`events = [
-    {"key": 7, "seq": 1, "op": "upsert", "name": "A"},
-    {"key": 7, "seq": 3, "op": "delete"},
-    {"key": 7, "seq": 2, "op": "upsert", "name": "old"},
-    {"key": 7, "seq": 3, "op": "delete"},
+        <p>A Debezium <code>op=d</code> change event is distinct from the Kafka tombstone that may follow it: the delete event has a structured value, while the tombstone has the same key and a null value for log compaction. The example applies the versioned delete and does not mistake the compaction marker for a second source change. An older update delivered late must not resurrect the customer, and the highest applied source version must remain recorded even when the current row is absent.</p>
+        <WorkshopCode language="python" expectedOutput={"current={}\nlast_applied=3\nstale_ignored=2\nkafka_tombstones=1"}>{`events = [
+    {"key": 7, "kind": "change", "seq": 1, "op": "upsert", "name": "A"},
+    {"key": 7, "kind": "change", "seq": 3, "op": "delete"},
+    {"key": 7, "kind": "kafka_tombstone"},  # null Kafka value, not a source sequence
+    {"key": 7, "kind": "change", "seq": 2, "op": "upsert", "name": "old"},
+    {"key": 7, "kind": "change", "seq": 3, "op": "delete"},  # duplicate delivery
 ]
 current, versions = {}, {}
+stale_ignored = kafka_tombstones = 0
 for event in events:
     key = event["key"]
+    if event["kind"] == "kafka_tombstone":
+        kafka_tombstones += 1
+        continue
     if event["seq"] <= versions.get(key, -1):
+        stale_ignored += 1
         continue
     versions[key] = event["seq"]
     if event["op"] == "delete":
@@ -1618,8 +1624,10 @@ for event in events:
     else:
         current[key] = event["name"]
 print(f"current={current}")
-print(f"last_applied={versions[7]}")`}</WorkshopCode>
-        <p>This simulation assumes a monotonic per-key integer sequence. Real log positions may be connector-specific tuples, and a sequence must not be compared as arbitrary text. Store applied versions and sink changes atomically. Retaining a deletion marker prevents stale replay from rebuilding deleted current state.</p>
+print(f"last_applied={versions[7]}")
+print(f"stale_ignored={stale_ignored}")
+print(f"kafka_tombstones={kafka_tombstones}")`}</WorkshopCode>
+        <p>This simulation assumes a monotonic per-key integer sequence and that the delete event and following tombstone share a stable Kafka partition. Real log positions may be connector-specific tuples, and a tombstone does not itself carry a source sequence; do not compare positions as arbitrary text or treat the marker as a versioned change. If a consumer relies on tombstones to delete sink state, preserve per-key partition order or use explicit source-version metadata. Store applied versions and sink changes atomically so a stale replay cannot rebuild deleted current state.</p>
         <h3>Practice: plan the snapshot handoff</h3>
         <p>Explain how you capture an initial snapshot while source writes continue. List what you must monitor if the connector stops for several hours.</p>
         <WorkshopAnswer>
