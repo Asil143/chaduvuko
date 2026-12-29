@@ -5,7 +5,7 @@ import { sectionTitle } from '@/lib/site-title'
 
 export const metadata: Metadata = {
   title: sectionTitle('Tech Resume Guide — Get Past the Screen'),
-  description: 'Write a one-page tech resume that passes recruiter and ATS screens: structure, impact bullets, projects for freshers, and a final checklist.',
+  description: 'Build a role-targeted tech resume with evidence-based impact bullets, ATS-readable formatting, project examples, and a practical review checklist.',
   alternates: { canonical: '/learn/interview/resume' },
 }
 
@@ -13,10 +13,10 @@ export default function ResumeGuidePage() {
   return (
     <LearnLayout
       title="Tech Resume Guide — Get Past the Screen"
-      description="A recruiter decides in under a minute whether to keep reading. This guide shows how to structure a one-page resume for AI, data, software, cloud and security roles so the right evidence is impossible to miss."
+      description="Recruiters and hiring managers need to find relevant evidence quickly. This guide shows how to structure a clear resume for AI, data, software, cloud and security roles."
       section="Career prep"
-      readTime="15 min"
-      updatedAt="November 2026"
+      readTime="22 min"
+      updatedAt="December 2026"
       breadcrumbs={[
         { label: 'Career prep', href: '/learn/interview' },
         { label: 'Resume', href: '/learn/interview/resume' },
@@ -28,8 +28,9 @@ export default function ResumeGuidePage() {
         &ldquo;this person can probably do the work — let&apos;s talk.&rdquo; Everything on the page should serve that one goal.
       </p>
       <p>
-        Many companies filter applications with an applicant tracking system (ATS) before a person skims them. You need a format that
-        software can parse and a layout a busy human can scan in seconds.
+        Many employers use an applicant tracking system (ATS) to collect, parse, and manage applications. Some also configure screening
+        questions or filters, but no layout, keyword score, or tool can guarantee that an application will pass. Use a simple document
+        that parses cleanly and makes relevant evidence easy for a person to find.
       </p>
 
       <h2>The structure that works</h2>
@@ -41,10 +42,27 @@ export default function ResumeGuidePage() {
         <li><strong>Projects</strong> — 2–3 projects with links. For freshers this section goes above Experience.</li>
         <li><strong>Education and certifications</strong> — degree, institution, year. Certifications only if relevant to the role.</li>
       </ol>
-      <p>Keep it to one page early in your career. Use a plain single-column layout: no tables, text boxes, icons, or skill bars — ATS parsers often scramble them.</p>
+      <p>One page is a useful target when you have limited relevant experience, not a universal rule. Use a plain, single-column layout with conventional headings. Avoid tables, text boxes, icons, and skill bars because some parsers may read them out of order.</p>
+
+      <h2>Start with a role-evidence map</h2>
+      <p>Before editing, choose one target role family and compare the job description with evidence you can actually defend. This prevents a resume from becoming a list of copied keywords.</p>
+      <ol>
+        <li><strong>Extract the work:</strong> identify the recurring responsibilities, required tools, scale, and collaboration expected in the posting.</li>
+        <li><strong>Match evidence:</strong> connect each important requirement to a job result, project, internship, open-source contribution, or coursework deliverable.</li>
+        <li><strong>Mark the gap honestly:</strong> if you have studied a tool but have not used it, say so through a project or learning context; do not imply production experience.</li>
+        <li><strong>Prioritise:</strong> put the strongest, most relevant proof near the top and remove details that do not help this role.</li>
+      </ol>
+      <p>A simple working matrix can live in your notes; it does not need to appear on the resume:</p>
+      <ul>
+        <li><strong>Role requirement:</strong> build reliable batch pipelines.</li>
+        <li><strong>Your evidence:</strong> a scheduled project pipeline with retries and data-quality checks.</li>
+        <li><strong>Proof to verify:</strong> repository, run logs, tests, and a README explaining the failure handling.</li>
+        <li><strong>Resume placement:</strong> project bullet, using the same accurate terms as the posting where they fit naturally.</li>
+      </ul>
 
       <h2>Write impact bullets, not duty lists</h2>
       <p>Each bullet should answer: <em>what did you do, with what, and what changed because of it?</em> A reliable pattern is <strong>action verb + what you built + tools + measurable result</strong>.</p>
+      <p>The numbers in the examples below are illustrative only. Use a metric only when you can explain its source, measurement window, and your contribution to the result.</p>
       <ul>
         <li>Weak: &ldquo;Responsible for ETL pipelines.&rdquo;</li>
         <li>Strong: &ldquo;Rebuilt 12 nightly ETL jobs as incremental Spark pipelines on Databricks, cutting run time by 70%.&rdquo;</li>
@@ -55,6 +73,12 @@ export default function ResumeGuidePage() {
         If you do not have exact numbers, use honest estimates you can explain (&ldquo;about 2 million rows a day&rdquo;) or scale words
         (users, rows, services, latency). Never invent numbers — interviewers will ask how you measured them.
       </p>
+      <p>For a stronger bullet, keep a private evidence note for yourself: the baseline, the change you made, how you measured the result, and what was outside your control. If you cannot explain the measurement or reproduce it, use a qualitative outcome instead.</p>
+      <ul>
+        <li><strong>Template:</strong> Improved <em>[workflow or user outcome]</em> by <em>[action]</em> using <em>[tools]</em>; verified through <em>[test, benchmark, or operational measure]</em>.</li>
+        <li><strong>Illustrative project example:</strong> Replaced a full-table refresh with an incremental load in a portfolio pipeline; documented the rerun behavior and compared processing time on the same sample dataset.</li>
+        <li><strong>Illustrative collaboration example:</strong> Added validation and actionable error messages to an API integration, reducing manual investigation during repeatable test runs.</li>
+      </ul>
 
       <h2>No work experience yet?</h2>
       <p>Projects are your experience. Pick projects that look like the job:</p>
@@ -71,15 +95,38 @@ export default function ResumeGuidePage() {
         <li>Reorder bullets so the most relevant ones come first.</li>
         <li>Keep a long &ldquo;master resume&rdquo; and cut a one-page version per role family — AI, data, backend, and so on.</li>
       </ul>
+      <ol>
+        <li>Save a clean master copy and make a role-specific copy for each application.</li>
+        <li>Confirm the exact title, seniority, location, and must-have requirements before tailoring.</li>
+        <li>Use the posting&apos;s terminology only when it accurately describes your experience; do not repeat keywords unnaturally.</li>
+        <li>Check that the summary, top skills, and first few bullets tell one consistent story about the target role.</li>
+        <li>Export to the file type requested by the employer. If none is specified, use a text-selectable PDF and verify that copying its text preserves the reading order.</li>
+      </ol>
+      <p>ATS tools differ by employer and configuration. A text-readable file and clear headings improve machine and human readability, but cannot guarantee ranking, selection, or an interview.</p>
+
+      <h2>Choose content for your career stage</h2>
+      <ul>
+        <li><strong>Early career or career transition:</strong> lead with relevant projects, internships, practical labs, and transferable work. Label learning projects honestly and explain the part you personally built.</li>
+        <li><strong>Experienced individual contributor:</strong> prioritise scope, technical decisions, reliability, quality, and outcomes. Keep older or unrelated roles concise.</li>
+        <li><strong>Senior or lead roles:</strong> show technical direction, ownership boundaries, cross-team decisions, mentoring, and results across a system or programme; do not rely on a tool inventory.</li>
+        <li><strong>Any level:</strong> include only credentials that are relevant and verifiable. Do not list confidential client, employer, or customer details.</li>
+      </ul>
 
       <h2>Final checklist</h2>
       <ul>
-        <li>One page, single column, exported as PDF with a clear file name (Firstname-Lastname-Data-Engineer.pdf).</li>
+        <li>A concise, single-column layout appropriate to your experience, exported in the requested format with a clear file name (Firstname-Lastname-Data-Engineer.pdf).</li>
         <li>Every bullet starts with an action verb and most include a result.</li>
         <li>Every skill listed is one you could answer questions about.</li>
         <li>Links work and the GitHub repositories have READMEs.</li>
         <li>No spelling mistakes — read it aloud and ask someone else to read it.</li>
         <li>Consistent dates, tense, and formatting throughout.</li>
+      </ul>
+      <ul>
+        <li>The target role is clear, and the strongest matching evidence is easy to locate.</li>
+        <li>Claims distinguish your own contribution from team outcomes and can be explained in an interview.</li>
+        <li>Dates, titles, links, and project status are accurate; no confidential information or secrets are exposed.</li>
+        <li>Document text can be selected and copied in the intended order, and the requested file format is used.</li>
+        <li>A second person has checked clarity and proofreading, not just visual appearance.</li>
       </ul>
 
       <h2>Next steps</h2>
