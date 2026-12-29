@@ -1569,16 +1569,22 @@ spark.sql("""
         prerequisites="Complete the preceding engineering, ingestion, storage, modeling, quality, streaming and production lessons. Start implementation with the local pipeline in Lesson 28.">
         <p>Build a small order-and-payment reporting platform. Finance needs reconciled daily net revenue by store and currency at 08:00 business time; operations needs a provisional five-minute order count. Treat these as two consumer contracts over shared source facts rather than assuming one output meets both needs.</p>
         <h3>1. Size the workload from declared assumptions</h3>
-        <WorkshopCode language="python" expectedOutput={"average_events_per_second=115.74\npeak_events_per_second=1157.41\nuncompressed_GB_per_day=10.00\n30_day_raw_GB=300.00"}>{`events_per_day = 10_000_000
+        <WorkshopCode language="python" expectedOutput={"average_events_per_second=115.74\npeak_events_per_second=1157.41\nuncompressed_GB_per_day=10.00\n30_day_raw_GB=300.00\none_day_replay_events_per_second=1388.89\npeak_plus_replay_events_per_second=2546.30"}>{`events_per_day = 10_000_000
 bytes_per_event = 1000
 peak_factor = 10
 daily_bytes = events_per_day * bytes_per_event
 average = events_per_day / 86400
+live_peak = average * peak_factor
+replay_window_hours = 2
+replay_rate = events_per_day / (replay_window_hours * 3600)
 print(f"average_events_per_second={average:.2f}")
-print(f"peak_events_per_second={average * peak_factor:.2f}")
+print(f"peak_events_per_second={live_peak:.2f}")
 print(f"uncompressed_GB_per_day={daily_bytes / 10**9:.2f}")
-print(f"30_day_raw_GB={daily_bytes * 30 / 10**9:.2f}")`}</WorkshopCode>
+print(f"30_day_raw_GB={daily_bytes * 30 / 10**9:.2f}")
+print(f"one_day_replay_events_per_second={replay_rate:.2f}")
+print(f"peak_plus_replay_events_per_second={live_peak + replay_rate:.2f}")`}</WorkshopCode>
         <p>These are exercise assumptions, not measurements of a named company. Add replication, compression, indexes, table versions, network transfer and burst duration when estimating actual capacity. Benchmark processing rate; event count alone cannot establish the number of workers.</p>
+        <p>The combined peak-plus-replay rate is a baseline before retry overhead, uneven partitions or safety headroom. State which rate is measured, which is assumed, how long the peak lasts, and whether backfill can be throttled to protect the live SLA.</p>
         <h3>2. Build in dependent milestones</h3>
         <ol>
           <li>Define order, payment, refund and deletion events with stable IDs, versions, currency units and timestamps. Create a synthetic source and a source manifest.</li>
@@ -1588,10 +1594,94 @@ print(f"30_day_raw_GB={daily_bytes * 30 / 10**9:.2f}")`}</WorkshopCode>
           <li>Orchestrate validation and publication, add freshness/quality alerts, and run a backfill without overlapping live writers.</li>
           <li>Apply scoped access, retention/deletion and secret handling; release reviewed code and infrastructure with reproducible manifests.</li>
         </ol>
-        <h3>3. Demonstrate recovery before presenting the project</h3>
+        <h3>3. Prove the business outputs against a golden fixture</h3>
+        <p>For this fixture only, treat UTC event business date as the daily key, count each event ID once, and calculate net revenue as settled payment minor units minus refund minor units on the refund's own business date. Never add amounts across currencies. This is an explicit exercise contract, not a universal accounting policy. The late event below arrives after the 08:00 publication cut but belongs to the prior event date, so it requires a reconciled correction.</p>
+        <WorkshopCode language="python" expectedOutput={"baseline_S1_USD_minor=1700\nbaseline_S2_INR_minor=5000\nsame_interval_replay=identical\nlate_repair_S1_USD_minor=2000\nconflicting_event_id=rejected\nops_window_provisional=2 corrected=3 replay=3"}>{`from collections import defaultdict
+
+events = [
+    ("pay-1", "payment", "S1", "USD", 1200, "2026-05-01"),
+    ("pay-1", "payment", "S1", "USD", 1200, "2026-05-01"),  # exact replay
+    ("pay-2", "payment", "S1", "USD", 700, "2026-05-01"),
+    ("refund-1", "refund", "S1", "USD", 200, "2026-05-01"),
+    ("pay-3", "payment", "S2", "INR", 5000, "2026-05-01"),
+]
+late_event = ("pay-4", "payment", "S1", "USD", 300, "2026-05-01")
+
+def daily_net(rows):
+    seen = {}
+    totals = defaultdict(int)
+    for row in rows:
+        event_id, kind, store, currency, minor_units, business_date = row
+        previous = seen.get(event_id)
+        if previous is not None:
+            if previous != row:
+                raise ValueError(f"conflicting event ID: {event_id}")
+            continue
+        if kind not in {"payment", "refund"}:
+            raise ValueError(f"unsupported event type: {kind}")
+        seen[event_id] = row
+        sign = -1 if kind == "refund" else 1
+        totals[(business_date, store, currency)] += sign * minor_units
+    return dict(totals)
+
+baseline = daily_net(events)
+source_manifest = {
+    ("2026-05-01", "S1", "USD"): 1700,
+    ("2026-05-01", "S2", "INR"): 5000,
+}
+assert baseline == source_manifest
+assert daily_net(events + events) == baseline
+corrected = daily_net(events + [late_event])
+corrected_manifest = {
+    ("2026-05-01", "S1", "USD"): 2000,
+    ("2026-05-01", "S2", "INR"): 5000,
+}
+assert corrected == corrected_manifest
+try:
+    daily_net(events + [("pay-1", "payment", "S1", "USD", 1201, "2026-05-01")])
+except ValueError:
+    conflict = "rejected"
+else:
+    conflict = "accepted"
+
+def window_count(rows):
+    return len({
+        event_id for event_id, event_time in rows
+        if "08:00:00" <= event_time < "08:05:00"
+    })
+
+window = [
+    ("order-1", "08:00:00"),
+    ("order-2", "08:04:59"),
+    ("order-2", "08:04:59"),  # duplicate delivery
+    ("boundary", "08:05:00"),  # belongs to the next half-open window
+]
+late_order = ("order-3", "08:02:00")  # arrives after the window closes
+provisional = window_count(window)
+repaired = window_count(window + [late_order])
+replayed = window_count(window + [late_order, late_order])
+assert (provisional, repaired, replayed) == (2, 3, 3)
+
+print(f"baseline_S1_USD_minor={baseline[('2026-05-01', 'S1', 'USD')]}")
+print(f"baseline_S2_INR_minor={baseline[('2026-05-01', 'S2', 'INR')]}")
+print("same_interval_replay=identical")
+print(f"late_repair_S1_USD_minor={corrected[('2026-05-01', 'S1', 'USD')]}")
+print(f"conflicting_event_id={conflict}")
+print(f"ops_window_provisional={provisional} corrected={repaired} replay={replayed}")`}</WorkshopCode>
+        <p>The independent manifest is the reconciliation oracle. A deployment-grade version must also include completeness counts, source-version bounds, refunds arriving on later dates and explicit missing/zero-volume cohorts. Extend the fixture with your chosen policy before claiming that a day is complete.</p>
+        <h3>4. Demonstrate recovery before presenting the project</h3>
         <p>Inject a source timeout, malformed record, duplicate update, stale delete replay, crash before commit, lost acknowledgement and a breaking schema change. Include an empty valid day. Document the final expected keys and totals for each scenario.</p>
+        <ul>
+          <li><strong>Replay:</strong> rerunning an interval produces the same business effects and manifest totals.</li>
+          <li><strong>Late correction:</strong> only affected event-date/store/currency keys change, and the corrected totals reconcile before the new version is published.</li>
+          <li><strong>Blocked publication:</strong> a timeout, manifest gap, conflicting event ID, malformed required field or incompatible schema keeps the last verified output visible; no partial candidate is exposed.</li>
+          <li><strong>Empty day:</strong> publish zero only when an independent manifest confirms a complete zero-volume interval; missing or failed extraction is not zero.</li>
+          <li><strong>Crash or lost acknowledgement:</strong> recover the committed checkpoint and safely retry without duplicating effects; state exactly which system owns the commit decision.</li>
+          <li><strong>Backfill:</strong> show measured replay throughput alongside live peak, apply a throttle if needed, and demonstrate that backfill does not violate the live consumer's stated latency objective.</li>
+        </ul>
+        <p>Submission deliverables: a requirements/assumptions sheet; architecture and data-flow diagram; event contracts and version rules; runnable setup and fixtures; models, tests and reconciliation outputs; failure/recovery runbook with alerts and owners; and a cost worksheet separating measured values from estimates, with region, retention, replication and pricing date recorded.</p>
         <WorkshopAnswer>
-          <p>A successful submission contains runnable setup instructions, synthetic fixtures, source/data contracts, SQL models, tests, manifests, an operating runbook and a cost worksheet. Running the same interval twice must not duplicate business effects. A failed publication must leave the last verified version usable. A repair must identify its affected intervals and reconcile before becoming visible.</p>
+          <p>Accept the capstone only when its required source cohorts reconcile at the declared date/store/currency grain; exact retries do not change output; conflicting IDs fail visibly; late-event corrections touch only their declared intervals; and a failed validation leaves the previous verified version usable. The five-minute operational view must state its event-time boundary, lateness policy, retention horizon and provisional/final meaning. Required evidence is the runnable project, expected-versus-actual results for each injected failure, a recovery runbook, and a cost model that labels every estimate.</p>
           <p>For an ML extension, add a point-in-time feature dataset and an online freshness/parity check. For an LLM document extension, version extraction/chunking/embedding steps and propagate updates/deletions to indexes. Keep these extensions after the reporting pipeline's correctness is established.</p>
         </WorkshopAnswer>
         <p>Supporting paths: <a href="/learn/apache-kafka">Kafka</a>, <a href="/learn/dbt">dbt</a>, <a href="/learn/snowflake">Snowflake</a> and <a href="/learn/projects">guided cloud projects</a>.</p>
