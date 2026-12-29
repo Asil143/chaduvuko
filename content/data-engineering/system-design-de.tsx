@@ -1684,6 +1684,7 @@ print(f"ops_window_provisional={provisional} corrected={repaired} replay={replay
           <p>Accept the capstone only when its required source cohorts reconcile at the declared date/store/currency grain; exact retries do not change output; conflicting IDs fail visibly; late-event corrections touch only their declared intervals; and a failed validation leaves the previous verified version usable. The five-minute operational view must state its event-time boundary, lateness policy, retention horizon and provisional/final meaning. Required evidence is the runnable project, expected-versus-actual results for each injected failure, a recovery runbook, and a cost model that labels every estimate.</p>
           <p>For an ML extension, add a point-in-time feature dataset and an online freshness/parity check. For an LLM document extension, version extraction/chunking/embedding steps and propagate updates/deletions to indexes. Keep these extensions after the reporting pipeline's correctness is established.</p>
         </WorkshopAnswer>
+        <p>Run the local batch/replay reference project from the <a href="https://github.com/Asil143/chaduvuko/tree/main/examples/data-engineering-capstone" target="_blank" rel="noreferrer">Data Engineering capstone project</a> before adapting the design to a cloud or streaming platform.</p>
         <p>Supporting paths: <a href="/learn/apache-kafka">Kafka</a>, <a href="/learn/dbt">dbt</a>, <a href="/learn/snowflake">Snowflake</a> and <a href="/learn/projects">guided cloud projects</a>.</p>
       </DEWorkshop>
 

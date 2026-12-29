@@ -28,6 +28,28 @@ export default function DataEngineeringCapstoneModule() {
       </section>
 
       <section style={{ marginBottom: 56 }}>
+        <SectionTag text="// Run the Reference Project" />
+        <SectionTitle>Exercise Replay, Recovery, and Reconciliation Locally</SectionTitle>
+        <Para>The companion project turns the core capstone into a runnable Python and SQLite example. It ingests deterministic fictional events, quarantines an invalid amount, deduplicates an exact replay, applies a late event, and checks daily totals against separate manifests. Python 3.10 or later is required; no third-party packages, credentials, cloud account, or live service are used.</Para>
+        <CodeBox language="bash">{`cd examples/data-engineering-capstone
+python3 -m unittest discover -s tests -v
+python3 main.py --database :memory:`}</CodeBox>
+        <CodeBox language="text">{`batch_accepted=4 duplicates=1 quarantined=1 checkpoint=6
+baseline_S1_USD_minor=1700
+baseline_S2_INR_minor=5000
+late_accepted=1 duplicates=0 quarantined=0 checkpoint=7
+corrected_S1_USD_minor=2000
+corrected_S2_INR_minor=5000
+full_replay_accepted=0 duplicates=0 quarantined=0 checkpoint=7`}</CodeBox>
+        <Para>The tests also reopen a file-backed database, reject conflicting content for an existing event ID, and inject a transaction failure to prove events, quarantine, and checkpoint roll back together. This fixture uses contiguous local offsets; real brokers can have gaps or partition-specific checkpoints, so use their documented progress semantics. The local SQLite transaction is not a distributed transaction or a claim about a cloud provider.</Para>
+        <p style={{ marginBottom: 20 }}>
+          <a href="https://github.com/Asil143/chaduvuko/tree/main/examples/data-engineering-capstone" target="_blank" rel="noreferrer">
+            Browse the complete reference project, fixtures, and tests
+          </a>
+        </p>
+      </section>
+
+      <section style={{ marginBottom: 56 }}>
         <SectionTag text="// Part 02 — Architecture and Data Flow" />
         <SectionTitle>Two Ingestion Paths, One Contract, Explicit Serving Tables</SectionTitle>
         <Para>The batch path loads a bounded source extract into a raw landing zone with an extraction manifest. The streaming path consumes partitioned order events and records source offsets or equivalent progress. Both paths validate and map to a canonical event schema, then append to a durable raw event layer. A deterministic deduplication rule produces a cleaned event table. Curated transformations create current order state and daily measures. Orchestration handles scheduled backfills; the streaming runtime handles continuous input. Monitoring compares lag, invalid records, and reconciliation totals.</Para>

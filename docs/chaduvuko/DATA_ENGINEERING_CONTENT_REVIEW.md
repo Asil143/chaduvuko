@@ -12,6 +12,8 @@ The new workshops are authored in the individual lesson files. `DEWorkshop.tsx` 
 
 The pass also corrects identified errors in the existing lesson bodies, including byte units, date parsing, SQL NULL uniqueness, atomicity versus idempotency, API cursor persistence, exact financial values, shell concurrency, retention advice, historical joins, quorum claims and rights-request guidance.
 
+Supplemental capstone work (December 29, 2026): the batch-and-streaming capstone now links to a dependency-free Python/SQLite reference project with deterministic fixtures, transactional checkpointing, quarantine, replay, late-event correction, currency-aware reconciliation, and failure/restart tests. It demonstrates local correctness boundaries and is not a cloud deployment or live third-party data integration.
+
 ## Per-module revision ledger
 
 The descriptions below identify concrete teaching additions and the issues examined. File length and the presence of keywords were not used as proof of completeness.

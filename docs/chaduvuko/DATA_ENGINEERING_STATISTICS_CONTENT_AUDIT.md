@@ -18,6 +18,10 @@ Validation completed locally:
 
 The measurement/hash snapshot remains the November 8 live-site baseline. The content changes have not been deployed, and no external Snowflake, Kafka, Airflow, or cloud integration was provisioned or exercised; verify production content after deployment.
 
+## Local capstone reference project — December 29, 2026
+
+The batch-and-streaming capstone now links to `examples/data-engineering-capstone/`, a dependency-free Python/SQLite reference project. Its deterministic fixtures exercise batch ingestion, exact duplicate replay, invalid-record quarantine, transactional checkpointing, late-event correction, currency-aware reconciliation, and rollback/restart behavior. Four focused `unittest` cases pass, and the CLI output matches the lesson's documented baseline and corrected manifests. The fixture uses contiguous local offsets; broker-specific gaps and partition progress remain out of scope. This is a local correctness demonstration, not a distributed streaming deployment, cloud integration, live-data feed, or production-readiness certification.
+
 ## Evidence and method
 
 1. Retrieved all 47 registered lesson URLs without an account or cookies. Every request returned HTTP 200 without a redirect and included the authored body and a guided workshop.

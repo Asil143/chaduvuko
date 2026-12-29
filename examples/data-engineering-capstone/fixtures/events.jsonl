@@ -1,0 +1,6 @@
+{"offset":1,"event_id":"pay-1","order_id":"order-1","kind":"payment","store_id":"S1","currency":"USD","amount_minor":1200,"business_date":"2026-05-01","schema_version":1}
+{"offset":2,"event_id":"pay-1","order_id":"order-1","kind":"payment","store_id":"S1","currency":"USD","amount_minor":1200,"business_date":"2026-05-01","schema_version":1}
+{"offset":3,"event_id":"pay-2","order_id":"order-2","kind":"payment","store_id":"S1","currency":"USD","amount_minor":700,"business_date":"2026-05-01","schema_version":1}
+{"offset":4,"event_id":"refund-1","order_id":"order-1","kind":"refund","store_id":"S1","currency":"USD","amount_minor":200,"business_date":"2026-05-01","schema_version":1}
+{"offset":5,"event_id":"pay-3","order_id":"order-3","kind":"payment","store_id":"S2","currency":"INR","amount_minor":5000,"business_date":"2026-05-01","schema_version":1}
+{"offset":6,"event_id":"bad-amount","order_id":"order-4","kind":"payment","store_id":"S1","currency":"USD","amount_minor":-50,"business_date":"2026-05-01","schema_version":1}
