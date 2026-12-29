@@ -1344,17 +1344,31 @@ Track each step and its outcome, but do not infer that a database marker makes a
       <DEWorkshop title="Retry an old update after a new update"
         objective="Protect business state from stale replays and define exactly what remains unchanged across retries."
         prerequisites="Transactions, business keys and upsert logic.">
-        <p>An upsert prevents duplicate keys but can still overwrite newer values with older ones. A pipeline that receives paid version 2 and then replays pending version 1 needs a version guard as well as a uniqueness constraint.</p>
-        <WorkshopCode language="python" expectedOutput={"naive=pending\nguarded=paid version=2"}>{`updates = [(2, "paid"), (1, "pending"), (2, "paid"), (1, "pending")]
+        <p>An upsert prevents duplicate keys but can still overwrite newer values with older ones. A pipeline that receives paid version 2 and then replays pending version 1 needs a version guard as well as a uniqueness constraint. An identical payload at the same version is a duplicate; a different payload at that version is a source-contract conflict, not a tie to resolve by arrival order.</p>
+        <WorkshopCode language="python" expectedOutput={"naive=cancelled\nguarded=paid version=2\nsame_version_duplicates=1\nstale_ignored=1\nsame_version_conflict=detected\nlast_attempt=attempt-4"}>{`updates = [(2, "paid"), (1, "pending"), (2, "paid"), (2, "cancelled")]
 naive = None
 state = (-1, None)
-for version, status in updates:
+same_version_duplicates = stale_ignored = 0
+same_version_conflict = False
+last_attempt = None
+for attempt, (version, status) in enumerate(updates, start=1):
     naive = status
+    last_attempt = f"attempt-{attempt}"
     if version > state[0]:
         state = (version, status)
+    elif version == state[0] and status == state[1]:
+        same_version_duplicates += 1
+    elif version == state[0]:
+        same_version_conflict = True
+    else:
+        stale_ignored += 1
 print(f"naive={naive}")
-print(f"guarded={state[1]} version={state[0]}")`}</WorkshopCode>
-        <p>State the rule for equal versions too: identical duplicates can be ignored, but different payloads with the same version indicate a contract violation. Separate operational fields such as last_attempt_at from source truth; a changing attempt timestamp need not mean the business result changed.</p>
+print(f"guarded={state[1]} version={state[0]}")
+print(f"same_version_duplicates={same_version_duplicates}")
+print(f"stale_ignored={stale_ignored}")
+print(f"same_version_conflict={'detected' if same_version_conflict else 'none'}")
+print(f"last_attempt={last_attempt}")`}</WorkshopCode>
+        <p>The last processing attempt changes to <code>attempt-4</code>, but the accepted business state remains <code>paid</code> at version 2. Keep operational fields such as <code>last_attempt_at</code> separate from source truth; a changing attempt timestamp does not make the business operation non-idempotent.</p>
         <h3>Practice: fill the crash matrix</h3>
         <p>For each point—before write, during transaction, after commit but before acknowledgement, after output commit but before checkpoint—state whether the next attempt repeats work and why the final result remains correct.</p>
         <WorkshopAnswer>
