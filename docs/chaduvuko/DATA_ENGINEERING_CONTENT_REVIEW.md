@@ -98,7 +98,11 @@ These nine lesson sources are present in the current 56-module curriculum but we
 
 ## Reproducible verification
 
-Run `npm run validate:de`.
+Current verification (December 29, 2026): `npm run validate:de` passed with 56/56 authored workshops, 46 executable Python examples, and 266 Python blocks syntax-checked. All 56 Data Engineering lesson routes returned HTTP 200 on the local preview. The validator explicitly does not establish that all prose or external-infrastructure examples have been independently verified.
+
+### Historical verification snapshots
+
+The measurements below preserve earlier validation runs and their then-current course sizes. Their 47-module and 28-example counts are historical, not the current curriculum inventory.
 
 The validator traverses the curriculum's 47 source files, requires exactly one authored workshop and an explained answer for every module, checks unique workshop titles and required authored fields, and executes the Python examples explicitly paired with expected output. The final pass executes 28 self-contained examples, including the complete local SQLite pipeline. A separate parser checks 229 embedded Python blocks without running remote service operations.
 
