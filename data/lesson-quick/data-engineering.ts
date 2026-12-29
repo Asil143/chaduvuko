@@ -139,14 +139,14 @@ ML engineer     How do we serve that forecast to the app in 50 ms?`,
   },
 
   [`${E}/de-usa-job-market`]: {
-    answer: 'US data engineering roles ask mainly for SQL, Python, one cloud (AWS, Azure or GCP), a warehouse such as Snowflake or BigQuery, and pipeline tools like Airflow and dbt. A strong, documented project can stand in for a CS degree at many companies.',
+    answer: 'There is no reliable universal list of required skills or degree alternatives for a Data Engineer title. Compare dated postings for a defined role, location, and level; separate required from preferred skills and report missing compensation data. A portfolio can show capability, but cannot guarantee that an employer will waive a degree requirement.',
     points: [
-      'One deep project beats several tutorial clones.',
+      'A deep project can show end-to-end decisions more clearly than several unconnected clones.',
       'Read job descriptions for the skills they list, not the title.',
-      'Bootcamp and self-taught paths work when the portfolio is strong.',
+      'Education and experience requirements vary; assess each posting and present verifiable project evidence.',
     ],
     example: {
-      label: 'Decoding a typical job description',
+      label: 'Fictional posting excerpts—not a representative sample',
       lang: 'text',
       code: `"3+ years with Python and SQL"        → must-have
 "Experience with Airflow or Dagster"  → orchestration
@@ -156,10 +156,10 @@ ML engineer     How do we serve that forecast to the app in 50 ms?`,
       static: true,
     },
     check: {
-      question: 'What helps most when applying without a CS degree?',
+      question: 'Which item provides direct, reviewable evidence of your engineering decisions?',
       options: ['Many short tutorial projects', 'One deep, well-documented project', 'A long list of tools on the résumé', 'A higher GPA'],
       answer: 1,
-      explanation: 'A real project shows the judgement interviewers look for, which tutorial clones do not.',
+      explanation: 'A well-documented project can show design choices, validation and limitations; it does not guarantee a hiring outcome or replace an employer\'s stated requirements.',
     },
   },
 
