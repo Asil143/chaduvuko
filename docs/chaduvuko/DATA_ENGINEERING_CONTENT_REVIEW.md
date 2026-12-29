@@ -14,6 +14,18 @@ The pass also corrects identified errors in the existing lesson bodies, includin
 
 Supplemental capstone work (December 29, 2026): the batch-and-streaming capstone now links to a dependency-free Python/SQLite reference project with deterministic fixtures, transactional checkpointing, quarantine, replay, late-event correction, currency-aware reconciliation, and offline failure/restart tests. An explicit optional command performs one GitHub public-release metadata request; it is not background polling or a cloud deployment.
 
+## Course-wide audit corrections (December 29, 2026)
+
+- Replaced the quick-answer instruction to retain landing-zone data indefinitely with approved replay-window, access, and deletion-policy guidance.
+- Aligned the role-comparison quick answer with the lesson's treatment of shared, organization-dependent responsibilities.
+- Corrected the Lesson 06 cross-link: it teaches a repeatable job-posting and compensation-research method; it does not claim a representative salary survey or verified hiring leaderboard.
+- Removed unsupported “10× better” and “every interview” promises from the database and SQL curriculum descriptions and lesson metadata.
+- Updated the course page to reflect that all 56 lessons are live, identify estimated (not measured) reading times, and link to the capstone rubric. Cards for nine local or simulated exercises now state which provider/runtime they do not execute.
+- Expanded the capstone rubric to require reproducible evidence for each score and to distinguish local simulation from a deployed provider stack.
+- Added a scoped DataOps definition to the CI/CD lesson and revised several curriculum tags to describe their lesson scope more accurately.
+
+The current curriculum has 361 advertised tags while the historical evidence ledger covers 249 tags from 47 lessons. A source-text screening pass found 137 full-phrase matches, 191 additional tags whose meaningful terms all appear in the lesson body, 33 with partial lexical overlap, and none with zero meaningful-term overlap. This is a screening signal, not semantic proof or a substitute for section-level locators; the complete current tag-to-evidence reconciliation remains open, and no missing lesson coverage is inferred from exact-label mismatches alone. No authored lesson material was removed.
+
 ## Per-module revision ledger
 
 The descriptions below identify concrete teaching additions and the issues examined for the original 47-module baseline. File length and the presence of keywords were not used as proof of completeness.
