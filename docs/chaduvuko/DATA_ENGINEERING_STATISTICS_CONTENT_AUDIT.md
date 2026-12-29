@@ -146,7 +146,7 @@ All 47 full lesson bodies and their workshops were retrieved without authenticat
 
 The 47-lesson and six-phase counts describe the November 8 baseline. The current curriculum has 56 sources and 56 authored workshops; the existing audit still does not establish full coverage of its 361 current advertised tags. Keep the 249-entry ledger as a historical/remediation record, not as a current course-wide completeness certification.
 
-The local Python/SQLite capstone reference is now supplied and tested, but it is not a distributed cloud deployment or production-readiness certification. Current follow-up work is to reconcile all 361 advertised tags against lesson evidence, make foundational Python/SQL prerequisites easy to reach, and record which provider-specific demos remain untested without a configured integration environment. The historical 49-hour estimate is still not a measured learner duration; measuring it requires a learner study and must not be inferred from word counts.
+The local Python/SQLite capstone reference is now supplied and tested, but it is not a distributed cloud deployment or production-readiness certification. Foundational Python and SQL links have now been added to the relevant Data Engineering lessons. Current follow-up work is to reconcile all 361 advertised tags against lesson evidence and record which provider-specific demos remain untested without a configured integration environment. The historical 49-hour estimate is still not a measured learner duration; measuring it requires a learner study and must not be inferred from word counts.
 
 ## Per-lesson review
 
