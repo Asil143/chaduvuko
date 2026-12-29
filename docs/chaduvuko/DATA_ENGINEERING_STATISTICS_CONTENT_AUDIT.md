@@ -16,7 +16,7 @@ Validation completed locally:
 - `npm run build` passed, including catalog, SEO, lesson-date, quick-results, Data Engineering workshop, and code checks.
 - `npm run validate:de` passed: 47/47 workshops, 28 executable Python examples, eight local-pipeline recovery checks, and 229 Python syntax blocks.
 
-The measurement/hash snapshot remains the November 8 live-site baseline. The content changes have not been deployed, and no external Snowflake, Kafka, Airflow, or cloud integration was provisioned or exercised; verify production content after deployment.
+The measurement/hash snapshot remains the November 8 live-site baseline, not a current production inventory. Subsequent lesson revisions have been deployed incrementally, including the local capstone reference project. The current repository has 56 Data Engineering lesson sources and 361 catalog tags; this historical ledger covers 47 lesson slugs and 249 entries. No external Snowflake, Kafka, Airflow, or cloud integration was provisioned or exercised in the original audit.
 
 ## Local capstone reference project — December 29, 2026
 
@@ -25,17 +25,17 @@ The batch-and-streaming capstone now links to `examples/data-engineering-capston
 ## Evidence and method
 
 1. Retrieved all 47 registered lesson URLs without an account or cookies. Every request returned HTTP 200 without a redirect and included the authored body and a guided workshop.
-2. Extracted each rendered `.prose-chaduvuko` body, including expandable lesson answers. Excluded global navigation, shared quick-answer panels, progress controls and footers. Reviewed lesson sections, topic-specific explanatory passages, worked examples and practice against every advertised topic entry. Missing-term searches were checked against the complete extracted text, including text inside cards and tables, rather than only headings.
-3. Recorded a manual evidence decision for all 249 entries in [the topic ledger](DATA_ENGINEERING_TOPIC_AUDIT.csv). A locator identifies an actual passage; the explanatory note records what it teaches and its limits. Finding a keyword did not automatically produce a passing decision.
+2. For the November 8, 47-lesson snapshot, extracted each rendered `.prose-chaduvuko` body, including expandable lesson answers. Excluded global navigation, shared quick-answer panels, progress controls and footers. Reviewed lesson sections, topic-specific explanatory passages, worked examples and practice against every advertised topic entry in that snapshot. Missing-term searches were checked against the complete extracted text, including text inside cards and tables, rather than only headings.
+3. For that snapshot, recorded a manual evidence decision for all 249 entries in [the topic ledger](DATA_ENGINEERING_TOPIC_AUDIT.csv). A locator identifies an actual passage; the explanatory note records what it teaches and its limits. Finding a keyword did not automatically produce a passing decision.
 4. Counted word-like Unicode units outside and inside `<pre>` separately. Code-side counts include outputs, architecture diagrams and transcripts. These counts measure volume, not teaching quality, independent concepts or learner completion.
 5. Ran `npm run validate:de`: 28 self-contained Python examples executed with expected output; eight local-pipeline recovery/correctness cases passed; 229 Python blocks parsed successfully. Matched all 28 executed examples and their expected outputs to the live bodies. All 60 interview question/answer components were also present live.
 6. Compared selected disputed implementation claims with primary documentation, cited under the findings below. No cloud provisioning, Snowflake deployment, complete dbt project, Kafka cluster or Airflow deployment was executed for this audit.
 
 [Measurement snapshot](DATA_ENGINEERING_AUDIT_MEASUREMENTS.json) records per-lesson counts and SHA-256 hashes of the retrieved HTML and extracted body. HTML fingerprints identify the retrieved response, not a stable deployment identity; framework payloads can vary. Live content may change after this snapshot.
 
-The review covers every lesson and every advertised topic entry. It is not an assertion that every sentence or every external-service example has received independent factual or runtime verification. “Substantive” below means instructional treatment was found, with no specific coverage defect recorded for that entry; it does not certify production readiness or complete mastery.
+The November review covers every lesson and advertised topic entry in that 47-lesson snapshot, not the current 56 lesson sources and 361 catalog tags. It is not an assertion that every sentence or every external-service example has received independent factual or runtime verification. “Substantive” below means instructional treatment was found, with no specific coverage defect recorded for that historical entry; it does not certify production readiness or complete mastery.
 
-## 47 lessons and six phases: supported by actual material
+## Historical 47-lesson and six-phase baseline — November 8, 2026
 
 The 47 pages are not empty placeholders. Their authored bodies contain approximately **280,462 prose word units** and **109,047 word units inside code/output/diagram blocks**. Individual lessons contain between 4,673 and 7,620 prose word units. Each has an authored guided workshop, objective, prerequisites, practice and explained answer. There are 1,322 rendered `<pre>` blocks; these must not be advertised as 1,322 runnable programs.
 
@@ -51,7 +51,9 @@ The 47 pages are not empty placeholders. Their authored bodies contain approxima
 
 The phase grouping exists. Its existence does not validate the stronger index promise of a self-contained course with no prerequisites: Lesson 14 explicitly assumes Python functions, dictionaries, exceptions and iterators, and Lesson 15 assumes SELECT, JOIN, GROUP BY and window foundations. Learners can follow other linked tracks, but those prerequisites are additional study beyond these 47 lessons. The index also says there are no cloud tools in this track while the actual bodies contain Snowflake, S3, Spark, Airflow and Terraform examples.
 
-## Baseline topic evidence and exceptions — November 8, 2026
+## Baseline topic evidence and exceptions — November 8, 2026 (historical snapshot)
+
+The findings in this section describe the November 8 snapshot. The November 9 remediation record below says its 249 entries were reconciled and classified Substantive; do not treat each baseline exception that follows as an open current defect without checking the current lesson.
 
 The registry contains exactly 249 advertised entries and 243 distinct case-normalized labels. Many labels also overlap semantically: for example, checkpointing, validation, database choices and delivery guarantees recur in different lessons. Neither number establishes a count of independent, fully taught concepts.
 
@@ -80,7 +82,7 @@ The baseline coverage gaps were specific:
 
 These findings do not mean the concepts taught elsewhere are absent from the entire course. They mean the specific lesson promises and the 249-entry coverage claim cannot all be approved as presented.
 
-## Technical and factual corrections required
+## Historical technical and factual findings
 
 ### CDC: PostgreSQL DDL capture is described incorrectly
 
@@ -140,11 +142,11 @@ The actual content is large enough that substantial study time is credible. **Th
 
 All 47 full lesson bodies and their workshops were retrieved without authentication or payment. The local standard-library examples can be followed without buying access to this site. Some other examples require third-party cloud/data services and environments; this audit did not establish a zero-cost execution path for every such example. “All lessons free” accurately describes the observed access. A future “forever” policy remains a publishing commitment rather than a content measurement.
 
-## Release judgment
+## Historical release judgment and current follow-up
 
-Keep the 47-lesson and six-phase counts. Treat the content as a substantial written Data Engineering track with known gaps. Do not represent the audit as approval of all 249 entries, a verified 49-hour completion duration, or a complete standalone production apprenticeship.
+The 47-lesson and six-phase counts describe the November 8 baseline. The current curriculum has 56 sources and 56 authored workshops; the existing audit still does not establish full coverage of its 361 current advertised tags. Keep the 249-entry ledger as a historical/remediation record, not as a current course-wide completeness certification.
 
-Before approving the stronger claims, repair the implementation/factual defects, fill or accurately relocate the topic promises, make prerequisites explicit, provide reproducible setup for the larger demos, and measure learner effort. The capstone is a substantial project brief with acceptance criteria; a completed reference deployment is not supplied or tested by the course-wide validators.
+The local Python/SQLite capstone reference is now supplied and tested, but it is not a distributed cloud deployment or production-readiness certification. Current follow-up work is to reconcile all 361 advertised tags against lesson evidence, make foundational Python/SQL prerequisites easy to reach, and record which provider-specific demos remain untested without a configured integration environment. The historical 49-hour estimate is still not a measured learner duration; measuring it requires a learner study and must not be inferred from word counts.
 
 ## Per-lesson review
 

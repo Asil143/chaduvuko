@@ -137,6 +137,16 @@ export default function SQLForDEModule() {
         </Para>
 
         <Para>
+          <strong>Prerequisites:</strong> Be comfortable with SELECT/FROM, WHERE,
+          JOINs, and GROUP BY before starting this advanced lesson. If any of those
+          are new, review <a href="/learn/sql/select-from">SELECT and FROM</a>,
+          <a href="/learn/sql/where-clause"> WHERE</a>,
+          <a href="/learn/sql/joins-intro"> JOINs</a>, and
+          <a href="/learn/sql/group-by"> GROUP BY</a> first. This lesson teaches
+          the more advanced CTE, window-function, and deduplication patterns.
+        </Para>
+
+        <Para>
           A data engineer&rsquo;s SQL calculates running totals and moving averages without
           self-joins. It deduplicates millions of rows in a single pass using ranking
           functions. It tracks slowly changing dimensions across historical snapshots.
@@ -1661,6 +1671,12 @@ Use UNION (without ALL) only when you genuinely want to find the set of distinct
       <DEWorkshop title="Deduplicate updates with a deterministic winner"
         objective="Use ROW_NUMBER with an explicit tie breaker to build current state without losing event history."
         prerequisites="SELECT, CTEs, GROUP BY, JOIN and window functions. This local Python example executes SQL in SQLite.">
+        <p>
+          This workshop assumes the advanced query concepts taught above. For a
+          foundation refresher, review <a href="/learn/sql/select-from">SELECT and FROM</a>,
+          <a href="/learn/sql/group-by"> GROUP BY</a>, and
+          <a href="/learn/sql/window-functions-intro"> window functions</a>.
+        </p>
         <p>Order 7 arrives three times: two updates share the same timestamp but have different source sequence numbers. Ordering only by timestamp lets the engine choose either tied row. Declare a stable ordering derived from source semantics and keep raw events separately from current state.</p>
         <WorkshopCode language="python" expectedOutput={"7 paid\n8 new"}>{`import sqlite3
 db = sqlite3.connect(":memory:")

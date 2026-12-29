@@ -1,8 +1,8 @@
 # Data Engineering tutorial revision record
 
-Review date: December 27, 2026 (America/Los_Angeles).
+Review date: December 29, 2026 (America/Los_Angeles).
 
-Follow-up: [actual content versus advertised statistics](DATA_ENGINEERING_STATISTICS_CONTENT_AUDIT.md) records a later inspection of all 47 live bodies and all 249 advertised topic entries. It identifies remaining coverage and implementation defects. The successful structural/example checks below must not be treated as universal factual or production-readiness approval.
+Follow-up: [actual content versus advertised statistics](DATA_ENGINEERING_STATISTICS_CONTENT_AUDIT.md) preserves the November baseline and its remediation record. That historical topic ledger has 249 rows across 47 lesson slugs. The current curriculum has 56 lesson sources and 361 advertised tags; exact label comparison leaves 194 current tags without a direct ledger match, which may reflect renamed or expanded tags rather than missing instruction. A full current tag-to-evidence reconciliation remains in progress.
 
 ## Scope and work delivered
 
@@ -16,7 +16,7 @@ Supplemental capstone work (December 29, 2026): the batch-and-streaming capstone
 
 ## Per-module revision ledger
 
-The descriptions below identify concrete teaching additions and the issues examined. File length and the presence of keywords were not used as proof of completeness.
+The descriptions below identify concrete teaching additions and the issues examined for the original 47-module baseline. File length and the presence of keywords were not used as proof of completeness.
 
 | Module | Source | Focus of revision |
 | --- | --- | --- |
@@ -67,6 +67,22 @@ The descriptions below identify concrete teaching additions and the issues exami
 | 45 | [infrastructure-as-code](../../content/data-engineering/infrastructure-as-code.tsx) | Completed (December 29, 2026): added Terraform 1.10.0 S3 lockfile requirements, CLI/provider lockfile distinction, a controlled dual-lock migration, scoped `.tflock` IAM permissions and recovery checks. Clarified S3 bucket versioning is separately enabled; state and saved plans can retain sensitive values; `prevent_destroy` only guards Terraform operations while its configuration remains; and IaC offboarding covers only declared access paths. Removed age-based automatic force-unlock guidance. References: [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3), [sensitive data](https://developer.hashicorp.com/terraform/language/manage-sensitive-data), [lifecycle rules](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle) and [Terraform 1.10.0 release notes](https://github.com/hashicorp/terraform/blob/v1.10.0/CHANGELOG.md). Validation: production build generated 867 static pages; postbuild checks passed (56/56 workshops, 45 Python examples, 265 Python syntax blocks, quick results 494 lessons / 307 examples, catalog 796 routes, SEO 830 sitemap URLs and lesson dates). External Terraform/AWS infrastructure was not provisioned or exercised. |
 | 46 | [system-design-de](../../content/data-engineering/system-design-de.tsx) | Completed (December 29, 2026): preserved the FreshCart capstone and expanded its workload model with a two-hour daily replay during a 10× live peak (2,546.30 events/second combined before overhead/headroom). Added an executable multi-currency minor-unit fixture for source-manifest reconciliation, exact replay, late correction, conflicting event IDs and half-open five-minute event-time windows. Defined measurable publication, empty-day, crash/lost-acknowledgement, backfill, recovery and submission gates. Kept all five worked designs and labeled estimates as illustrative. Validation: production build generated 867 static pages; postbuild checks passed (56/56 workshops, 46 Python examples, 266 Python syntax blocks, quick results 494 lessons / 307 examples, catalog 796 routes, SEO 830 sitemap URLs and lesson dates). External data platforms were not provisioned or exercised. |
 | 47 | [de-interview-questions](../../content/data-engineering/de-interview-questions.tsx) | Completed (December 29, 2026): reframed stars as course-priority practice rather than interview-frequency claims and removed unsupported employer-rubric claims. Qualified parser/DLQ guarantees, sub-second latency choices, Kafka compaction/bootstrap and partition-ordering boundaries, push delivery, fixed headroom, and broad platform-adoption/future-of-work claims. Added an evidence-based 0–12 self-review rubric tied to the FreshCart capstone's 2,546.30 events/second combined baseline, currency/grain, replay, late correction, publication and recovery evidence. References: [Apache Kafka 4.0 design and log compaction](https://kafka.apache.org/40/design/design/) and [Apache Kafka 4.0 producer configuration](https://kafka.apache.org/40/configuration/producer-configs/). Validation: production build generated 867 static pages; postbuild checks passed (56/56 workshops, 46 Python examples, 266 Python syntax blocks, quick results 494 lessons / 307 examples, catalog 796 routes, SEO 830 sitemap URLs and lesson dates). External services were not exercised. |
+
+## Additional current lessons absent from the historical topic ledger
+
+These nine lesson sources are present in the current 56-module curriculum but were not represented in the original 47-slug topic ledger. A source pass confirmed authored objectives and hands-on exercises; it did not execute live provider services or independently verify every factual sentence.
+
+| Source | Current advertised scope | Exercise and verification boundary |
+| --- | --- | --- |
+| [airflow-orchestration](../../content/data-engineering/airflow-orchestration.tsx) | DAGs, operators, schedules/catchup, retries, idempotency, XCom and sensors. | Python dependency/interval exercise; no live Airflow deployment. |
+| [data-contracts-schema-evolution](../../content/data-engineering/data-contracts-schema-evolution.tsx) | Contract ownership, reader/writer compatibility, Avro/Protobuf/JSON Schema, dbt contracts, validation and migrations. | Python payment-unit migration exercise; no live registry, dbt adapter or Kafka integration. |
+| [data-engineering-capstone](../../content/data-engineering/data-engineering-capstone.tsx) | End-to-end requirements, batch/stream architecture, contracts, quality, idempotency, testing and operations. | Tested local Python/SQLite project; optional GitHub release metadata is a single snapshot request, not a stream. |
+| [delta-iceberg-table-formats](../../content/data-engineering/delta-iceberg-table-formats.tsx) | Delta/Iceberg snapshots, time travel, schema evolution, MERGE, compaction and selection. | Python snapshot model is explicitly not a Delta or Iceberg implementation. |
+| [nosql-stores-data-engineers](../../content/data-engineering/nosql-stores-data-engineers.tsx) | Document, key-value and wide-column models, access patterns, consistency and analytics ingestion. | Python store-selection exercise; no live NoSQL service. |
+| [reverse-etl-operational-analytics](../../content/data-engineering/reverse-etl-operational-analytics.tsx) | Operational activation, audience design, incremental/idempotent sync, privacy and measurement. | Python sync/retry/deactivation exercise; no live destination integration. |
+| [spark-fundamentals-pyspark](../../content/data-engineering/spark-fundamentals-pyspark.tsx) | DataFrames, lazy evaluation, transformations/actions and Spark UI. | Python mental-model exercise; it does not execute Spark. |
+| [spark-performance-tuning](../../content/data-engineering/spark-performance-tuning.tsx) | Partitions, shuffles, joins, skew, AQE and caching. | Standard-library partition/key-count model; it does not execute Spark. |
+| [stream-processing-spark-flink](../../content/data-engineering/stream-processing-spark-flink.tsx) | Event time, windows, watermarks, state, Spark/Flink execution and recovery. | Python event-time exercise; live Spark/Flink services were not exercised. |
 
 ## Follow-up review after the original 47-module baseline
 

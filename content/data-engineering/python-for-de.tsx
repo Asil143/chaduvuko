@@ -1588,6 +1588,13 @@ For completeness verification, reconcile against an authoritative total when ava
       <DEWorkshop title="Build a transform you can test without the network"
         objective="Separate parsing, validation and business transformation from I/O, then account for rejected records."
         prerequisites="Python functions, dictionaries, exceptions and iterators. Review the Python track first if these are unfamiliar.">
+        <p>
+          If those foundations are new, review <a href="/learn/python/functions">Python functions</a>,
+          <a href="/learn/python/dictionaries"> dictionaries</a>,
+          <a href="/learn/python/exception-handling"> exception handling</a>, and
+          <a href="/learn/python/iterators-iterables"> iterators</a> before working
+          through this exercise.
+        </p>
         <p>Start with a pure function: the same input produces the same output and no external write. That lets you test the difficult rules without depending on an API, database or scheduler. Keep rejected records observable rather than silently ignoring exceptions.</p>
         <WorkshopCode language="python" expectedOutput={"accepted=2 rejected=1 total_minor=1250"}>{`def normalize(raw):
     if not isinstance(raw.get("id"), str) or not raw["id"]:
