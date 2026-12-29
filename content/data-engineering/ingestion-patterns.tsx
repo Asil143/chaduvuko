@@ -1215,13 +1215,20 @@ If a slot is stale, first determine whether the connector can resume from retain
         objective="Use a deterministic pagination boundary and explain what a timestamp watermark cannot capture."
         prerequisites="ORDER BY, WHERE and incremental loading; familiarity with transactions and checkpoints.">
         <p>You fetch two rows per page ordered by updated_at. The last row has timestamp 10. A third row also has timestamp 10. Saving only the timestamp and asking for updated_at &gt; 10 loses that third row. A tie breaker makes pagination deterministic within a stable extraction snapshot.</p>
-        <WorkshopCode language="python" expectedOutput={"timestamp_only=[4]\ncomposite_cursor=[3, 4]"}>{`rows = [(10, 1), (10, 2), (10, 3), (11, 4)]
+        <WorkshopCode language="python" expectedOutput={"timestamp_only=[4]\ncomposite_cursor=[3, 4]\nabove_upper=[5]"}>{`rows = [(10, 1), (10, 2), (10, 3), (11, 4), (12, 5)]
 last = rows[1]
-wrong = [row_id for ts, row_id in rows if ts > last[0]]
-correct = [row_id for ts, row_id in rows if (ts, row_id) > last]
-print(f"timestamp_only={wrong}")
-print(f"composite_cursor={correct}")`}</WorkshopCode>
-        <p>Use the same ordering in the query and checkpoint. Fix an upper boundary for the run and advance progress only after durable output. This protects ties, but does not solve backdated updates, untracked hard deletes or records committed later with older timestamps. A lookback plus idempotent merge handles bounded lateness; CDC or reconciliation may be required for stronger completeness.</p>
+upper = (11, 4)  # fixed once at the start of this extraction run
+timestamp_only = [
+    row_id for ts, row_id in rows if last[0] < ts <= upper[0]
+]
+composite_cursor = [
+    cursor[1] for cursor in rows if last < cursor <= upper
+]
+above_upper = [cursor[1] for cursor in rows if cursor > upper]
+print(f"timestamp_only={timestamp_only}")
+print(f"composite_cursor={composite_cursor}")
+print(f"above_upper={above_upper}")`}</WorkshopCode>
+        <p>Use the same ordering in the query and checkpoint. In this example, <code>last &lt; cursor &lt;= upper</code> returns rows 3 and 4, while row 5 is above the captured upper boundary and waits for the next run. Advance progress to that fixed upper boundary only after durable output. This protects ties and rows beyond the run boundary, but not a later-committed or backdated row whose cursor falls below the boundary; a lookback plus idempotent merge covers only bounded lateness. Use CDC or reconciliation when the source contract requires stronger completeness, and use a consistent snapshot where the source supports it.</p>
         <h3>Practice: choose per source table</h3>
         <p>Pick a pattern for a 200-row reference table, a mutable billion-row table with a reliable update sequence, and a customer table requiring tracked hard deletes.</p>
         <WorkshopAnswer>
