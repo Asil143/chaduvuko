@@ -139,18 +139,19 @@ export default function DEInterviewQuestionsModule() {
       {/* ── How to use this lesson ───────────────────────────────────── */}
       <HighlightBox>
         <Para>
-          <strong>How to use this lesson:</strong> Every answer here is written
-          at the depth a senior engineer at Stripe, Amazon, Shopify, Brex,
-          or a FAANG team would expect. Do not memorise these answers —
-          understand them. An interviewer who asks a follow-up question will
-          immediately detect a memorised answer. Read an answer, close the page,
-          explain it out loud as if to a colleague. That is the only way to
-          internalise it.
+          <strong>How to use this lesson:</strong> Treat these as practice
+          examples, not a promise about any employer's rubric. Expectations
+          vary by role, level, interviewer and stated constraints. Do not
+          memorise these answers — understand the reasoning and be ready to
+          adapt it when an assumption changes. Read an answer, close the page,
+          explain it aloud, then test the explanation against a follow-up case.
+          Retrieval practice is useful, but it is not the only way to learn.
         </Para>
         <Para>
-          Questions are grouped by topic. Difficulty increases within each
-          section. Questions marked with ★ are the ones most commonly asked
-          in actual US DE interviews based on reported patterns.
+          Questions are grouped by topic and generally increase in difficulty.
+          A ★ marks a priority practice question for this course; it is not a
+          measured ranking of interview frequency or a claim about a specific
+          country's hiring market.
         </Para>
       </HighlightBox>
 
@@ -322,8 +323,8 @@ with multiprocessing.Pool(processes=8) as pool:
 
       <QA n={4} q="★ How do you handle missing or malformed data in a Python ingestion pipeline?">
         <Para>
-          Missing and malformed data is not an edge case — it is a guarantee
-          in production. Source systems send null fields, truncated strings,
+          Missing and malformed data is a normal failure condition to plan for.
+          Source systems can send null fields, truncated strings,
           type misconfigurations, and encoding errors constantly. The question
           is not whether to handle it, but at which layer and with which strategy.
         </Para>
@@ -350,63 +351,49 @@ class ParseResult:
         self.raw = raw # original input available to the caller's retention policy`}
         </CodeBox>
         <Para>
-          The parser itself never raises — it always returns a <code>ParseResult</code>,
-          so a single malformed record can never crash the pipeline. Every rejection
-          path preserves the original raw record for replay after a fix.
+          Expected validation and conversion failures return a <code>ParseResult</code>;
+          unexpected programming errors are not disguised as bad input and may
+          propagate. The result only carries the raw record in memory: the
+          caller must persist quarantine successfully before advancing the
+          source checkpoint. Replay then depends on the configured retention
+          policy and permissions for the raw payload.
         </Para>
-        <CodeBox label="malformed data handling — the parser, never raises">
+        <CodeBox label="malformed data handling — structured parse outcomes">
 {`def parse_order_event(raw: dict) -> ParseResult:
     """
     Parse a raw dict into an OrderEvent.
-    Never raises — always returns a ParseResult.
-    Failed parses are routed to the dead letter queue, not dropped silently.
+    Expected validation failures return ParseResult; the caller owns durable
+    quarantine and source-checkpoint coordination. Unexpected defects propagate.
     """
+    if not isinstance(raw, dict):
+        return ParseResult(error="Record must be an object", raw=raw)
+
+    required = ['order_id', 'customer_id', 'total_cents', 'store_id', 'status']
+    missing = [field for field in required if field not in raw or raw[field] is None]
+    if missing:
+        return ParseResult(error=f"Missing required fields: {missing}", raw=raw)
+
     try:
-        # Validate required fields exist
-        required = ['order_id', 'customer_id', 'total_cents', 'store_id', 'status']
-        missing = [f for f in required if f not in raw or raw[f] is None]
-        if missing:
-            return ParseResult(
-                error=f"Missing required fields: {missing}",
-                raw=raw
-            )
+        total_cents = int(raw['total_cents'])
+    except (ValueError, TypeError):
+        return ParseResult(error="total_cents is not an integer", raw=raw)
+    if total_cents < 0:
+        return ParseResult(error="total_cents is negative", raw=raw)
 
-        # Type coercion with explicit error capture
-        try:
-            total_cents = int(raw['total_cents'])
-        except (ValueError, TypeError):
-            return ParseResult(
-                error=f"total_cents is not an integer: {raw['total_cents']!r}",
-                raw=raw
-            )
+    status = str(raw['status']).lower().strip()
+    valid_statuses = {'placed', 'confirmed', 'shipped', 'delivered', 'cancelled'}
+    if status not in valid_statuses:
+        logger.warning("Unknown order status; normalizing to unknown")
+        status = 'unknown'
 
-        if total_cents < 0:
-            return ParseResult(
-                error=f"total_cents is negative: {total_cents}",
-                raw=raw
-            )
-
-        # Normalisation
-        status = str(raw['status']).lower().strip()
-        valid_statuses = {'placed', 'confirmed', 'shipped', 'delivered', 'cancelled'}
-        if status not in valid_statuses:
-            # Log as warning — do not reject the record
-            logger.warning(f"Unknown status '{status}' for order {raw['order_id']}")
-            status = 'unknown'
-
-        return ParseResult(record=OrderEvent(
-            order_id=str(raw['order_id']).strip(),
-            customer_id=str(raw['customer_id']).strip(),
-            total_cents=total_cents,
-            store_id=str(raw['store_id']).strip(),
-            status=status,
-            city=raw.get('city'),   # Optional — None is fine
-        ))
-
-    except Exception as exc:
-        # Catch-all: preserve the raw record, never lose data silently
-        logger.error(f"Unexpected parse error: {exc} | raw={raw}")
-        return ParseResult(error=str(exc), raw=raw)`}
+    return ParseResult(record=OrderEvent(
+        order_id=str(raw['order_id']).strip(),
+        customer_id=str(raw['customer_id']).strip(),
+        total_cents=total_cents,
+        store_id=str(raw['store_id']).strip(),
+        status=status,
+        city=raw.get('city'),   # Optional — None is fine
+    ))`}
         </CodeBox>
         <CodeBox label="malformed data handling — the pipeline loop">
 {`valid_records, failed_records = [], []
@@ -2019,10 +2006,14 @@ df.filter("order_date = '2026-03-20'").join(stores, 'store_id').explain(extended
           Use compacted topics for changelog patterns — when your topic
           represents the current state of entities rather than a history
           of events. Product catalogue updates, user preference changes,
-          configuration values, and feature store changelogs are all good
-          candidates. A new consumer that starts from offset 0 will see
-          the latest value for every product, user, and config key —
-          effectively a full table snapshot that is always up to date.
+          configuration values, and feature-store changelogs can be candidates.
+          Compaction runs asynchronously: a consumer starting at the earliest
+          retained offset may encounter older values, multiple records for a
+          key, and tombstones before it catches up. A compacted topic can help
+          rebuild keyed state, but it does not itself provide an atomic,
+          immediately current snapshot or a single record per key. Define the
+          bootstrap boundary and how consumers establish that they are caught
+          up before using the reconstructed state.
         </Para>
       </QA>
 
@@ -2069,30 +2060,29 @@ df.filter("order_date = '2026-03-20'").join(stores, 'store_id').explain(extended
 
       <QA n={38} q="How does Kafka guarantee message ordering?">
         <Para>
-          Kafka guarantees ordering within a single partition. Messages written
-          to the same partition are delivered to consumers in exactly the order
-          they were produced — this is backed by the sequential, append-only
-          nature of the partition log. Ordering across partitions has no
-          guarantee — messages from different partitions may be delivered in
-          any order depending on consumer fetch timing and network conditions.
+          Kafka preserves record order by offset within a partition. This is
+          partition-log order, not a global event-time order across producers;
+          ordering across partitions is not defined. When multiple producers
+          write a key, the observed order is the broker's append order unless
+          the source contract adds stronger sequencing.
         </Para>
         <Para>
-          The partition key is the mechanism that controls ordering. Events
-          with the same partition key always go to the same partition (the
-          key is hashed and modded by partition count). So if all events for
-          order ORD-001 use <code>order_id</code> as the partition key,
-          they all go to the same partition and are always delivered in
-          order. Events for different orders may interleave — but each
-          order's events are internally ordered.
+          A stable key and partitioner can route an entity's records to one
+          partition, but increasing the topic's partition count or changing
+          partitioning configuration can remap keys and split an entity's
+          history. If per-entity ordering matters, define the key, partition
+          count and migration procedure as part of the contract.
         </Para>
         <Para>
-          Two configurations on the producer can break ordering even within
-          a partition if not set correctly: <code>max.in.flight.requests.per.connection</code>
-          greater than 1 combined with retries can allow a later batch to
-          land before an earlier one if the earlier batch needs to retry.
-          Setting <code>enable.idempotence=true</code> fixes this — Kafka
-          uses sequence numbers to detect and reorder out-of-order retries,
-          making ordering safe even with multiple in-flight requests.
+          Producer retries also need configuration-aware reasoning. In the
+          Kafka 4.0 producer documentation, retries with
+          <code>enable.idempotence=false</code> and
+          <code>max.in.flight.requests.per.connection</code> greater than 1
+          can reorder batches after a failure. Idempotence preserves order for
+          the documented range (at most 5 in-flight requests) when its required
+          settings are satisfied, including <code>acks=all</code> and retries.
+          Name the Kafka/client version and verify the actual producer
+          configuration rather than claiming the key alone guarantees order.
         </Para>
       </QA>
 
@@ -2516,30 +2506,37 @@ WHERE order_date > (SELECT MAX(order_date) FROM {{ this }})
 
       <QA n={49} q="★ How would you design a pipeline to process 100 million events per day with sub-second latency?">
         <Para>
-          This question tests whether you know when streaming is justified and
-          how to size and architect a real-time system. Sub-second latency
-          eliminates batch approaches — the pipeline must be streaming.
+          This question tests whether you can translate a latency objective
+          into an end-to-end design. Sub-second latency often favors a
+          continuously running or event-triggered path, but it does not by
+          itself prove that every batch or micro-batch design is unsuitable.
+          Clarify the start and end timestamps, percentile, burst duration,
+          freshness requirement and whether a synchronous path is acceptable
+          before selecting an architecture.
         </Para>
         <CodeBox label="100M events/day streaming pipeline — design">
 {`# Sizing:
 # 100M events/day ÷ 86,400 seconds = 1,157 events/second average
 # Assume 5x peak factor (bursty workload): 5,785 events/second at peak
 # Average event size: 300 bytes compressed
-# Peak Kafka throughput: 5,785 × 300 bytes = 1.7 MB/second — trivial for Kafka
+# Peak payload estimate: 5,785 × 300 bytes = 1.7 MB/second
+# Verify broker I/O, replication, batching, other topics and sustained burst duration.
 
 # Architecture:
 # Producer (application) → Kafka (12 partitions, RF=3) → Flink/Spark Streaming consumer
 # → Enrichment (Redis lookups) → Output: Redis + Delta Lake
 
 # Kafka sizing:
-# 12 partitions: 5785 / 12 = 482 events/second per partition (well within limits)
+# 12 partitions: 5785 / 12 = 482 events/second per partition (baseline to benchmark)
+# Partition count also depends on key distribution, consumer parallelism and ordering.
 # 3 brokers (MSK or Confluent Cloud), RF=3, acks=all, min.isr=2
 # Retention: 7 days (allows consumer replay on failure)
 
 # Consumer sizing for sub-second latency:
 # Per-event processing target: < 10ms (leave 990ms headroom for Kafka overhead)
 # Redis lookup: 0.5ms | ML inference: 3ms | Kafka write overhead: 2ms → ~6ms total
-# Single thread: 1000ms / 6ms = 166 events/second
+# If measured service time is ~6ms, ideal single-thread rate is ~166 events/second.
+# This ignores overlap, variance and tail latency; benchmark end-to-end throughput.
 # Need: 5785 / 166 = 35 threads
 # Deploy: 12 consumer instances × 3 threads each = 36 threads (aligned with 12 partitions)
 
@@ -2780,10 +2777,11 @@ spark.sql("OPTIMIZE orders WHERE order_date >= '2026-01-01'")`}
         <Para>
           In push-based ingestion, the source system sends data to the
           pipeline when changes occur — via webhooks, CDC (reading the
-          WAL), or Kafka producers. Push-based is lower latency (milliseconds
-          vs minutes), captures deletes, and distributes the load more evenly.
-          The trade-off is that the source must support push mechanisms and
-          the ingestion system must be always available to receive data.
+          WAL), or Kafka producers. Push can reduce detection latency and can
+          include deletes when the source contract exposes them. It still
+          needs delivery, retry, buffering and replay behavior; neither push
+          nor CDC guarantees that every source offers the required events or
+          that the consumer is continuously available.
         </Para>
         <Para>
           In practice: use pull-based (incremental queries) for sources with
@@ -2806,14 +2804,15 @@ spark.sql("OPTIMIZE orders WHERE order_date >= '2026-01-01'")`}
           The five-step approach: first, gather source data characteristics —
           row count, row size, growth rate, peak-to-average ratio, and
           retention requirement. Second, calculate storage requirements
-          (daily volume × compression ratio × retention period × replication
-          factor). Third, calculate compute requirements (peak events per
-          second × processing time per event = threads required; total rows
-          × scan speed = job duration). Fourth, estimate cost using cloud
-          provider pricing (compute hours × hourly rate + storage GB ×
-          monthly rate + data transfer). Fifth, add a 2x headroom buffer
-          for growth and unexpected spikes — never provision for exact
-          current requirements because data always grows.
+          (daily volume × measured or assumed compression ratio × retention
+          period × replication factor). Third, estimate compute from peak
+          events per second and measured processing rate; include concurrent
+          live traffic when sizing a backfill. Fourth, estimate cost using
+          current, dated provider pricing (compute, storage, requests and
+          transfer where applicable). Finally, model growth, peak duration,
+          failure recovery and replay scenarios. A 2x factor can be one
+          sensitivity case, not a universal headroom rule; monitor utilization
+          and re-forecast against observed workload and service objectives.
         </Para>
       </QA>
 
@@ -2925,64 +2924,75 @@ spark.sql("OPTIMIZE orders WHERE order_date >= '2026-01-01'")`}
 
       <QA n={60} q="★ Where do you see data engineering going in the next 3 years, and how are you preparing?">
         <Para>
-          Three trends that are already underway and will accelerate. First,
-          the table format wars are settling — Apache Iceberg is winning broad
-          multi-engine support (Spark, Trino, Flink, BigQuery, Snowflake,
-          Redshift all support it now or soon). The future of data lakes is
-          open table formats, not proprietary storage, which means data
-          engineers need deep Iceberg knowledge. Second, AI-assisted pipelines
-          — not replacing data engineers, but changing the work. LLMs are
-          already generating SQL, writing dbt model stubs, and suggesting
-          schema designs. Data engineers who can direct AI tools effectively
-          and validate their output will be more productive than those who
-          resist them. Third, real-time is becoming the default — the cost of
-          streaming infrastructure has dropped dramatically (managed Kafka,
-          Flink Serverless, Delta streaming). Use cases that were batch-only
-          5 years ago are now routinely streaming. Data engineers who only
-          know batch pipelines will find themselves constrained.
+          Discuss three areas without presenting a trend prediction as a
+          guarantee. First, open table formats continue to evolve, but feature
+          support and interoperability depend on the exact engine and version;
+          compare current capabilities against the use case rather than naming
+          a universal winner. Second, LLM tools can draft SQL, dbt stubs and
+          schema suggestions, but their correctness and productivity impact
+          must be evaluated with reviewable tests. Third, streaming can serve
+          strict freshness or event-time correction needs, while batch and
+          micro-batch remain appropriate for other workloads. Managed services
+          change operating responsibilities and cost assumptions; they do not
+          make streaming universally cheaper or necessary.
         </Para>
         <Para>
-          How to prepare: build something with Iceberg (not just Delta) to
-          understand the differences. Learn to use LLM tools for pipeline
-          generation and understand their failure modes. Build at least one
-          end-to-end streaming pipeline — not just the concepts, but an actual
-          deployed system. These three investments will keep a data engineer
-          relevant through the next wave of platform changes.
+          How to prepare: build a small table-format example and compare the
+          features you actually use across pinned engine versions. Use an LLM
+          to draft a pipeline change, then validate it with tests and code
+          review. Build a streaming demonstration and compare its latency,
+          correction behavior, operational burden and cost assumptions with a
+          batch or micro-batch baseline. These exercises strengthen transferable
+          evaluation skills; they cannot guarantee a particular career outcome.
         </Para>
       </QA>
 
 
       <DEWorkshop title="Turn an answer into a testable engineering argument"
-        objective="Demonstrate assumptions, trade-offs, failure behavior and verification instead of memorizing tool claims."
+        objective="Use a graded rubric to defend capstone design claims with assumptions, tests and truthful evidence."
         prerequisites="Complete the Data Engineering track and prepare the capstone artifacts from System Design.">
         <p>Use the questions as prompts for reasoning. A strong answer can be inspected: state the workload, the guarantee and its boundary, the failure case and how you would test it. If you have not operated a system, describe the lab evidence honestly rather than inventing production scale.</p>
         <WorkshopCode>{`Practice prompt
-“Count each payment once despite retries and publish daily revenue.”
+Use the FreshCart System Design capstone:
+10 million events/day, a stated 10x live peak, and one-day replay targeted
+for two hours while live traffic continues. Finance needs daily net revenue
+by UTC business date, store and currency at 08:00. Operations needs a
+provisional [08:00, 08:05) order count with a declared late-event policy.
 
-A reviewable answer must state:
-  Identity: stable payment/event key and source update ordering
-  Metric: capture/refund rules, currency and business-day boundary
-  Recovery: sink commit versus acknowledgement/checkpoint timing
-  Quality: duplicate, missing-source and reconciliation checks
-  Publication: provisional/final status and correction policy
-  Operations: freshness objective, retained replay range and incident owner
-  Evidence: code, tests and a failure trace from your project`}</WorkshopCode>
+A reviewable answer must show:
+  Capacity: the 2,546.30 events/second combined baseline, before overhead/headroom
+  Grain: integer minor units, no summing across currencies, explicit refund date
+  Identity: stable event IDs, duplicate and conflicting-payload behavior
+  Recovery: checkpoint/acknowledgement boundary and late-correction path
+  Publication: manifest reconciliation, valid-empty versus missing-source behavior
+  Evidence: expected-versus-actual test output and what was not run live`}</WorkshopCode>
         <h3>Practice: score your own answer</h3>
-        <p>Give yourself 0–2 points for each of requirements, modeling, implementation, failure analysis, verification and communication. A 0 is missing; 1 is an assertion; 2 includes an example or evidence. Re-answer the weakest dimension using a concrete fixture.</p>
+        <p>Score each dimension from 0–2: 0 means missing or incorrect; 1 means an unsupported assertion; 2 means a stated boundary plus a reproducible example or evidence. This is a course self-review rubric, not a hiring score or employer benchmark.</p>
+        <ol>
+          <li><strong>Requirements and assumptions:</strong> separates the 08:00 finance cutoff from the provisional five-minute operations view, and labels exercise inputs as assumptions.</li>
+          <li><strong>Capacity:</strong> derives average, live peak and concurrent replay rate; explains omitted overhead, headroom and backfill throttling.</li>
+          <li><strong>Data model:</strong> states date/store/currency grain, integer minor units, refund attribution and the independent source manifest.</li>
+          <li><strong>Implementation:</strong> demonstrates exact-replay idempotency, conflicting-ID handling, late correction and half-open window boundaries.</li>
+          <li><strong>Failure and publication:</strong> shows timeout, mismatch and crash behavior; identifies the checkpoint owner and proves failed candidates do not replace the last verified output.</li>
+          <li><strong>Verification and communication:</strong> provides expected-versus-actual results, cost assumptions, an operating runbook and an honest boundary between local tests and unrun services.</li>
+        </ol>
+        <p>Use the 0–12 total to choose what to practice next. A zero in data correctness, recovery/publication or verification means revise before presenting the design as validated; do not treat a high total as proof of production readiness.</p>
         <WorkshopAnswer>
-          <p>For recovery, show the transaction/inbox example from Message Brokers and the crash test from the batch pipeline. For modeling, demonstrate that an order-to-items join does not double revenue. For time, explain half-open intervals and late corrections. For verification, reconcile keys and money rather than relying on “the job is green.”</p>
+          <p>A strong capstone answer labels the 10 million/day workload and 10x peak as exercise assumptions, derives the combined live-plus-replay rate before headroom, groups money by UTC date/store/currency, and explains how an exact retry differs from a conflicting event ID. It shows a late correction changing only the declared interval and waits for manifest reconciliation before publishing. The five-minute count is explicitly provisional, with its event-time boundary and correction horizon stated.</p>
+          <p>For recovery, show the transaction/inbox example from Message Brokers and the crash test from the batch pipeline. For modeling, demonstrate that an order-to-items join does not double revenue. For verification, reconcile keys and money rather than relying on “the job is green.” If only the local fixture ran, say that Kafka, cloud storage and warehouse behavior were not exercised.</p>
           <p>Challenge absolutes: exactly-once has a scope; a hash is not anonymization; compaction is not an instantaneous snapshot; a watermark does not prove completeness; a cloud service does not remove application ownership. State version-specific behavior when discussing an API or engine.</p>
           <p>Completion evidence: deliver a short design, a runnable demonstration and a repair runbook. Career preparation is complete when you can explain and defend the system you built, including the limitations you observed.</p>
         </WorkshopAnswer>
         <p>Revisit <a href="/learn/data-engineering/system-design-de">the capstone</a> and <a href="/learn/data-engineering/batch-pipeline-from-scratch">the runnable pipeline</a> to supply evidence for these answers.</p>
+        <p>Primary Kafka references: <a href="https://kafka.apache.org/40/design/design/">Apache Kafka 4.0 design and log compaction</a> and <a href="https://kafka.apache.org/40/configuration/producer-configs/">Apache Kafka 4.0 producer configuration</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'Python generators are the correct tool for processing large files in memory-constrained pipelines — yield one record at a time rather than loading everything into memory. Chain generators for a fully lazy, memory-efficient pipeline.',
+        'Generators are one useful option for incremental Python processing, not the only tool for large files. Choose a streaming iterator, chunked read, database cursor or distributed engine based on the source API, memory bound and workload; measure the actual resource use.',
         'Window functions (RANK, DENSE_RANK, ROW_NUMBER, LAG, LEAD, AVG OVER) are useful SQL interview practice. Know the difference between RANK (gaps) and DENSE_RANK (no gaps), and when ROWS BETWEEN vs RANGE BETWEEN matters; interview emphasis varies by employer.',
-        'Idempotency is non-negotiable. Every pipeline write must produce the same result if run multiple times. The mechanism — UPSERT on natural key, partition overwrite, event_id deduplication — must be named explicitly in every design discussion.',
-        'Data skew is the most common cause of unexpectedly slow Spark jobs. Diagnose via the Spark UI task duration histogram. Fix with broadcast joins (small table), salting (large-to-large join with hot key), or repartitioning on a better key.',
-        'ETL vs ELT is a tool-capability question, not a philosophical preference. Use ELT when the destination (Snowflake, BigQuery) has sufficient compute for transformations. Use ETL when raw data contains PII that must never land in the destination.',
+        'When retries or replays can repeat a write, make the business effect idempotent or name the transaction boundary that provides the required guarantee. Explain the scope and test the mechanism — for example, a guarded upsert, deterministic partition replacement or event-ID deduplication.',
+        'Data skew is one common cause of unexpectedly slow Spark jobs, not a diagnosis by itself. Use task-duration and input-size evidence in the Spark UI, then consider broadcast joins for a suitable small side, salting for a hot key, or repartitioning when those changes fit the workload.',
+        'ETL vs ELT depends on destination capabilities and data-governance requirements. If policy forbids raw sensitive fields in the destination, transform or minimize them before landing there; otherwise compare access controls, retention, cost and operational ownership rather than treating one pattern as universal.',
         'SCD Type 2 is one common design for dimension history: retain versions with effective-time columns and a current-row indicator. Choose keys and temporal semantics to match the data contract and downstream joins.',
         'Bronze → Silver → Gold is one medallion pattern, not a universal standard. Capture, mutability, retention, validation, and authority are implementation choices; define them explicitly for each layer.',
         'CAP concerns behavior during a network partition: a service cannot guarantee both linearizable consistency and availability for every request. State the operation, consistency model, and configured behavior rather than labeling an entire product CP or AP.',
