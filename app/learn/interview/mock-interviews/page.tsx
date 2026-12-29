@@ -5,7 +5,7 @@ import { sectionTitle } from '@/lib/site-title'
 
 export const metadata: Metadata = {
   title: sectionTitle('Mock Interview Guide — Practise Every Round'),
-  description: 'How tech interview rounds work and how to practise them: coding, SQL, system design, project deep dives, and behavioral answers with the STAR method.',
+  description: 'Prepare for technical, system design, project, and behavioral interviews with repeatable practice plans, structured feedback, and a scoring rubric.',
   alternates: { canonical: '/learn/interview/mock-interviews' },
 }
 
@@ -15,8 +15,8 @@ export default function MockInterviewGuidePage() {
       title="Mock Interview Guide — Practise Every Round"
       description="Knowing the answer and saying it well under time pressure are different skills. This guide explains the common interview rounds and gives you a practice routine for each one."
       section="Career prep"
-      readTime="18 min"
-      updatedAt="November 2026"
+      readTime="25 min"
+      updatedAt="December 2026"
       breadcrumbs={[
         { label: 'Career prep', href: '/learn/interview' },
         { label: 'Mock interviews', href: '/learn/interview/mock-interviews' },
@@ -40,6 +40,15 @@ export default function MockInterviewGuidePage() {
         <li>Start with a simple correct solution, then optimise. Test with an edge case before saying &ldquo;done&rdquo;.</li>
         <li>Practise with a timer: 25–35 minutes per medium problem.</li>
       </ul>
+      <p>Use a consistent communication loop rather than rushing to code:</p>
+      <ol>
+        <li>Restate the problem and ask about constraints, input shape, and expected output.</li>
+        <li>Work through a small example and name the edge cases you will test.</li>
+        <li>Explain a straightforward approach, then discuss its time and space costs.</li>
+        <li>Implement in small steps and narrate decisions that affect correctness.</li>
+        <li>Run the example, test a boundary case, and state what you would improve with more time.</li>
+      </ol>
+      <p>For SQL, explain the grain of each table, join keys, null behavior, and how duplicates or ties are handled. For coding, prefer a correct, readable solution before attempting an optimisation.</p>
 
       <h2>Design rounds</h2>
       <p>Use the same skeleton every time so you never freeze:</p>
@@ -60,6 +69,7 @@ export default function MockInterviewGuidePage() {
         <li><strong>Results</strong> — numbers you can explain.</li>
         <li><strong>Next</strong> — what you would improve with more time.</li>
       </ul>
+      <p>Practice follow-up questions too: What alternatives did you consider? What failed first? How did you measure the result? What would break at larger scale? Which part did you personally own? Keep answers anchored to evidence in your repository or work history.</p>
 
       <h2>Behavioral answers with STAR</h2>
       <p>Structure every story as <strong>Situation, Task, Action, Result</strong>, and spend most of the time on Action — what <em>you</em> did. Prepare five to six stories you can adapt:</p>
@@ -71,6 +81,23 @@ export default function MockInterviewGuidePage() {
         <li>A tight deadline and how you prioritised.</li>
         <li>Why this role and this company — specific, not generic.</li>
       </ul>
+      <p>For experienced candidates, add the <strong>Learning</strong> step after Result: what changed in your approach the next time. Keep context concise, make your own actions explicit, and do not claim a team result as an individual achievement. If a result was qualitative, describe the observable change instead of inventing a metric.</p>
+
+      <h2>Score the practice, then repeat</h2>
+      <p>Have the interviewer score each area from 1 to 4, with one example from the session to support the rating:</p>
+      <ul>
+        <li><strong>1 — Not yet demonstrated:</strong> the answer is incomplete, incorrect, or difficult to follow even with prompts.</li>
+        <li><strong>2 — Developing:</strong> some sound reasoning is present, but important assumptions, tests, or explanations are missing.</li>
+        <li><strong>3 — Ready for the level:</strong> the response is correct and structured, addresses the main constraints, and communicates trade-offs clearly.</li>
+        <li><strong>4 — Strong evidence:</strong> the response is accurate, well-prioritised, considers failure cases, and adapts well to follow-up questions.</li>
+      </ul>
+      <p>Score the dimensions that fit the round: correctness, problem decomposition, communication, trade-off reasoning, testing, role-specific depth, and response to hints. Do not treat the number as a hiring prediction; use it to identify the next practice target.</p>
+      <ol>
+        <li>Write down one thing to keep doing and one specific behavior to change.</li>
+        <li>Turn the gap into a short drill, such as explaining a query plan or testing boundary cases aloud.</li>
+        <li>Repeat a comparable question after practising; avoid memorising the exact previous answer.</li>
+        <li>Track the same dimension across sessions to see whether the behavior is becoming consistent.</li>
+      </ol>
 
       <h2>How to run a mock interview</h2>
       <ul>
@@ -80,6 +107,17 @@ export default function MockInterviewGuidePage() {
         <li><strong>Score each round</strong> — problem solving, communication, correctness, and how you handled hints.</li>
         <li><strong>Practise solo</strong> — answer a question out loud from any interview prep lesson, then compare with the written answer.</li>
       </ul>
+      <p>Give the interviewer a role description, the round type, a time limit, and the scoring dimensions before starting. Ask them to hold back hints until you request one, then record what kind of hint changed your approach. If recording, get the other person&apos;s agreement and store or delete it deliberately.</p>
+
+      <h2>A practical two-week practice cycle</h2>
+      <ul>
+        <li><strong>Days 1–2:</strong> choose the target role, identify likely rounds, and baseline one technical and one behavioral answer.</li>
+        <li><strong>Days 3–5:</strong> practise short focused drills for the weakest skill; explain solutions aloud and write down recurring mistakes.</li>
+        <li><strong>Days 6–8:</strong> complete one timed technical mock and one project deep dive with a partner or study group.</li>
+        <li><strong>Days 9–11:</strong> practise the feedback items and prepare role-specific questions for the interviewer.</li>
+        <li><strong>Days 12–14:</strong> run a realistic mixed-round mock, review the evidence, and set the next cycle based on remaining gaps.</li>
+      </ul>
+      <p>Adjust the cadence to your schedule and interview date. Consistent, reviewed practice is more useful than doing many mocks without a feedback loop.</p>
 
       <h2>On the day</h2>
       <ul>
