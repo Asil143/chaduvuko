@@ -1899,10 +1899,10 @@ The overall philosophy: write pure functions wherever possible (transformation, 
       {/* ── Key Takeaways ────────────────────────────────────────────── */}
 
       <DEWorkshop title="Run a complete local pipeline twice"
-        objective="Execute extraction, validation, merge, quarantine and checkpointing with reproducible end-to-end results."
+        objective="Execute extraction, validation, merge, quarantine and checkpointing, including a batch where every row is rejected."
         prerequisites="Python functions and exceptions, SQL keys/transactions and incremental extraction. Python 3 with SQLite is sufficient; no cloud account is required.">
-        <p>Before configuring a cloud platform, prove the recovery rules locally. The source below contains two orders, an update and one malformed amount. The destination stores current order state, an event audit and a checkpoint. All three change in the same database transaction. The first attempt deliberately fails after writing an order; the assertions prove SQLite rolls back all three tables before the clean retry.</p>
-        <WorkshopCode language="python" expectedOutput={"injected_failure_rollback=verified\nevents=4 accepted=3 quarantined=1\norders=2 total_minor=350 checkpoint=4\nsecond_run_applied=0"}>{`import json
+        <p>Before configuring a cloud platform, prove the recovery rules locally. The first source batch contains two orders, an update and one malformed amount; a second batch contains only rejected rows. The destination stores current order state, an event audit and a checkpoint. All three change in the same database transaction. The first attempt deliberately fails after writing an order; the assertions prove SQLite rolls back all three tables before the clean retry.</p>
+        <WorkshopCode language="python" expectedOutput={"injected_failure_rollback=verified\nevents=4 accepted=3 quarantined=1\norders=2 total_minor=350 checkpoint=4\nsecond_run_applied=0\nall_rejected=2 quarantined=2 checkpoint=6 orders=2\nall_rejected_repeat=0"}>{`import json
 import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1914,9 +1914,11 @@ source = [
     {"seq": 4, "id": 9, "amount": "bad", "status": "new"},
 ]
 
-def run(db, *, inject_failure=False):
+def run(db, batch=None, *, inject_failure=False):
+    if batch is None:
+        batch = source
     checkpoint = db.execute("SELECT seq FROM checkpoint").fetchone()[0]
-    rows = [r for r in source if r["seq"] > checkpoint]
+    rows = [r for r in batch if r["seq"] > checkpoint]
     with db:
         for row in rows:
             valid = type(row["amount"]) is int and row["amount"] >= 0
@@ -1972,8 +1974,25 @@ with TemporaryDirectory() as directory:
     print(f"events={events} accepted={accepted} quarantined={quarantined}")
     print(f"orders={orders} total_minor={total} checkpoint={checkpoint}")
     print(f"second_run_applied={again}")
+
+    all_rejected = [
+        {"seq": 5, "id": 10, "amount": "bad", "status": "new"},
+        {"seq": 6, "id": 11, "amount": -20, "status": "new"},
+    ]
+    assert run(db, all_rejected) == 2
+    quarantined, checkpoint, orders_after = db.execute("""
+        SELECT
+          (SELECT COUNT(*) FROM audit WHERE seq > 4 AND accepted = 0),
+          (SELECT seq FROM checkpoint),
+          (SELECT COUNT(*) FROM orders)
+    """).fetchone()
+    assert (quarantined, checkpoint, orders_after) == (2, 6, 2)
+    print(f"all_rejected=2 quarantined={quarantined} checkpoint={checkpoint} orders={orders_after}")
+    rejected_repeat = run(db, all_rejected)
+    assert rejected_repeat == 0
+    print(f"all_rejected_repeat={rejected_repeat}")
     db.close()`}</WorkshopCode>
-        <p>The audit has four events but current state has two orders: event grain and entity grain differ. The rejected row is committed with a reason before the checkpoint advances, so it is not silently discarded. A single-writer assumption keeps the example short; concurrent workers need an explicit claim/lock or serialization policy.</p>
+        <p>The audit has four original events but current state has two orders: event grain and entity grain differ. The all-rejected batch still advances the checkpoint because both rejection records commit durably with reasons in the same transaction; repeating it does not duplicate audit rows. A single-writer assumption keeps the example short; concurrent workers need an explicit claim/lock or serialization policy.</p>
         <h3>Practice: inject a failure</h3>
         <p>Raise an exception immediately after the first order write inside the transaction. Verify the audit, orders and checkpoint all roll back. Remove the fault and retry. Then add a fifth event correcting order 9 and confirm that it is loaded without duplicating the earlier orders.</p>
         <WorkshopAnswer>
