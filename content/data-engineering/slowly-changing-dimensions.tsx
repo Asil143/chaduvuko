@@ -1519,7 +1519,27 @@ for order_hour in [11, 12]:
     matches = [v for v in versions if v["valid_from"] <= order_hour < v["valid_to"]]
     assert len(matches) == 1
     print(f"order_at_{order_hour}={matches[0]['city']}")`}</WorkshopCode>
-        <p>Use the same timezone and precision for fact time and validity bounds. A NULL end can represent an open-ended version when the join handles it explicitly. Test that intervals do not overlap and that at most one current version exists per entity.</p>
+        <p>Now a correction arrives at 14:00 saying the move took effect at 10:00. Keep those timestamps distinct and repair the business-valid boundary:</p>
+        <WorkshopCode language="python" expectedOutput={"before_correction_order_at_11=Chennai\nafter_correction_order_at_11=Hyderabad\ncorrection_valid_from=10\ncorrection_observed_at=14"}>{`as_observed = [
+    {"city": "Chennai", "valid_from": 0, "valid_to": 12},
+    {"city": "Hyderabad", "valid_from": 12, "valid_to": 24},
+]
+correction = {"valid_from": 10, "observed_at": 14}
+corrected = [
+    {"city": "Chennai", "valid_from": 0, "valid_to": correction["valid_from"]},
+    {"city": "Hyderabad", "valid_from": correction["valid_from"], "valid_to": 24},
+]
+
+def city_at(rows, hour):
+    matches = [v for v in rows if v["valid_from"] <= hour < v["valid_to"]]
+    assert len(matches) == 1
+    return matches[0]["city"]
+
+print(f"before_correction_order_at_11={city_at(as_observed, 11)}")
+print(f"after_correction_order_at_11={city_at(corrected, 11)}")
+print(f"correction_valid_from={correction['valid_from']}")
+print(f"correction_observed_at={correction['observed_at']}")`}</WorkshopCode>
+        <p>The historical order at 11:00 changes from Chennai to Hyderabad after the valid-time repair. Preserve observation/recorded time separately if users must also ask what the warehouse knew before 14:00; this example demonstrates valid-time reattribution, not a complete bitemporal storage design. Use the same timezone and precision for fact time and validity bounds. A NULL end can represent an open-ended version when the join handles it explicitly. Test that intervals do not overlap and that at most one current version exists per entity.</p>
         <h3>Practice: the move is reported tomorrow</h3>
         <p>The source tells you tomorrow that the move actually took effect at 10:00 today. Decide whether valid_from means business-effective time or the time the platform first observed the change. What happens to orders from 10:00 to 12:00?</p>
         <WorkshopAnswer>
