@@ -1178,15 +1178,22 @@ A hybrid is one possible design: keep a canonical model with explicit grain and 
         objective="Choose fact grain and aggregation rules that preserve amounts and ratios across joins."
         prerequisites="SQL JOIN/GROUP BY and the difference between a business key and surrogate key.">
         <p>One order worth 900 minor units has two item rows. Joining orders to items repeats 900 twice. The query can be syntactically correct and still report double revenue. Write the grain beside every table before drawing the star schema.</p>
-        <WorkshopCode language="python" expectedOutput={"wrong_order_total=1800\ncorrect_order_total=900\nweighted_conversion=10.00%"}>{`order = {"id": 7, "total_minor": 900}
-items = [{"order_id": 7, "sku": "A"}, {"order_id": 7, "sku": "B"}]
+        <WorkshopCode language="python" expectedOutput={"wrong_order_total=1800\ncorrect_order_total=900\nline_item_total=900\nweighted_conversion=10.00%\nunweighted_segment_average=29.59%"}>{`order = {"id": 7, "total_minor": 900}
+items = [
+    {"order_id": 7, "sku": "A", "line_minor": 400},
+    {"order_id": 7, "sku": "B", "line_minor": 500},
+]
 wrong = sum(order["total_minor"] for item in items if item["order_id"] == order["id"])
+line_total = sum(item["line_minor"] for item in items)
 print(f"wrong_order_total={wrong}")
 print(f"correct_order_total={order['total_minor']}")
+print(f"line_item_total={line_total}")
 segments = [{"conversions": 1, "visits": 2}, {"conversions": 9, "visits": 98}]
 rate = sum(s["conversions"] for s in segments) / sum(s["visits"] for s in segments)
-print(f"weighted_conversion={rate:.2%}")`}</WorkshopCode>
-        <p>Revenue belongs to the declared order or order-line grain; choose which fact owns it and how discounts/refunds are allocated. Conversion rate is a ratio of summed numerator and denominator, not generally the average of segment rates. Inventory balance is often additive across locations but not across dates.</p>
+print(f"weighted_conversion={rate:.2%}")
+unweighted = sum(s["conversions"] / s["visits"] for s in segments) / len(segments)
+print(f"unweighted_segment_average={unweighted:.2%}")`}</WorkshopCode>
+        <p>The item values sum to the order total in this fixture; real models must verify item completeness and define discounts, refunds, fees and other allocation rules before treating line amounts as reconciled revenue. Conversion rate is a ratio of summed numerator and denominator: the weighted result is 10.00%, while the simple average of the two segment rates is 29.59%. Inventory balance is often additive across locations but not across dates.</p>
         <h3>Practice: drill across two fact tables</h3>
         <p>You need orders and refunds by customer and month. Why can directly joining both raw fact tables on customer_id multiply rows? Design a safer query shape.</p>
         <WorkshopAnswer>
