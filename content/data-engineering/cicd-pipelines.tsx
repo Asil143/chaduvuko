@@ -885,6 +885,40 @@ Contract
 Recover
   Revert code/config when appropriate; repair previously written outputs
   using a recorded replay interval and validation before publication.`}</WorkshopCode>
+        <WorkshopCode language="python" expectedOutput={"old_reader_expanded=True\nnew_reader_old=True\nnew_reader_expanded=True\nold_reader_contract=False\ncontract_allowed=False"}>{`from decimal import Decimal
+
+old_writer = {"net_revenue": Decimal("12.34")}
+expanded_writer = {
+    "net_revenue": Decimal("12.34"),
+    "net_revenue_minor": 1234,
+}
+contract_writer = {"net_revenue_minor": 1234}
+
+def old_reader(row):
+    return row["net_revenue"]
+
+def new_reader(row):
+    if "net_revenue_minor" in row:
+        return row["net_revenue_minor"]
+    return int(row["net_revenue"] * 100)
+
+old_reader_expanded = old_reader(expanded_writer) == Decimal("12.34")
+new_reader_old = new_reader(old_writer) == 1234
+new_reader_expanded = new_reader(expanded_writer) == 1234
+try:
+    old_reader(contract_writer)
+    old_reader_contract = True
+except KeyError:
+    old_reader_contract = False
+
+adopted = {"finance_dashboard": False, "risk_model": True}
+contract_allowed = all(adopted.values()) and new_reader(contract_writer) == 1234
+print(f"old_reader_expanded={old_reader_expanded}")
+print(f"new_reader_old={new_reader_old}")
+print(f"new_reader_expanded={new_reader_expanded}")
+print(f"old_reader_contract={old_reader_contract}")
+print(f"contract_allowed={contract_allowed}")`}</WorkshopCode>
+        <p>The mixed-version checks pass during expansion, but the legacy reader fails against the contracted schema and the finance dashboard has not confirmed migration. Keep the old field until consumer evidence clears the contract gate. The fixture fixes the decimal-to-minor conversion; production code must use the contract's currency and rounding rules.</p>
         <p>Use small synthetic fixtures for pure business rules and representative integration tests for engine behavior. A staging clone can still expose sensitive production data and consume compute; apply its access policy deliberately. Testing only changed models is useful when dependency metadata and downstream coverage are trustworthy.</p>
         <h3>Practice: a green build still breaks finance</h3>
         <p>The renamed column passes all tests, but a dashboard queries the old name directly. Which missing test or process would have caught this? What proves a rollback repaired yesterday's published output?</p>
