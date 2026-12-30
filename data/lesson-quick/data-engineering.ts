@@ -290,25 +290,25 @@ SELECT first_name FROM customers WHERE customer_id = 7;`,
   },
 
   [`${E}/schemas-tables-keys`]: {
-    answer: 'A schema groups related tables, often one per layer (bronze, silver, gold). Each table has typed columns, a primary key that identifies each row, foreign keys that link tables, and indexes that speed up lookups.',
+    answer: 'A database schema can be a namespace for objects; a table schema describes columns, types and constraints. Tables may declare keys and indexes, but their presence, enforcement and effect depend on the engine and design.',
     points: [
-      'Use BIGINT for IDs; INTEGER overflows at about 2.1 billion.',
-      'Use DECIMAL for money, never FLOAT.',
-      'Store event times with a time zone (TIMESTAMPTZ).',
+      'Choose identifier types for the expected range, source contract and interoperability; a signed 32-bit INTEGER tops out at about 2.1 billion.',
+      'For exact monetary amounts, choose DECIMAL or integer minor units with suitable range, scale and rounding rules.',
+      'For PostgreSQL event instants, TIMESTAMPTZ represents an instant; preserve the original named zone separately if needed.',
     ],
     example: {
       label: 'Keys that tie two tables together',
       lang: 'sql',
       code: `SELECT o.order_id, o.customer_id, c.first_name
 FROM orders AS o
-JOIN customers AS c ON c.customer_id = o.customer_id   -- foreign key → primary key
+JOIN customers AS c ON c.customer_id = o.customer_id   -- matching columns; enforcement depends on schema
 LIMIT 4;`,
     },
     check: {
-      question: 'Why is FLOAT wrong for money?',
+      question: 'Why can FLOAT be unsuitable for exact monetary calculations?',
       options: ['It uses too much space', 'It cannot represent most decimal fractions exactly', 'It cannot be indexed', 'It is slow to sum'],
       answer: 1,
-      explanation: 'Binary floating point rounds values like 0.1, and the errors add up in totals. DECIMAL is exact.',
+      explanation: 'Binary floating point approximates many decimal fractions. Decimal arithmetic can represent appropriate finite decimal values exactly, but precision, scale, division and rounding rules still matter.',
     },
   },
 

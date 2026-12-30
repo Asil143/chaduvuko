@@ -543,8 +543,9 @@ BOOLEAN       TRUE / FALSE / NULL
 ARRAY         Column containing an array of a specific type
               Example: tags TEXT[], phone_numbers VARCHAR(20)[]
               Use: tags, labels, multi-value attributes
-              Caution: arrays break normalisation — usually a sign
-                       you need a separate table with a foreign key
+              Caution: separate rows may be more appropriate when elements
+                       need independent constraints, joins, or updates.
+                       An array can be appropriate for a bounded value domain.
 
 ENUM          User-defined type with a fixed set of values
               Example: CREATE TYPE order_status AS ENUM ('placed', 'delivered')
@@ -888,10 +889,10 @@ UNIQUE vs PRIMARY KEY:
 
         <TryThis>
           Pick a table in your warehouse whose DDL declares a foreign key or primary
-          key constraint. Run a query that would violate it if it were actually
-          enforced — an orphaned foreign key, or a duplicate on the "primary key"
-          column. If rows come back, that's the constraint trap in this Part, live
-          in your own data.
+          key constraint. With appropriate permission and workload limits, run a
+          read-only validation query for orphaned references or duplicate key values.
+          Returned violations reveal data inconsistent with the declaration; check
+          the product's enforcement rules and coordinate remediation with the owner.
         </TryThis>
       </section>
 
@@ -946,8 +947,8 @@ FIRST NORMAL FORM (1NF):
   Better but still has customer/restaurant duplication.
 
 SECOND NORMAL FORM (2NF):
-  Rule: every non-key column must depend on the ENTIRE primary key,
-        not just part of it. (Relevant for composite PKs)
+  Teaching rule: non-prime attributes must not depend on part of a
+        candidate key. (Relevant when candidate keys are composite.)
 
   In our order_items table with PK (order_id, item_name):
     customer_name depends only on order_id, not on item_name
@@ -955,8 +956,9 @@ SECOND NORMAL FORM (2NF):
 
         <SubSubTitle>Third normal form — the fully normalised, no-duplication design</SubSubTitle>
         <CodeBox label="Third normal form (3NF) — the target for OLTP">{`THIRD NORMAL FORM (3NF) — the target for OLTP:
-  Rule: every non-key column must depend DIRECTLY on the primary key,
-        not on another non-key column (no transitive dependencies)
+  Teaching shortcut: avoid non-key attributes depending on other
+        non-key attributes rather than a key. Formal 3NF considers all
+        candidate keys and has exceptions for prime attributes.
 
   FULLY NORMALISED DESIGN (3NF):
 
@@ -1230,8 +1232,8 @@ FROM landing.orders_raw;`}</CodeBox>
             <strong>Problem 1 — No primary key:</strong> The <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>id</code> column
             has no PRIMARY KEY constraint. Two rows can have the same id. Any CDC
             pipeline that receives an UPDATE for a specific order ID cannot reliably
-            identify which row to update if duplicates exist. Any JOIN on this table
-            produces fan-out if ids are duplicated.
+            identify which row to update if duplicates exist. A JOIN using the
+            duplicated id can produce fan-out when matching rows exist.
           </Para>
 
           <Para>

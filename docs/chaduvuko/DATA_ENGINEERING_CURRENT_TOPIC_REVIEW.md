@@ -347,6 +347,8 @@ Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the revised fixed-window explanation and quick answer; it did not
 execute the Redis script.
+The deployment succeeded and the revised counter explanation appeared on the
+official lesson page.
 
 ## Lesson 11: Data Warehouse vs Data Lake vs Lakehouse
 
@@ -372,11 +374,40 @@ provisioned. The 55-minute label is an unmeasured estimate.
 Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the revised constraints, shared-table caveat and official references.
+The deployment succeeded and the revised quick answer appeared on the official
+lesson page.
+
+## Lesson 12: Schemas, Tables, Keys and Indexes
+
+Source: [`schemas-tables-keys.tsx`](../../content/data-engineering/schemas-tables-keys.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| What a schema is | Substantive | Part 02 distinguishes database namespaces, table definitions and record schemas, using PostgreSQL examples. |
+| Primary & foreign keys | Substantive | Part 04 explains primary, natural, surrogate, composite and foreign keys, including enforcement differences; the SQLite workshop tests tenant-scoped keys. |
+| Indexes explained | Substantive | The overview connects indexes to the detailed B-tree and query-plan teaching in lesson 09; index behavior varies by engine and workload. |
+| Constraints | Substantive | Part 05 covers common constraints, nullable checks, deferrable enforcement and warehouse limitations; the optional PostgreSQL lab illustrates NULL behavior. |
+| Schema design patterns | Substantive | Parts 06–07 cover normalization, audit fields, soft deletion and schema versioning; the workshop addresses grain and safe replay. |
+
+Review: qualified normalization summaries to acknowledge candidate keys and
+prime attributes, removed the blanket claim that arrays require a separate
+table and clarified that duplicate keys cause fan-out for matching joins.
+Corrected the warehouse exercise to describe a read-only validation query.
+The quick answer no longer assumes all tables have keys, FKs or indexes, or
+that a decimal representation needs no rounding policy.
+
+All four PostgreSQL, Snowflake and BigQuery reference links returned HTTP 200.
+The executable workshop uses SQLite; the optional PostgreSQL lab and warehouse
+constraints were not exercised in this review. The 50-minute label is an
+unmeasured estimate.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the revised normalization, validation-query and quick-answer text.
 
 ## Next
 
-Validate deployment of lesson 11, then review lesson 12
-(`schemas-tables-keys`) and continue sequentially.
-After these reviews, 45 lessons and 307 tags remain without a disposition in
-this ledger. External service integrations and advertised reading times remain
-unverified.
+Validate and deploy lesson 12, then review lesson 13 (`acid-transactions`) and
+continue sequentially. After these reviews, 44 lessons and 302 tags remain
+without a disposition in this ledger. External service integrations and
+advertised reading times remain unverified.
