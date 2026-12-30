@@ -189,11 +189,43 @@ not evidence of current offers. Study durations are unmeasured illustrations.
 Validation: the duration conversion fixture was checked locally; `npm run
 validate:de`, `npm run lint`, and `npm run build` passed, with three existing
 unrelated lint warnings. The local production-build preview showed the revised
-exercise, quick answer and AWS reference. External ML systems were not run.
+exercise, quick answer and AWS reference. The deployment succeeded and the
+revised lesson text was visible on the official site. External ML systems were
+not run.
+
+## Lesson 06: Researching the US Data Engineering Job Market
+
+Source: [`de-usa-job-market.tsx`](../../content/data-engineering/de-usa-job-market.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Compensation research | Substantive | Part 02 separates base, bonus, equity and missing data; Part 08 practices comparing written offer terms without treating a small sample as a benchmark. |
+| Employer vacancy research | Substantive | Part 03 provides a dated employer-posting evidence log and checks for role, location, status and ownership; named employers are research leads, not verified openings. |
+| Posting-sample design | Substantive | Parts 03–04 and the workshop define collection scope, unique postings, dates, source links, coding and missing fields. |
+| Skill-demand measurement | Substantive | Part 04 distinguishes required, preferred and not-mentioned skills and calculates a fictional sample proportion without generalizing it to the market. |
+| Breaking in from non-CS | Substantive | Parts 05–06 and 09 cover alternative learning routes, honest portfolio evidence, job requirements and a clearly fictional transition. No outcome is guaranteed. |
+
+Review: added a worked sample and offline SQL exercise for denominators and
+missing salary disclosures, with a SQLite check of the expected result.
+Aligned the course-card estimate with the lesson's 75-minute label; neither
+estimate is based on measured learner durations. The December 26 DoorDash
+posting observation is retained with its source and date, but a direct
+December 30 check returned HTTP 403; current availability and terms could not
+be verified and it is not represented as a live opening. The BLS link also
+returned 403 to the reviewing client; other checked external references
+returned HTTP 200. No current market survey, live employer interview or
+external integration was conducted. Unsourced historical figures remain
+explicitly labeled as illustrative rather than current market evidence.
+
+Validation: the offline posting fixture produced the documented `4, 1, 2`
+result in SQLite. `npm run validate:de`, `npm run lint`, and `npm run build`
+passed, with three existing unrelated lint warnings. Local production preview
+showed the revised lesson and aligned course-card estimate. No PostgreSQL
+execution was performed.
 
 ## Next
 
-Validate and deploy the lesson 05 corrections, then review lesson 06
-(`de-usa-job-market`) and continue sequentially. After these reviews, 51 lessons
-and 337 tags remain without a disposition in this ledger. External service
+Validate and deploy the lesson 06 corrections, then review lesson 07
+(`data-types-structured`) and continue sequentially. After these reviews, 50 lessons
+and 332 tags remain without a disposition in this ledger. External service
 integrations and advertised reading times remain unverified.

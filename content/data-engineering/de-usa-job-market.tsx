@@ -322,7 +322,9 @@ recurring base pay. Tax and equity questions may need qualified advice.`}</CodeB
           It disclosed a US national base-pay range of $143,800–$211,500 and equity grant
           opportunities. The posting states that base pay is localized by work location.
           This is one advertised role, not an accepted offer or a market benchmark; the posting
-          and its terms may change or disappear.
+          and its terms may change or disappear. A direct link check on December 30, 2026
+          returned HTTP 403, so the posting's current status and accessibility could not be
+          confirmed from that client. Do not treat this observation as a current opening.
         </Para>
         <CodeBox label="Reading the observed DoorDash posting">{`Responsibilities in this posting:
   design data models and lake / warehouse pipelines;
@@ -469,6 +471,21 @@ Count postings—not individual repeated keywords—as the denominator.`}</CodeB
           label each skill as required or preferred, and report how many postings you reviewed.
           Do not generalize the result to the whole market.
         </TryThis>
+        <SubTitle>Calculate a sample result without turning missing information into a claim</SubTitle>
+        <Para>
+          Suppose a fictional sample contains ten unique postings and nine explicitly list SQL
+          as required. The sample result is 9 out of 10, or 90% of these postings—not 90% of
+          all jobs. If another skill is listed as preferred in two postings and not mentioned
+          in eight, record those eight as not mentioned; the posting cannot tell you whether
+          the employer would value the skill in practice. Preserve the source text and your
+          coding rule so another reader can reproduce or challenge the classification.
+        </Para>
+        <Para>
+          If only four of the ten postings disclose a comparable annual base-pay range, report
+          four disclosed and six missing. A summary of those four describes disclosed ranges
+          in this small selected sample, not the pay of all applicants or accepted offers.
+          Separate hourly rates, currencies, location bands and bonus or equity before comparing.
+        </Para>
 
         <SubTitle>Detailed skill map: foundations and production practice</SubTitle>
         <Para>
@@ -1090,6 +1107,22 @@ employment_type | required_skills | preferred_skills
 salary_currency | base_min | base_max | bonus | equity
 remote_policy | work_authorization_notes | missing_fields`}</WorkshopCode>
         <p>Keep required and preferred skills separate. Preserve missing compensation as missing instead of inventing a value. An advertised salary band, an accepted offer and a self-reported total-compensation record measure different things. Do not pool them into one “national median.” Broad occupational statistics are context, not a direct salary estimate for every role named Data Engineer.</p>
+        <h3>Try it offline: count missing disclosures</h3>
+        <p>Run this fictional fixture in SQLite or PostgreSQL. It contains four unique postings,
+          one explicitly requiring SQL, one preferring it and two not mentioning it. Only two
+          provide both ends of a base-pay range. These are sample counts, not market statistics.</p>
+        <WorkshopCode>{`WITH postings(id, sql_status, base_min, base_max) AS (
+  VALUES (1, 'required', 90000, 120000),
+         (2, 'preferred', NULL, NULL),
+         (3, 'not mentioned', 95000, 125000),
+         (4, 'not mentioned', NULL, NULL)
+)
+SELECT COUNT(*) AS postings,
+       SUM(CASE WHEN sql_status = 'required' THEN 1 ELSE 0 END) AS sql_required,
+       SUM(CASE WHEN base_min IS NOT NULL AND base_max IS NOT NULL
+                THEN 1 ELSE 0 END) AS complete_ranges
+FROM postings;
+-- Expected: postings 4, sql_required 1, complete_ranges 2`}</WorkshopCode>
         <h3>Practice: turn evidence into a learning plan</h3>
         <p>If SQL appears in 9 of your 10 postings, orchestration in 6 and a particular warehouse in 3, propose a four-week study plan. State what the sample cannot tell you about the whole US market.</p>
         <WorkshopAnswer>
