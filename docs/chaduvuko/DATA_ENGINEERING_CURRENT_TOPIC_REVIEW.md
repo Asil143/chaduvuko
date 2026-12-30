@@ -621,7 +621,8 @@ was tested with an offline mock for the exact limit, over-limit, empty input and
 invalid limit. The lesson's four external references and the S3 listing API
 reference returned HTTP 200. No Spark, PyArrow, S3, Athena, Delta, Terraform or
 other provider integration was exercised; the 65-minute label is an unmeasured
-estimate. Production deployment verification is pending.
+estimate. Vercel reported deployment successful and the official lesson page
+showed the revised ID guidance, inventory fixture and schema exercise.
 
 ## Next
 
