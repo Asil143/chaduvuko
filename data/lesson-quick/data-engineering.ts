@@ -480,10 +480,10 @@ print("total", len(collected))`,
   },
 
   [`${E}/files-at-scale`]: {
-    answer: 'At scale, file layout decides speed and cost: name files with source, entity, ISO date and run ID; partition directories Hive-style (date=2024-03-15/) so engines skip irrelevant data; compress with a splittable codec; and avoid thousands of tiny files.',
+    answer: 'File layout affects speed and cost. Traceable names, partitioning and compaction can help when they fit the workload; pruning, parallel reads and compression depend on the format, engine and configuration.',
     points: [
-      'Partition by low-cardinality columns such as date, never by customer_id.',
-      'Small files slow every query; compact them.',
+      'Choose partition keys using query filters, cardinality and bytes per partition; measure catalog and listing overhead.',
+      'Many small files can increase overhead. Test table-aware compaction and preserve active snapshots.',
       'ISO dates in names sort chronologically.',
     ],
     example: {
@@ -493,14 +493,14 @@ print("total", len(collected))`,
   date=2024-03-14/orders_20240314_run-8f2c.parquet
   date=2024-03-15/orders_20240315_run-91ab.parquet
 
-WHERE date = '2024-03-15'  →  reads one directory, skips the rest`,
+WHERE date = '2024-03-15'  →  may prune other partitions if the engine recognizes the filter`,
       static: true,
     },
     check: {
-      question: 'Why not partition a table by customer_id?',
-      options: ['It is not allowed', 'Millions of customers create millions of tiny directories', 'It breaks compression', 'Queries cannot filter on it'],
+      question: 'What risk can a high-cardinality customer_id partition key create?',
+      options: ['It is not allowed', 'Many small partitions and increased metadata overhead', 'It always breaks compression', 'Queries cannot filter on it'],
       answer: 1,
-      explanation: 'High-cardinality partitions explode into tiny files and directories, which makes every operation slow.',
+      explanation: 'A high-cardinality key can create many small partitions and increase metadata overhead. Measure the data distribution and workload rather than treating it as universally prohibited.',
     },
   },
 

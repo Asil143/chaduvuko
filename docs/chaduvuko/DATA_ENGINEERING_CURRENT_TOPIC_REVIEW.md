@@ -589,11 +589,42 @@ rate and quick-answer guidance. The three official reference links returned
 HTTP 200. No live API, OAuth provider, PostgreSQL, distributed
 limiter or webhook integration was exercised; the 75-minute label is an
 unmeasured estimate. The local checkpoint is not a verified capability of the
-assembled example or a distributed integration. Production deployment remains
-to be verified.
+assembled example or a distributed integration. Vercel reported deployment
+successful and the updated checkpoint practice appeared on the official page.
+
+## Lesson 19: Working with Files at Scale
+
+Source: [`files-at-scale.tsx`](../../content/data-engineering/files-at-scale.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Hive-style partitioning | Substantive | Part 03 covers directory layouts, query predicates, workload-led key choice and pruning; plans and catalog behavior depend on the engine. |
+| Compression tradeoffs | Substantive | Part 04 compares codecs, container-level splitting, compatibility and benchmarks; ratios and timings are illustrative. |
+| Small file problem | Substantive | Part 05 and the workshop estimate object growth and explain safe staged or table-aware compaction. |
+| File size optimisation | Substantive | Parts 05–06 cover sizing estimates, metadata, row groups and workload-based calibration; sizes are not guarantees. |
+| Schema evolution | Substantive | The schema evolution section covers additive changes, reader compatibility, Delta-specific merge and expand-and-contract; the workshop includes a review exercise. |
+
+Review: fixed a reproduced nullable-integer conversion that silently rounded
+large IDs, using exact string-to-int64 parsing and range validation. Replaced
+unsafe coercion advice, qualified codec splitting and partition-pruning claims,
+corrected the hypothetical scenario's inconsistent average file size and
+partition arithmetic, and bounded the inventory example with an offline
+fixture and an explicit incomplete-inventory failure. The quick answer now
+reflects workload and engine dependencies.
+
+Validation: `npm run validate:de`, `npm run lint` and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the ID guidance, offline inventory fixture, schema exercise and quick
+answer. The actual conversion snippet was tested locally with
+large and nullable IDs, integer bounds and invalid input; the inventory helper
+was tested with an offline mock for the exact limit, over-limit, empty input and
+invalid limit. The lesson's four external references and the S3 listing API
+reference returned HTTP 200. No Spark, PyArrow, S3, Athena, Delta, Terraform or
+other provider integration was exercised; the 65-minute label is an unmeasured
+estimate. Production deployment verification is pending.
 
 ## Next
 
-Review lesson 19 and continue sequentially. After these reviews, 38 lessons and 267
+Review lesson 20 and continue sequentially. After these reviews, 37 lessons and 262
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

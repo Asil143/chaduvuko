@@ -503,11 +503,11 @@ df.write.mode('errorifexists').partitionBy('date').parquet('s3://freshcart-lake/
           ]}
           keys={['codec', 'ratio', 'compress', 'decompress', 'splittable', 'best']}
           rows={[
-            { codec: 'SNAPPY', ratio: '2–3× (moderate)', compress: 'Very fast', decompress: 'Very fast', splittable: 'Yes (Parquet/Avro blocks)', best: 'Default for data lake Parquet — best balance of speed and ratio' },
+            { codec: 'SNAPPY', ratio: '2–3× (illustrative)', compress: 'Often fast', decompress: 'Often fast', splittable: 'Format and reader dependent', best: 'Common Parquet option; benchmark against alternatives' },
             { codec: 'GZIP / DEFLATE', ratio: '4–6× (good)', compress: 'Slow', decompress: 'Moderate', splittable: 'No (as raw .gz file)', best: 'Archival storage, landing zone CSVs, when size matters more than speed' },
             { codec: 'ZSTD', ratio: 'Data dependent', compress: 'Tunable', decompress: 'Fast', splittable: 'Format dependent', best: 'Evaluate against Snappy for your data and readers' },
-            { codec: 'LZ4', ratio: '1.5–2× (low)', compress: 'Extremely fast', decompress: 'Extremely fast', splittable: 'Yes', best: 'Real-time streaming, Kafka messages — CPU cost matters more than ratio' },
-            { codec: 'BROTLI', ratio: '5–7× (excellent)', compress: 'Very slow', decompress: 'Moderate', splittable: 'Yes', best: 'Cold archival storage, rarely read files' },
+            { codec: 'LZ4', ratio: '1.5–2× (illustrative)', compress: 'Often fast', decompress: 'Often fast', splittable: 'Format and reader dependent', best: 'Evaluate for latency-sensitive workloads and reader support' },
+            { codec: 'BROTLI', ratio: '5–7× (illustrative)', compress: 'Level dependent', decompress: 'Workload dependent', splittable: 'Format and reader dependent', best: 'Evaluate for archival workloads and reader support' },
             { codec: 'UNCOMPRESSED', ratio: '1× (none)', compress: 'N/A', decompress: 'N/A', splittable: 'Format dependent', best: 'Useful when CPU or compatibility outweighs storage cost' },
           ]}
         />
@@ -518,9 +518,9 @@ df.write.mode('errorifexists').partitionBy('date').parquet('s3://freshcart-lake/
 
         <Para>
           A splittable format allows multiple Spark executors to read different
-          parts of the same file in parallel. A non-splittable format forces a single
-          executor to read the entire file before splitting the data — a bottleneck
-          that eliminates the parallelism that makes Spark fast.
+          parts of the same file in parallel. A non-splittable input file may
+          require one task to read that file; other files and downstream stages
+          can still run in parallel. Codec, container and reader all matter.
         </Para>
 
         <CodeBox label="The same 500 MB file, two codecs, two very different read times">{`# SPLITTABLE: Parquet with Snappy, ZSTD, or LZ4
@@ -547,7 +547,7 @@ s3://freshcart-lake/landing/orders_20260317.csv.gz`}</CodeBox>
         <SubSubTitle>Codec selection by use case</SubSubTitle>
 
         <CodeBox label="Codec decision guide — practical recommendations">{`# DATA LAKE — Parquet files (Bronze, Silver, Gold)
-pq.write_table(table, path, compression='zstd')     # best all-rounder for 2026
+pq.write_table(table, path, compression='zstd')     # benchmark with your readers
 pq.write_table(table, path, compression='snappy')   # safe default, widely supported
 
 # Per-column compression (Parquet supports different codecs per column):
@@ -557,16 +557,16 @@ pq.write_table(table, path, compression={
     'image_url':  'gzip',    # URL strings — ratio more important than speed
 })
 
-# KAFKA / STREAMING — LZ4 for lowest latency and minimal CPU overhead
+# KAFKA / STREAMING — evaluate LZ4 alongside the other supported codecs
 # producer config: compression.type=lz4
 
 # LANDING ZONE — accept whatever the vendor sends as-is, convert at Bronze
 # ARCHIVAL (data > 2 years old) — GZIP for CSV, ZSTD level 19 for Parquet
 
 # ZSTD compression level tuning:
-pq.write_table(table, path, compression='zstd', compression_level=1)  # fastest (default)
+pq.write_table(table, path, compression='zstd', compression_level=1)  # lower-level example
 # compression_level=9  → high ratio, slower — for archival
-# compression_level=19 → max ratio, very slow — cold storage only`}</CodeBox>
+# compression_level=19 → higher-level example; benchmark cost and compatibility`}</CodeBox>
       </section>
 
       <Divider />
@@ -705,7 +705,7 @@ delta_table.optimize().where("date = '2026-03-17'").executeCompaction()
 #   Spark task scheduling: ~100ms
 #   For a 1 KB file:   overhead (115ms) >> actual read time (<1ms)
 #   For a 512 MB file: overhead (115ms) << actual read time (~500ms)
-#   Metadata catalog also grows large — one entry per file
+#   File metadata and listing work can grow; catalog granularity varies
 
 # TOO LARGE (> 2 GB): single-executor bottleneck
 #   Spark cannot split a single file across tasks by bytes, only by row group
@@ -840,6 +840,17 @@ def read_csv_chunked(filepath: str, chunk_size: int = 200_000) -> Iterator[pd.Da
 
         <CodeBox label="csv_to_parquet.py — cast_chunk()">{`from datetime import date
 from decimal import Decimal, InvalidOperation
+import re
+
+def parse_int64(value):
+    if pd.isna(value):
+        return None
+    if not isinstance(value, str) or not re.fullmatch(r'[+-]?[0-9]+', value):
+        raise ValueError('ID must be a whole-number string')
+    number = int(value)
+    if not -(2**63) <= number < 2**63:
+        raise ValueError('ID is outside the int64 range')
+    return number
 
 def parse_amount(value):
     if pd.isna(value):
@@ -857,7 +868,7 @@ def cast_chunk(chunk: pd.DataFrame, source_date: date) -> pd.DataFrame:
     df = chunk.copy()
 
     for col in ['order_id', 'customer_id']:
-        df[col] = pd.to_numeric(df[col], errors='raise').astype('Int64')
+        df[col] = pd.array([parse_int64(value) for value in df[col]], dtype='Int64')
 
     df['amount'] = df['amount'].map(parse_amount)
     df['created_at'] = pd.to_datetime(df['created_at'], utc=True, errors='raise')
@@ -877,6 +888,8 @@ def cast_chunk(chunk: pd.DataFrame, source_date: date) -> pd.DataFrame:
           timestamps as UTC. Confirm both assumptions with the source. It fails
           a bad chunk instead of silently dropping rows; production quarantine
           needs durable rejected-record storage and explicit incomplete-run reporting.
+          IDs are parsed directly from strings into bounded integers: converting
+          nullable large IDs through floating point can silently change their values.
         </Para>
 
         <SubSubTitle>Assembling the conversion pipeline</SubSubTitle>
@@ -1125,43 +1138,66 @@ VACUUM silver.orders RETAIN 168 HOURS DRY RUN;
 
         <SubSubTitle>Auditing what you actually have</SubSubTitle>
 
-        <CodeBox label="File inventory — auditing a data lake's health">{`import boto3
-from collections import defaultdict
-
-def audit_s3_prefix(bucket: str, prefix: str) -> dict:
-    """Count files, total size, and flag small-file-problem symptoms."""
-    s3 = boto3.client('s3')
+        <CodeBox label="File inventory — auditing a data lake's health">{`def audit_s3_prefix(s3, bucket: str, prefix: str, max_objects: int = 10_000) -> dict:
+    """Audit a bounded listing; fail instead of reporting a partial inventory."""
+    if max_objects < 1:
+        raise ValueError('max_objects must be positive')
     paginator = s3.get_paginator('list_objects_v2')
-    sizes, partition_files = [], defaultdict(list)
+    count = total_mb = small_files = 0
+    partitions = set()
 
-    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix, PaginationConfig={'PageSize': 1000}):
         for obj in page.get('Contents', []):
+            if count >= max_objects:
+                raise RuntimeError('object limit exceeded; inventory is incomplete')
             size_mb = obj['Size'] / (1024 * 1024)
-            sizes.append(size_mb)
-            partition = '/'.join(obj['Key'].split('/')[:-1])
-            partition_files[partition].append(size_mb)
+            count += 1
+            total_mb += size_mb
+            small_files += size_mb < 10
+            partitions.add('/'.join(obj['Key'].split('/')[:-1]))
 
-    if not sizes:
-        return {'error': 'No files found'}
+    if not count:
+        raise ValueError('No objects found for the specified prefix')
 
-    small_files = sum(1 for s in sizes if s < 10)
     report = {
-        'total_files': len(sizes), 'total_gb': round(sum(sizes) / 1024, 2),
-        'avg_mb': round(sum(sizes) / len(sizes), 1),
-        'small_files': small_files, 'small_pct': round(small_files / len(sizes) * 100, 1),
-        'partitions': len(partition_files),
+        'total_files': count, 'total_gb': round(total_mb / 1024, 2),
+        'avg_mb': round(total_mb / count, 1),
+        'small_files': small_files, 'small_pct': round(small_files / count * 100, 1),
+        'partitions': len(partitions),
     }
-    if small_files / len(sizes) > 0.5:
-        report['warning'] = 'More than 50% of files are < 10 MB — compaction needed'
+    if small_files / count > 0.5:
+        report['warning'] = 'More than 50% of objects are < 10 MiB — investigate'
     return report`}</CodeBox>
 
-        <Output>{`{
-  'total_files': 48234, 'total_gb': 142.7, 'avg_mb': 3.0,
-  'small_files': 45891, 'small_pct': 95.1, 'partitions': 1095,
-  'warning': 'More than 50% of files are < 10 MB — compaction needed'
-}
-# avg_mb of 3.0 against a 128-512 MB target, with 95% of files under 10 MB,
-# is exactly the small file problem from Part 05 — this audit is what catches it`}</Output>
+        <Para>
+          Pass an explicitly configured S3 client only when authorized; use an
+          offline mock for practice. The cap bounds processed objects and retained
+          partition keys, and an excess fails instead of producing a misleading
+          complete report. A page may contain up to 1,000 objects, and even a
+          bounded listing can incur charges. Use an existing S3 Inventory report
+          for larger audits. Object keys and directory markers are not necessarily
+          data files; filter using your dataset contract before interpreting counts.
+        </Para>
+        <CodeBox label="Offline inventory fixture — no network access">{`class FixtureS3:
+    def get_paginator(self, operation):
+        assert operation == 'list_objects_v2'
+        return self
+
+    def paginate(self, **kwargs):
+        yield {'Contents': [
+            {'Key': 'date=2026-03-17/a.parquet', 'Size': 2 * 2**20},
+            {'Key': 'date=2026-03-17/b.parquet', 'Size': 20 * 2**20},
+        ]}
+
+print(audit_s3_prefix(FixtureS3(), 'fixture', 'date=', max_objects=2))
+# Try max_objects=1: the audit fails rather than reporting a partial result.`}</CodeBox>
+        <Output>{`Fixture: 2 files, 22 MiB total, 50.0% under 10 MiB, 1 partition.
+
+Illustrative inventory report (not a live listing):
+48,234 data files, approximately 142.7 GiB total, average ~3.0 MiB.
+45,891 files are under 10 MiB (~95.1%) across 1,095 partitions.
+Investigate the query plan, file distribution and compaction trade-offs.
+# The bounded helper's default limit would reject this larger inventory.`}</Output>
       </section>
 
       <Divider />
@@ -1182,7 +1218,7 @@ def audit_s3_prefix(bucket: str, prefix: str) -> dict:
           },
           {
             wrong: '"The small file problem only matters at truly massive scale — millions of files"',
-            right: 'Part 05 shows the overhead per file (S3 LIST cost, ~100ms Spark task scheduling, a separate footer read) is roughly constant regardless of total data volume, so a partition with only a few hundred tiny files already pays a real, measurable tax — long before the count reaches the six or seven figures usually associated with "the small file problem."',
+            right: 'Even hundreds of small files can add listing, opening, metadata and scheduling overhead. Actual costs vary with caching, task grouping, workload and engine, so measure before and after a coordinated compaction.',
           },
           {
             wrong: '"Compression and splittability are the same property"',
@@ -1242,20 +1278,18 @@ def audit_s3_prefix(bucket: str, prefix: str) -> dict:
           <CodeBox label="Diagnosis — checking the execution details and the catalog">{`# Step 1: Athena console → query execution detail
 # Data scanned: 4.2 TB across repeated table scans ← investigate the plan
 
-# Step 2: check partition count in the catalog
-$ aws glue get-partitions --database-name freshcart_silver --table-name events \\
-    --query 'Partitions | length(@)'
-# 156,420 partitions — expected ~1,095 for 3 years of daily data
+# Step 2: inspect an already generated, access-controlled catalog inventory.
+# Hypothetical inventory reports 156,420 partitions; daily-only layout ~1,095.
 
 # Step 3: find the culprit partition key
 $ aws glue get-partitions --database-name freshcart_silver --table-name events \\
-    --query 'Partitions[0:5].StorageDescriptor.Location'
+    --max-items 5 --query 'Partitions[].StorageDescriptor.Location'
 # s3://freshcart-lake/silver/events/date=2026-03-17/hour=20/minute=14/
 # s3://freshcart-lake/silver/events/date=2026-03-17/hour=20/minute=15/
 # → the pipeline was accidentally partitioning by MINUTE
 
-$ aws s3 ls s3://freshcart-lake/silver/events/ --recursive | awk '{print $4}' | wc -l
-# 4,847,293 files — roughly 100 KB on average (illustrative)`}</CodeBox>
+# A separately generated inventory reports ~4.8M files, ~100 KB average.
+# The bounded sample above is not a full count and may return a continuation token.`}</CodeBox>
 
           <CodeBox label="Fix — rewrite with date-only partitioning">{`from pyspark.sql import SparkSession
 spark = SparkSession.builder.getOrCreate()
@@ -1270,7 +1304,7 @@ spark.sql('MSCK REPAIR TABLE freshcart_silver.events_v2')`}</CodeBox>
           <Output>{`Before → After
 Partitions:      156,420  →  1,095
 Files:            ~4.8M   →  ~3,285
-Avg file size:    ~1 KB   →  ~130 MB
+Avg file size:    ~100 KB →  ~130 MB
 Query time:      18 min   →  94 sec   (11× improvement)
 Data scanned:     4.2 TB  →  412 GB   (10× reduction)`}</Output>
 
@@ -1311,7 +1345,7 @@ Target file sizes such as 128 MB to 1 GB are starting points, not universal limi
 
 The first problem is that each directory would contain almost no data. If you have 100 million orders across 10 million customers, each customer directory would average 10 rows — one tiny file per customer. The small file problem at its most extreme: 10 million files, each a few kilobytes.
 
-The second problem is metadata overhead. Listing 10 million S3 directories requires 10,000 API calls (S3 paginates at 1,000 objects per call). The Glue catalog would have 10 million partition entries. Query planning, which must read the catalog to determine which partitions to prune, takes minutes instead of milliseconds.
+The second problem is metadata overhead. S3 lists objects and common prefixes in pages of up to 1,000 results, so a large inventory can require many requests; the exact count depends on the listing pattern. A catalog that registers every distinct partition may also become large. Query-planning costs depend on catalog configuration and pruning; measure them.
 
 The third question is whether queries actually filter by customer_id. A customer lookup might benefit from pruning, while broad city or date reports might not. Measure actual filters, size per partition and catalog behavior; high cardinality is a warning, not an absolute prohibition.
 
@@ -1337,7 +1371,7 @@ Partition pruning is the query engine's ability to skip entire directories that 
 
 For a three-year historical table with daily partitioning, a query for a single day can select 1 of 1,095 partitions; 30 days can select 30. Those fractions describe partitions, not necessarily bytes. Other pruning techniques can also reduce reads without directory partitioning.
 
-The performance benefit is multiplicative. A query for last month's data on a table partitioned by date and store_id reads only the 30 × 10 = 300 relevant directories out of 10,950 total, reading about 2.7% of the data. Without partitioning, the same query reads everything.
+For example, with 365 days and 30 stores there can be 10,950 date/store combinations. A filter selecting 30 days and 10 stores can select 300 of those combinations, about 2.7% of partitions. That is not necessarily 2.7% of bytes: partitions can differ in size, and other statistics can reduce reads even without directory partitioning.
 
 Partition pruning depends on the engine recognizing a suitable partition predicate. A non-partition filter may not prune directories, but file or row-group statistics and other optimizations can still reduce reads. Validate actual pruning in the plan.`,
           },
@@ -1349,9 +1383,9 @@ First, check partition pruning is working. Run EXPLAIN on a query that should be
 
 Second, count the files per partition. Run du -sh on each partition directory or use S3 inventory. If partitions have thousands of tiny files (average size under 10 MB), the small file problem is the bottleneck. Fix with Delta OPTIMIZE or a Spark compaction job.
 
-Third, check if files are in the right format. If the analytical layer stores CSV or JSON instead of Parquet, the performance gap is typically 10–100×. Check with aws s3 ls --recursive | grep -v parquet | head -20. If CSV or JSON files are present in Silver or Gold, that is the most impactful fix.
+Third, check formats using a bounded sample or an existing inventory. Columnar formats may reduce bytes read for suitable analytical queries, but improvements vary with workload and engine; benchmark before migration.
 
-Fourth, verify the compression codec. Uncompressed files waste storage and slow reads. GZIP CSV files are not splittable — Spark cannot parallelize reading them. Parquet with Snappy or ZSTD is the correct choice.
+Fourth, compare codecs, reader support, storage cost and CPU. One raw GZIP CSV is generally unsplittable, but other files or downstream work may run in parallel. Benchmark compressed and uncompressed Parquet with the target reader.
 
 Fifth, check for missing or stale statistics. Query optimisers use column statistics to plan execution. Run ANALYZE TABLE or the equivalent for your warehouse/engine to update statistics. Stale statistics cause the optimiser to choose wrong join strategies and ignore existing indexes or clustering.`,
           },
@@ -1425,7 +1459,7 @@ Fifth, check for missing or stale statistics. Query optimisers use column statis
           {
             error: `pyarrow.lib.ArrowInvalid: Could not convert 'N/A' with type str: tried to convert to int64 — when writing a DataFrame to Parquet with an explicit schema`,
             cause: 'The DataFrame contains the string "N/A" in a column that the explicit Parquet schema defines as int64. PyArrow\'s type conversion cannot convert the string "N/A" to an integer. This happens when the CSV reading step did not correctly identify "N/A" as a null value, leaving it as a string in a numeric column.',
-            fix: 'Add "N/A" to the na_values list when reading the CSV: pd.read_csv(file, na_values=["", "NULL", "N/A", "n/a", "NA", "-"]). After reading, validate that numeric columns contain only numeric values before casting: df[col] = pd.to_numeric(df[col], errors="coerce") converts non-numeric values to NaN. Then when writing to Parquet, NaN values map to null in the Parquet schema, which is valid for nullable int64 columns.',
+            fix: 'Define null markers in the source contract before reading. Reject or explicitly quarantine invalid values instead of silently coercing them to null. For integer IDs, use the exact string-to-int64 parser in Part 07; nullable values must not force a lossy floating-point conversion. Check nullability before writing.',
           },
           {
             error: `Spark job reads 50,000 tasks for a 10 GB Parquet table — job takes 90 minutes instead of expected 5 minutes`,
@@ -1492,6 +1526,11 @@ print(f"avg_uncompressed_MiB_per_file={daily_bytes / files / 2**20:.2f}")`}</Wor
           <p>The reader's snapshot may still reference those files. Use the table format's maintenance operations and retention rules, accounting for the longest active reads, replay and recovery needs. Do not manually remove files referenced by a valid table snapshot. Reconcile row counts and keyed contents before and after compaction; fewer files alone does not establish correctness.</p>
           <p>Assessment: show an actual query plan proving partition or row-group pruning, and compare scanned bytes and listing overhead before accepting a new layout.</p>
         </WorkshopAnswer>
+        <h3>Practice: review a schema change</h3>
+        <p>A producer adds a nullable delivery fee while an older reader expects the original columns. Identify what to test before writing the new field and how to recover if that reader fails.</p>
+        <WorkshopAnswer>
+          <p>Check the producer contract, the table format and each reader's handling of added or absent fields. Test old and new readers with historical and new files, compare row counts and null rates, and stage the change with a documented rollback and recovery window. Do not assume every format or reader treats an additive change as compatible.</p>
+        </WorkshopAnswer>
         <p>References: <a href="https://parquet.apache.org/docs/file-format/">Parquet file layout</a>, <a href="https://arrow.apache.org/docs/python/generated/pyarrow.parquet.write_table.html">PyArrow writer options</a>, <a href="https://docs.delta.io/delta-utility/">Delta table maintenance</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html">S3 lifecycle rules</a> and <a href="/learn/data-engineering/lakehouse-architecture">table snapshot maintenance</a>.</p>
       </DEWorkshop>
 
@@ -1537,7 +1576,7 @@ df.write.format("delta") \\
         'Use table-aware compaction or write a separate staging dataset, validate and coordinate publication. Never overwrite a source path while reading it; preserve snapshots through the recovery window.',
         'Bloom filters can help compatible readers skip row groups for point lookups; verify writer options and reader support before relying on them.',
         'Review lifecycle rules and VACUUM against active readers, recovery, storage class and retention requirements. One S3 bucket lifecycle configuration can contain multiple rules.',
-        'When an Athena or Spark query is suddenly slow: check data scanned (should match partition size), count files per partition (thousands of tiny files = small file problem), verify format is Parquet not CSV/JSON, confirm partition pruning is firing (no functions on partition columns in WHERE), and check if MSCK REPAIR TABLE needs to be run to register new partitions.',
+        'For a slow query, inspect the plan, scanned bytes, bounded inventory, file layout, format and statistics. Verify pruning and catalog registration using the platform documentation; measure rather than assuming a single cause or fixed performance gain.',
       ]} />
 
 
