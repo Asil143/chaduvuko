@@ -220,12 +220,44 @@ explicitly labeled as illustrative rather than current market evidence.
 Validation: the offline posting fixture produced the documented `4, 1, 2`
 result in SQLite. `npm run validate:de`, `npm run lint`, and `npm run build`
 passed, with three existing unrelated lint warnings. Local production preview
-showed the revised lesson and aligned course-card estimate. No PostgreSQL
-execution was performed.
+showed the revised lesson and aligned course-card estimate. The deployment
+succeeded and the updated lesson was visible on the official site. No
+PostgreSQL execution was performed.
+
+## Lesson 07: Structured, Semi-Structured and Unstructured Data
+
+Source: [`data-types-structured.tsx`](../../content/data-engineering/data-types-structured.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Structured (tables) | Substantive | Part 02 compares schema-enforced tables and CSV, including type and row validation; classifications describe modeling rather than exclusive storage technologies. |
+| Semi-structured (JSON/XML) | Substantive | Part 03 covers nested JSON, optional values and XML; interview Q2 and the workshop address missing, null and invalid nested fields. |
+| Unstructured (images/text) | Substantive | Part 04 covers images, audio, text and documents, metadata and processing trade-offs; the interview includes a review-processing design. |
+| Storage implications | Substantive | Part 06 compares storage and query decisions; the workshop addresses grain, array expansion and revenue fan-out. Platform support and performance vary. |
+
+Review: distinguished an explicitly nullable field from an unexpected type,
+and absence of a promo field from an established business meaning. Corrected
+the OCR mistake to require quality evaluation rather than treating a confidence
+score as proof, and made schema monitoring proportional to source and risk.
+Added data-minimization, approval, retention and access considerations before
+sending customer reviews to an external model, and distinguished score
+correlation from evaluation against representative labels. The quick quiz now
+recognizes that classification and schema enforcement can overlap.
+
+All eight official reference URLs returned HTTP 200 on review. The linked
+DoorDash case study returned HTTP 403 to this client; its contents and current
+availability were not independently verified in this review. The company
+scenarios are illustrative, not verified internal architectures. The model
+pipeline is a design, not an exercised external API integration.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the external-processing safeguards, OCR correction and revised quick
+quiz. No external model or provider integration was exercised.
 
 ## Next
 
-Validate and deploy the lesson 06 corrections, then review lesson 07
-(`data-types-structured`) and continue sequentially. After these reviews, 50 lessons
-and 332 tags remain without a disposition in this ledger. External service
-integrations and advertised reading times remain unverified.
+Validate and deploy lesson 07, then review lesson 08 (`data-formats`) and
+continue sequentially. After these reviews, 49 lessons and 328 tags remain
+without a disposition in this ledger. External service integrations and
+advertised reading times remain unverified.

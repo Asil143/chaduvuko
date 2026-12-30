@@ -464,9 +464,9 @@ Never assume a CSV is well-formed because it came from a "reliable" source.`}</C
    order.get('promo_code') returns None for both missing and null;
    use 'promo_code' in order when the distinction matters.
 
-4. TYPE INCONSISTENCY — actual_time_mins might be null
-   for orders still in progress. Your pipeline must handle
-   both integer and null for the same field.
+4. NULLABILITY — actual_time_mins might be null for orders
+   still in progress. A contract may explicitly allow both
+   an integer and null; validate unexpected types separately.
 
 5. TIMESTAMP FORMAT — "2026-03-17T20:14:32-07:00"
    is ISO 8601 with timezone. Some records might have
@@ -566,7 +566,7 @@ Parsing this requires: regex to extract timestamp/level/service/message,
 further parsing of the message field for IDs and values, handling
 multi-line stack traces, encoding variations, and log rotation.
 
-Structured log (what modern applications emit — much easier):
+Structured JSON log (one possible application format):
   {"timestamp":"2026-03-17T20:14:32.847Z","level":"INFO",
    "service":"OrderService","event":"order_placed",
    "order_id":9284751,"customer_id":4201938}
@@ -1298,9 +1298,11 @@ Long term, I document this dual-format handling and include it in the data contr
 
 Stage one is ingestion and storage. Customer reviews come from the product database as raw text strings. I ingest them into the Bronze layer as-is, along with the structured metadata I already have: review_id, product_id, customer_id, rating (1–5 stars), timestamp, and language. The raw text is stored alongside its structured context.
 
-Stage two is processing. I build a processing pipeline that reads unreviewed records from Bronze, runs them through a sentiment model — either a pre-trained model like a fine-tuned BERT variant for product reviews, or the OpenAI API for simpler use cases — and produces structured output per review: sentiment_label (positive/neutral/negative), sentiment_score (0–1 continuous), primary_topic (delivery/product_quality/customer_service/pricing extracted by topic modelling), and language_detected.
+Stage two is processing. I build a processing pipeline that reads unreviewed records from Bronze, runs them through a sentiment model — either a pre-trained model like a fine-tuned BERT variant for product reviews, or the OpenAI API where an external service is approved — and produces structured output per review: sentiment_label (positive/neutral/negative), sentiment_score (0–1 continuous), primary_topic (delivery/product_quality/customer_service/pricing extracted by topic modelling), and language_detected. The score is a model output, not automatically a calibrated probability. Topic extraction may require a separate model.
 
-Stage three is storage in Silver and Gold. The structured model output joins with the original structured metadata in the Silver layer: one row per review with all fields. In the Gold layer, I aggregate: daily sentiment scores per product category, weekly trending topics, sentiment correlation with star rating to validate model quality, and alert thresholds for sudden sentiment drops on a product.
+Before any external API call, confirm the permitted purpose and data-sharing rights, service terms, approved retention and transfer arrangements, and access controls with the responsible teams. Minimize the payload: avoid sending customer IDs or unnecessary personal information; assess whether text needs redaction. Restrict access and retention in Bronze and downstream outputs as well. If the external service is not approved, do not send the reviews: use an approved alternative or pause processing.
+
+Stage three is storage in Silver and Gold. The structured model output joins with the original structured metadata in the Silver layer: one row per review with all fields, subject to access and retention rules. In the Gold layer, I aggregate: daily sentiment scores per product category, weekly trending topics, sentiment correlation with star rating as a diagnostic, and alert thresholds for sudden sentiment drops on a product. Evaluate against a representative human-labeled set, including languages and relevant error cases; star ratings alone are not ground truth.
 
 The key engineering decisions are: how to handle the processing cost (run in batch nightly rather than in real-time unless live monitoring is needed), how to version the model so re-processing with a new model is possible, and how to handle multilingual reviews (Spanish, Mandarin, Vietnamese alongside English) which may require different model versions.`,
           },
@@ -1370,8 +1372,8 @@ Fourth, consider storage and query costs as part of the choice. Text JSON can re
             a: 'This lesson\'s Error Library documents exactly this: joining orders to a product catalogue stored as one document per variant (not one per SKU) triples the row count silently, because nothing enforced that each product_id maps to exactly one catalogue row.',
           },
           {
-            q: 'Assuming OCR output is reliable text without checking a confidence score',
-            a: 'This lesson\'s Error Library shows garbled OCR output from a low-resolution or skewed scan being stored as if it were trustworthy data. Image pre-processing (deskew, contrast, upscaling) plus logging the confidence score alongside the extracted text is what lets downstream consumers know when to distrust a result.',
+            q: 'Assuming OCR output is reliable text without assessing extraction quality',
+            a: 'This lesson\'s Error Library shows garbled OCR output from a low-resolution or skewed scan being stored as if it were trustworthy data. Evaluate preprocessing against representative examples, record confidence when available, and validate it against actual errors. A high score alone does not prove correctness; route critical or uncertain fields for review.',
           },
           {
             q: 'Storing unstructured data with no metadata extraction, planning to "deal with it later" once an ML pipeline exists',
@@ -1395,7 +1397,7 @@ Fourth, consider storage and query costs as part of the choice. Text JSON can re
         {[
           {
             error: `KeyError: 'promo_code' — when processing JSON events from the mobile app`,
-            cause: 'The code accesses a JSON field with direct key syntax: event["promo_code"]. This works for events where the key exists but raises a KeyError for events where promo_code was never included in the payload — because the order had no promo applied. Semi-structured data allows optional fields; direct key access assumes all fields are always present.',
+            cause: 'The code accesses a JSON field with direct key syntax: event["promo_code"]. This works when the key exists but raises KeyError when it is absent. Absence could mean no promo, a different producer version or another condition; confirm the source contract before assigning a meaning.',
             fix: 'For an optional top-level key, event.get("promo_code") returns None for both absent and null. Use "promo_code" in event to distinguish them; validate required keys. For nested fields, check that each intermediate value is an object before calling get(). SQL missing-path and JSON-null behavior depends on the engine. Document required fields, types and the fallback policy.',
           },
           {
@@ -1509,7 +1511,7 @@ for sample in samples:
         'Images, audio, video, free text and PDFs can have structured metadata. Search, parsers and ML are possible processing approaches; assess quality, privacy and access controls.',
         'Storage choice depends on workload and platform capabilities. Databases, warehouses, object stores and filesystems can each support multiple data representations with different constraints.',
         'The flattening decision for nested JSON: flatten frequently-queried fields into columns, keep rarely-accessed deep nesting as JSON columns. Flatten too much and schema maintenance becomes burdensome. Flatten too little and analysts cannot query data without JSON functions.',
-        'Schema change monitoring is mandatory for structured and semi-structured sources. Compare source schema against the last known schema on every pipeline run. Alert when they differ. Never let a schema change silently drop data.',
+        'Use schema contracts and change monitoring appropriate to the source and risk. Compare versions or observed data at a suitable cadence, investigate meaningful differences, and guard against silently dropping required data.',
         'The Amazon, Venmo and Providence scenarios are illustrative, not verified internal architectures. DoorDash’s dated engineering article provides a sourced example of JSON validation and Parquet-based event processing.',
       ]} />
 

@@ -183,10 +183,10 @@ for item in event["items"]:
     print(event["order"], event["customer"]["city"], item["sku"], item["qty"])`,
     },
     check: {
-      question: 'Which is semi-structured data?',
+      question: 'Which example is commonly described as semi-structured because it has named, potentially varying fields?',
       options: ['A PostgreSQL table', 'A JSON API response', 'A product photo', 'A scanned PDF'],
       answer: 1,
-      explanation: 'JSON carries its own field names and can vary between records: semi-structured.',
+      explanation: 'A JSON response can carry named fields and varying nested shapes. These categories describe how data is modeled and can overlap; a particular JSON contract can also enforce a fixed schema.',
     },
   },
 
