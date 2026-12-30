@@ -29,33 +29,35 @@ print(0.1 + 0.2 == 0.3)`,
   },
 
   [`${E}/what-is-data-engineering`]: {
-    answer: 'Data engineering builds and runs the systems that move data from where it is created to where it is used, reliably, at scale and automatically. The lifecycle runs generation → ingestion → storage → transformation → serving, with orchestration around it.',
+    answer: 'Data engineering builds and operates systems that make data useful and reliable. Generation, ingestion, storage, transformation, serving and operations are useful activities, but their order and ownership depend on the architecture.',
     points: [
-      'Data engineers build pipelines and platforms; analysts and scientists use what they produce.',
+      'Data engineers often build pipelines and platforms alongside analysts, scientists and other engineers; responsibilities can overlap.',
       'Maintaining existing pipelines is a large part of the job.',
       'SQL and Python are the core skills.',
     ],
     example: {
       label: 'A pipeline in miniature: extract, transform, load',
       lang: 'python',
-      code: `raw = ["2024-03-01,milk,3.50", "2024-03-01,bread,", "2024-03-02,milk,3.50"]   # extract
+      code: `from decimal import Decimal
+
+raw = ["2024-03-01,milk,3.50", "2024-03-01,bread,", "2024-03-02,milk,3.50"]   # extract
 
 rows = []
 for line in raw:                                   # transform
     date, item, price = line.split(",")
     if price:
-        rows.append({"date": date, "item": item, "price": float(price)})
+        rows.append({"date": date, "item": item, "price": Decimal(price)})
 
 warehouse = {}                                     # load
 for r in rows:
-    warehouse[r["date"]] = round(warehouse.get(r["date"], 0) + r["price"], 2)
-print(warehouse, "| dropped", len(raw) - len(rows), "bad row")`,
+    warehouse[r["date"]] = warehouse.get(r["date"], Decimal("0")) + r["price"]
+print({day: str(total) for day, total in warehouse.items()}, "| dropped", len(raw) - len(rows), "bad row")`,
     },
     check: {
-      question: 'Which phase comes right after ingestion in the data engineering lifecycle?',
-      options: ['Serving', 'Storage', 'Generation', 'Transformation'],
-      answer: 1,
-      explanation: 'Generation → ingestion → storage → transformation → serving, with orchestration across all of them.',
+      question: 'Which activity coordinates dependencies and monitors pipeline runs?',
+      options: ['Serving', 'Storage', 'Generation', 'Orchestration and operations'],
+      answer: 3,
+      explanation: 'Orchestration coordinates dependencies; operations also monitors and responds to failures across the pipeline. The order of storage and transformation depends on the design.',
     },
   },
 

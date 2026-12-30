@@ -191,8 +191,8 @@ export default function WhatIsDataEngineeringModule() {
         <Para>
           <strong>"Reliably, at scale, and automatically"</strong> — these three words are what
           separate data engineering from just writing a one-time script. Reliably means the system
-          handles failures gracefully and the output can be trusted. At scale means it works when
-          data volume is 100× what it was at launch. Automatically means humans do not have to
+          handles failures gracefully and the output can be trusted. At scale means meeting agreed
+          workload and growth targets, which may be far more or less than 100×. Automatically means humans do not have to
           trigger it — it runs on a schedule or in response to events, without anyone pressing a button.
         </Para>
       </section>
@@ -205,15 +205,15 @@ export default function WhatIsDataEngineeringModule() {
         <SectionTitle>The Data Engineering Lifecycle — End to End</SectionTitle>
 
         <Para>
-          Every data engineering project, regardless of company size, tools used, or industry,
-          follows the same fundamental lifecycle. Understanding this lifecycle means you can
-          look at any data problem and immediately know what phase it belongs to, what tools
-          are relevant, and what success looks like.
+          This lifecycle is a useful way to examine many data projects; actual systems can combine,
+          omit, reorder, or repeat activities. Use it to identify responsibilities, relevant tools,
+          dependencies and the evidence needed to decide whether the result meets its purpose.
         </Para>
 
         <Para>
-          There are six phases. They are sequential in the sense that each one depends on the
-          previous — but in practice you iterate through them continuously as requirements change.
+          The six activities below follow one common flow. Operations spans all of them, and
+          transformation may occur before or after a storage or serving boundary. Teams revisit
+          earlier decisions as requirements change.
         </Para>
 
         {[
@@ -242,7 +242,7 @@ Ingestion can be batch (pull data from the source every hour, or every day) or s
             color: '#f97316',
             phase: 'Storage',
             subtitle: 'Data is persisted in the right place',
-            desc: `Raw ingested data must be stored somewhere before it can be processed. The choice of storage system depends on what the data will be used for, how large it is, how it will be queried, and what the cost constraints are.
+            desc: `In one common architecture, raw ingested data is stored before further processing. Other designs transform it in memory or in transit before landing it. The choice of storage system depends on what the data will be used for, how large it is, how it will be queried, and what the cost constraints are.
 
 One common design lands raw data in a data lake backed by object storage such as Amazon S3, Azure Data Lake Storage, or Google Cloud Storage. It can retain source data in its original format, with access controls and schema validation appropriate to the system. Retention and deletion policies determine how long the data remains; an archive is not automatically permanent. In this example, processed and structured data is then loaded into a data warehouse optimised for analytical SQL queries. Other architectures may use different storage and processing stages.`,
             what: 'Decide where data lives at each stage and maintain those storage systems.',
@@ -375,7 +375,7 @@ Operations also means monitoring: tracking pipeline run times, data freshness, r
           retries so temporary failures do not require human intervention. You add data quality
           checks so bad data does not silently corrupt downstream reports. Then you maintain that
           pipeline as the source schema changes, as data volume grows, and as business requirements
-          evolve. On any given team, a data engineer owns between 5 and 50 pipelines.
+          evolve. Ownership and the number of pipelines vary substantially by team and system.
         </Para>
 
         <SubTitle>Designing data models</SubTitle>
@@ -395,8 +395,8 @@ Operations also means monitoring: tracking pipeline run times, data freshness, r
           the warehouse. The product team launches a new feature and its events need to be
           captured. Integrating a new data source means: understanding its format and schema,
           writing the ingestion code, handling its quirks and failures, transforming it to
-          fit the existing data model, and documenting it for the team. At a growing company,
-          a data engineer integrates several new sources every month.
+          fit the existing data model, and documenting it for the team. The frequency of new
+          integrations depends on the organization and workload.
         </Para>
 
         <SubTitle>Debugging data quality issues</SubTitle>
@@ -489,7 +489,7 @@ Friday
             color: '#00e676',
             problem: 'Writing the actual logic of pipelines',
             tools: ['Python (primary)', 'SQL (essential)', 'Scala (Spark jobs)', 'Bash (automation)'],
-            note: 'Python and SQL are non-negotiable. Everything else is optional depending on the company.',
+            note: 'Python and SQL are common foundations, but languages and required depth depend on the role and organization.',
           },
           {
             category: 'Ingestion Tools',
@@ -503,7 +503,7 @@ Friday
             color: '#f97316',
             problem: 'Storing raw and processed data at low cost, at any scale',
             tools: ['Amazon S3', 'Azure Data Lake Storage Gen2', 'Google Cloud Storage'],
-            note: 'All three are object stores. The differences are in ecosystem integration, not fundamental design.',
+            note: 'Compare each service’s storage interface, namespace, access controls, pricing and operational guarantees for the workload; capabilities differ.',
           },
           {
             category: 'Storage — Data Warehouses',
@@ -531,7 +531,7 @@ Friday
             color: '#00e676',
             problem: 'Processing data as it is generated, in real-time or near real-time',
             tools: ['Apache Kafka', 'AWS Kinesis', 'Azure Event Hubs', 'Google Pub/Sub', 'Apache Flink'],
-            note: 'Kafka is the dominant message broker. Flink is the dominant stream processing engine.',
+            note: 'Kafka provides an event-streaming platform; Flink provides stateful stream processing. Other brokers and engines may better fit a given workload.',
           },
           {
             category: 'Data Quality & Observability',
@@ -1030,7 +1030,7 @@ The skills overlap significantly — a data engineer must write clean, testable,
             q: 'Q3. Why is data engineering considered a bottleneck at many companies?',
             a: `Data engineering can become a bottleneck because many data-related activities depend on accessible, usable data. Analysts cannot query data in an analytical system before it is available there. Data scientists need suitable data to train models, and product managers need trustworthy measurements to evaluate features. These consumers can be blocked when only one person or team can build the infrastructure they need, although responsibilities and available alternatives vary.
 
-The bottleneck is worsened by two factors. First, data engineering work is invisible when it works and immediately visible when it fails — this creates pressure to constantly fix and maintain existing systems rather than build new ones, which means the backlog of new data requests grows faster than it can be served. Second, data requirements grow non-linearly with company growth: as a company adds products, markets, and data sources, the number of integrations required grows multiplicatively, not linearly.
+The bottleneck can be worsened by competing demands: incidents and maintenance consume capacity that might otherwise deliver new requests. Additional products, markets, sources and consumers can also increase integration work, but the growth rate depends on reuse, architecture and organizational choices rather than a universal multiplier.
 
 The solution organisations use is a combination of: investing in self-service tooling so analysts can do more without engineering help; using managed ingestion platforms for standard sources; and maintaining a clear prioritisation process for engineering requests so the most valuable work is always at the top of the queue.`,
           },
@@ -1223,8 +1223,8 @@ Correction policy: mark dates provisional until reconciliation completes`}</Work
       </Para>
 
       <KeyTakeaways items={[
-        'A data engineer builds and maintains systems that move data from where it is created to where it needs to be used — reliably, at scale, and automatically.',
-        'The data engineering lifecycle has six phases: Generation → Ingestion → Storage → Transformation → Serving → Orchestration. Every project lives somewhere in this cycle.',
+        'A data engineer builds and maintains systems that make data available for use reliably, within the agreed scale and operational requirements.',
+        'Generation, ingestion, storage, transformation, serving and operations are useful lifecycle activities. They can overlap or occur in a different order; operations spans the flow.',
         'Building, operating, debugging, and collaborating are all part of data engineering work. Their relative share varies by team, product, and stage of the system.',
         'Tools change constantly. Learn what problem each category solves — ingestion, storage, processing, orchestration — to build a foundation for learning specific tools; the time required varies.',
         'Data engineering is an important foundation for reliable data work. Analysts, scientists, and engineers share responsibility for understanding definitions, quality, and downstream needs.',

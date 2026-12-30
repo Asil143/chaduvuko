@@ -4,7 +4,7 @@ Review date: December 29, 2026 (America/Los_Angeles).
 
 Follow-up: [actual content versus advertised statistics](DATA_ENGINEERING_STATISTICS_CONTENT_AUDIT.md) preserves the November baseline and its remediation record. That historical topic ledger has 249 rows across 47 lesson slugs. The current curriculum has 56 lesson sources and 361 advertised tags; exact label comparison leaves 194 current tags without a direct ledger match, which may reflect renamed or expanded tags rather than missing instruction. A full current tag-to-evidence reconciliation remains in progress.
 
-December 30, 2026 continuation: the [current curriculum topic review](DATA_ENGINEERING_CURRENT_TOPIC_REVIEW.md) records evidence and fixes for lesson 01 and its four current tags. Lesson 02 is next; the remaining lessons are not yet certified by that review.
+December 30, 2026 continuation: the [current curriculum topic review](DATA_ENGINEERING_CURRENT_TOPIC_REVIEW.md) records evidence and fixes for lessons 01–02 and their nine current tags. Lesson 03 is next; the remaining lessons are not yet certified by that review.
 
 ## Scope and work delivered
 

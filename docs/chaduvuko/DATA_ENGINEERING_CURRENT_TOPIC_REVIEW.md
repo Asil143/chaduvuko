@@ -47,11 +47,46 @@ Validation: `npm run validate:de` passed (56 workshops, 46 executable Python
 examples including this workshop, and 266 Python syntax blocks); `npm run lint`
 passed with three existing warnings in unrelated components. `npm run build`
 and its catalog, SEO, lesson-date, quick-results and Data Engineering checks
-passed. A local production-build preview returned the updated lesson content.
+passed. Local preview and the official lesson page returned the updated lesson
+content; Vercel reported the corresponding deployment successful.
+
+## Lesson 02: What is Data Engineering?
+
+Source: [`what-is-data-engineering.tsx`](../../content/data-engineering/what-is-data-engineering.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| The role defined | Substantive | Part 01 defines building and maintaining reliable data systems and explains its terms; the workshop turns a finance request into a delivery contract and tests. |
+| Day-in-the-life scenario | Substantive | Part 06 follows a fictional junior engineer through pipeline checks, investigation, integration, review and collaboration; schedules and responsibilities vary. |
+| Why it exists | Substantive | Parts 01–03 explain source-to-consumer needs, lifecycle activities, quality, operating responsibilities and stakeholder needs. |
+| Career paths | Substantive | Part 07 compares illustrative scope across early, independent and senior work and discusses entry from other backgrounds without promising a salary or job outcome. |
+| What DEs actually build | Substantive | Part 03 illustrates pipelines, source integrations, data models, diagnosis and tuning; Part 08 applies these activities to a fictional product scenario. |
+
+Review and fixes, December 30, 2026: corrected claims that lifecycle activities
+have one universal order, that storage necessarily precedes processing, that
+every engineer owns a fixed number of pipelines, and that particular streaming
+tools dominate. Clarified that roles and requirements differ by organization.
+The live quick answer is currently supplied by `cloud-tracks.ts`, which
+overrides the duplicate `data-engineering.ts` entry in the shared registry;
+both were aligned, and the latter's monetary example now uses decimal input.
+The two entries still exist and future changes must account for precedence.
+
+All eight external links in the lesson returned HTTP 200 on this review.
+Shopify's current [GraphQL order documentation](https://shopify.dev/docs/api/admin-graphql/latest/queries/order)
+confirms the default 60-day order-access boundary and the need to request
+access for older orders; no Shopify, analytics, Airflow or cloud service was
+provisioned. The fictional scenario's delivery times are illustrative, not
+learner-duration measurements or evidence of provider integration.
+
+Validation: `npm run lint` passed with three existing unrelated warnings;
+`npm run build` passed its catalog, SEO, lesson-date, quick-results and
+Data Engineering checks (56 workshops, 46 executable examples, 266 syntax
+blocks). The local production-build preview returned the updated lesson and
+the active quick answer. External provider integrations were not run.
 
 ## Next
 
-Review lesson 02 (`what-is-data-engineering`) against its five current tags,
-its quick answer, examples, references, prerequisites and course-card promises.
-Then continue sequentially. The remaining 55 lessons and 357 tags have not yet
+Review lesson 03 (`how-data-moves`) against its five current tags, its quick
+answer, examples, references, prerequisites and course-card promises. Then
+continue sequentially. The remaining 54 lessons and 352 tags have not yet
 received a disposition in this current-curriculum ledger.

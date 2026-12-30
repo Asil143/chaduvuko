@@ -6,11 +6,11 @@ import type { LessonQuick } from '@/lib/lesson-quick'
 export const CLOUD_QUICK: Record<string, LessonQuick> = {
   // ── Foundations ──────────────────────────────────────────────────────────
   '/learn/data-engineering/what-is-data-engineering': {
-    answer: 'Data engineering builds the systems that move and prepare data so analysts and data scientists can use it. A data engineer collects data from source systems, stores it, cleans and reshapes it, and serves it to dashboards and models, reliably and on a schedule.',
+    answer: 'Data engineering builds and operates systems that make data useful and reliable. Generation, ingestion, storage, transformation, serving and operations are useful activities, but their order and ownership depend on the architecture.',
     points: [
-      'The core skills are SQL, Python and one cloud platform.',
+      'SQL and Python are common foundations; tools and requirements vary by role.',
       'Pipelines must be reliable and repeatable, not one-off scripts.',
-      'Most of the job is building and maintaining pipelines.',
+      'Engineers, analysts and scientists can share responsibilities for data quality and delivery.',
     ],
     example: {
       label: 'A tiny extract-transform-load in plain Python',
@@ -27,7 +27,7 @@ print(clean)`,
       question: 'What is a data engineer\'s main output?',
       options: ['Dashboards', 'Trained machine-learning models', 'Reliable pipelines and data others can use', 'Marketing reports'],
       answer: 2,
-      explanation: 'Engineers build the pipelines and datasets that analysts and scientists depend on.',
+      explanation: 'Data engineers often build reliable pipelines and datasets, while ownership and collaboration vary by team.',
     },
   },
 
