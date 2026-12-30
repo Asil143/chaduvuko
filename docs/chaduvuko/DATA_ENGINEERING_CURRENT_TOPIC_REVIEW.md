@@ -404,10 +404,41 @@ unmeasured estimate.
 Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the revised normalization, validation-query and quick-answer text.
+Vercel reported deployment successful and the official lesson page contained
+the revised candidate-key and validation-query explanations.
+
+## Lesson 13: ACID Properties and Transactions
+
+Source: [`acid-transactions.tsx`](../../content/data-engineering/acid-transactions.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Atomicity | Substantive | Part 02 explains commit, rollback and transaction boundaries; the SQLite workshop demonstrates a failed transfer and retry. |
+| Consistency | Substantive | Part 03 discusses constraints and business invariants, including their dependence on application logic. |
+| Isolation | Substantive | Part 04 compares concurrency anomalies and isolation levels; actual guarantees depend on the database. |
+| Durability | Substantive | Part 05 describes PostgreSQL WAL and configuration, failure models and recovery limitations. |
+| Transactions in practice | Substantive | Part 06 covers explicit transactions, savepoints, driver behavior and scope. The optional PostgreSQL lab illustrates a checkpoint transaction. |
+| What breaks without ACID | Substantive | Parts 01 and 09, the interview questions and the workshop discuss partial writes, duplicate retries and reconciliation. The incident is illustrative. |
+
+Review: corrected the isolation introduction and quick answer to acknowledge
+dirty reads where allowed and to distinguish PostgreSQL's mapping of READ
+UNCOMMITTED. Qualified WAL, rollback, and durability claims in the quick
+answer. The savepoint example now warns against committing a confirmed order
+without required inventory; the bulk-update example uses a scoped predicate,
+checks actual affected IDs and explains concurrent changes and external side
+effects. Clarified that a psycopg2 connection context does not close the
+connection. Six official reference URLs returned HTTP 200 on review.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+contained the updated savepoint, isolation, bulk-update and psycopg2 guidance.
+SQLite examples execute locally; PostgreSQL, psycopg2, BigQuery and DynamoDB
+integrations and concurrency were not exercised. The 50-minute label is an
+unmeasured estimate. Production deployment of this batch remains to be verified.
 
 ## Next
 
-Validate and deploy lesson 12, then review lesson 13 (`acid-transactions`) and
-continue sequentially. After these reviews, 44 lessons and 302 tags remain
+Deploy and verify lesson 13, then review lesson 14 (`python-for-de`) and
+continue sequentially. After these reviews, 43 lessons and 296 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

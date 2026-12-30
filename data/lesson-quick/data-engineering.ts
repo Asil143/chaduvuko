@@ -313,14 +313,14 @@ LIMIT 4;`,
   },
 
   [`${E}/acid-transactions`]: {
-    answer: 'ACID is four guarantees for database transactions: Atomicity (all changes or none), Consistency (constraints always hold), Isolation (concurrent transactions do not see each other\'s partial work) and Durability (committed data survives crashes).',
+    answer: 'ACID describes atomicity, consistency, isolation and durability. Their practical guarantees depend on the database, transaction boundary, isolation, configuration and failure model.',
     points: [
-      'Atomicity and durability come from the write-ahead log.',
+      'PostgreSQL uses WAL and transaction state for recovery; settings and reliable storage matter. Other engines can use different mechanisms.',
       'Isolation levels trade anomalies against concurrency.',
       'Business rules beyond constraints must be checked by your pipeline.',
     ],
     example: {
-      label: 'A rolled-back transaction leaves no trace',
+      label: 'Rollback discards these transactional changes',
       lang: 'sql',
       code: `BEGIN;
 UPDATE products SET unit_price = unit_price * 2;
@@ -329,10 +329,10 @@ ROLLBACK;
 SELECT product_name, unit_price FROM products LIMIT 3;`,
     },
     check: {
-      question: 'Which property stops other sessions seeing a half-finished transaction?',
+      question: 'Which property governs whether concurrent transactions can see uncommitted changes?',
       options: ['Atomicity', 'Consistency', 'Isolation', 'Durability'],
       answer: 2,
-      explanation: 'Isolation controls what concurrent transactions can see of each other\'s uncommitted work.',
+      explanation: 'Isolation governs concurrent visibility and anomalies. Some databases or isolation levels allow dirty reads; PostgreSQL maps READ UNCOMMITTED to READ COMMITTED.',
     },
   },
 

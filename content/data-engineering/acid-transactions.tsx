@@ -508,12 +508,11 @@ must jointly enforce the remaining business rules without race conditions.`}</Ou
         </div>
 
         <Para>
-          Isolation is the guarantee that concurrent transactions are isolated from
-          each other — a transaction in progress cannot see the uncommitted changes
-          of another transaction, and two transactions do not produce inconsistent
-          results outside the chosen isolation level's guarantees. Serializable execution
-          is equivalent to some serial order; weaker levels permit specific concurrency
-          anomalies that applications must account for.
+          Isolation defines how concurrent transactions interact and which anomalies
+          are permitted. For example, the SQL standard permits dirty reads at READ
+          UNCOMMITTED, while PostgreSQL maps that level to READ COMMITTED. Serializable
+          execution is equivalent to some serial order; weaker levels permit specific
+          concurrency anomalies that applications must account for.
         </Para>
 
         <Para>
@@ -828,6 +827,14 @@ BEGIN;
   -- Order confirmation is preserved, inventory update is rolled back
 COMMIT;`}</CodeBox>
 
+       <Para>
+         This illustrates savepoint mechanics, not a safe order workflow. If a
+         confirmed order requires inventory to be reserved, committing after the
+         inventory failure violates that business invariant. Roll back the entire
+         transaction, or explicitly move the order to a valid pending state before
+         committing according to the application's rules.
+       </Para>
+
         <SubSubTitle>The same pattern in Python with psycopg2</SubSubTitle>
         <CodeBox label="Python transaction syntax">{`# Python with psycopg2:
 with psycopg2.connect(conn_string) as conn:
@@ -845,7 +852,10 @@ with psycopg2.connect(conn_string) as conn:
     # conn is automatically committed on __exit__ if no exception
     # conn is automatically rolled back on __exit__ if exception occurs
     with conn.cursor() as cur:
-        cur.execute("UPDATE ...")`}</CodeBox>
+        cur.execute("UPDATE ...")
+
+# A psycopg2 connection context manages the transaction, not connection
+# lifetime. Close or return the connection to its pool when finished.`}</CodeBox>
 
         <SubTitle>Transaction scope — the most common mistake</SubTitle>
 
@@ -927,14 +937,24 @@ RULE: select a transaction boundary that preserves the required invariant.
   -- There is no ROLLBACK possible after this.
   -- If you meant to add a WHERE clause, the data is already modified.
 
-  Safe practice for destructive operations:
-  BEGIN;                                    -- start explicit transaction
-  UPDATE orders SET status = 'cancelled';  -- run the update
-  SELECT count(*) FROM orders WHERE status = 'cancelled';  -- verify
-  -- If count looks wrong:
-  ROLLBACK;   -- undo safely
-  -- If count looks right:
-  COMMIT;     -- make permanent`}</CodeBox>
+  Safer practice in a disposable environment with an approved change:
+  SELECT order_id FROM orders
+  WHERE batch_id = 'example-batch' AND status = 'pending'; -- inspect first
+  BEGIN;
+  UPDATE orders SET status = 'cancelled'
+  WHERE batch_id = 'example-batch' AND status = 'pending'
+  RETURNING order_id;                       -- inspect affected rows
+  -- Compare returned IDs/count with the approved scope.
+  ROLLBACK;   -- when the result is wrong; otherwise COMMIT after verification
+
+  A transaction is not a substitute for backups, access controls, coordination
+  or a recovery plan. Updates can acquire locks and invoke triggers; rollback
+  does not necessarily undo external effects.
+
+  A preview SELECT and the subsequent UPDATE may see different data if other
+  sessions make concurrent changes. Use an appropriate isolation/locking plan
+  and compare the actual returned IDs with the authorized set. Stop and roll
+  back if anything is unexpected; investigate before retrying.`}</CodeBox>
 
         <SubSubTitle>psycopg2 and SQLAlchemy default the opposite way — and the rule that covers both</SubSubTitle>
         <CodeBox label="Autocommit in psycopg2 and SQLAlchemy, and the safest rule">{`PYTHON / psycopg2 — autocommit is OFF by default:
@@ -1052,7 +1072,7 @@ THE SAFEST RULE:
       {/* ── Part 08 — BASE — The Alternative ─────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 08 — BASE: The Alternative to ACID" />
-        <SectionTitle>BASE — What NoSQL Systems Do Instead</SectionTitle>
+        <SectionTitle>BASE — Availability and Eventual Consistency</SectionTitle>
 
         <Para>
           BASE is a high-level description of availability and eventual convergence,
@@ -1376,7 +1396,7 @@ dbt unique, relationships and not_null tests document and detect violations when
         {[
           {
             q: 'Running a bulk UPDATE or DELETE with autocommit still on, with no verification query before it commits',
-            a: 'Part 06\'s autocommit section is direct about the risk: psql commits every statement immediately, so there is nothing to roll back once a wrong WHERE clause has run. The safe pattern in that same section — BEGIN, run the change, verify with a SELECT, then COMMIT or ROLLBACK — exists specifically to catch this before it becomes permanent.',
+            a: 'Part 06\'s autocommit section is direct about the risk: psql commits every statement immediately, so there is nothing to roll back once a wrong WHERE clause has run. Inspect the intended scope first, use a constrained transaction, verify the actual affected IDs, and commit only after the result is approved. A transaction does not replace backups or undo every external side effect.',
           },
           {
             q: 'Wrapping an entire pipeline\'s writes — a million rows — in a single transaction',
@@ -1527,7 +1547,7 @@ DROP TABLE lab_balance;`}</WorkshopCode>
         <p>Expected results: after rollback, cents is 1000 and batch_no is 0; after commit, cents is 900 and batch_no is 1. This demonstrates transaction scope, not a complete payment implementation. A real loader should verify affected-row counts, use a stable batch identity, apply constraints and handle authorization, insufficient funds and currency rules.</p>
         <p>Now consider three failure points. If the process fails before COMMIT, neither update becomes a committed result. If COMMIT succeeds but the acknowledgement is lost, the client must reconnect and inspect the durable checkpoint before deciding whether to replay. If the checkpoint is instead stored in an external service, the database cannot atomically commit both systems by itself: a crash can occur between the two writes. Use replay-safe destination writes, a documented ordering and reconciliation or an appropriate coordination protocol.</p>
         <p>Do not assume a monotonically increasing ID is always a safe checkpoint: late arrivals, gaps, reordering and multiple source partitions can invalidate that assumption. Define what the offset represents, retain enough source data for replay, and test the crash and retry paths against the deployed driver and isolation settings.</p>
-        <p>References: <a href="https://docs.python.org/3/library/sqlite3.html">Python SQLite transaction control</a>, <a href="https://www.postgresql.org/docs/16/transaction-iso.html">PostgreSQL isolation</a>, <a href="https://www.postgresql.org/docs/16/runtime-config-wal.html">PostgreSQL WAL settings</a>, <a href="https://cloud.google.com/bigquery/docs/transactions">BigQuery transactions</a>, and <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html">DynamoDB read consistency</a>.</p>
+        <p>References: <a href="https://docs.python.org/3/library/sqlite3.html">Python SQLite transaction control</a>, <a href="https://www.postgresql.org/docs/16/transaction-iso.html">PostgreSQL isolation</a>, <a href="https://www.postgresql.org/docs/16/runtime-config-wal.html">PostgreSQL WAL settings</a>, <a href="https://www.psycopg.org/docs/connection.html">psycopg2 connection contexts</a>, <a href="https://cloud.google.com/bigquery/docs/transactions">BigQuery transactions</a>, and <a href="https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/HowItWorks.ReadConsistency.html">DynamoDB read consistency</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
