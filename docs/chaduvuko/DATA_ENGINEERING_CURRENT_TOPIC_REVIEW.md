@@ -467,11 +467,42 @@ postponed annotation evaluation for these Python 3.10+ snippets. The workshop
 uses local Python. No live API, cloud storage, PostgreSQL, Pydantic or
 provider-specific integration was exercised; the retry example's per-delay
 budget and request timeout are not an end-to-end deadline. The 80-minute
-label is an unmeasured estimate. Production deployment remains to be verified.
+label is an unmeasured estimate. Vercel reported deployment successful and
+the revised pagination, retry and quick-answer content appeared on the official
+lesson page.
+
+## Lesson 15: SQL for Data Engineers — Beyond the Basics
+
+Source: [`sql-for-de.tsx`](../../content/data-engineering/sql-for-de.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Window functions | Substantive | Part 02 covers ranking, LAG, LEAD, frames and distributions; examples use PostgreSQL unless labeled otherwise. |
+| Complex CTEs | Substantive | Part 03 develops a multi-stage customer query and recursive hierarchy; the later fictional model combines several CTEs. |
+| Deduplication | Substantive | Part 04 and the local SQLite workshop explain business keys, meaningful ordering, ties, versions and deletion events. |
+| Running totals | Substantive | Part 02 and the revenue model demonstrate cumulative and month-to-date window sums. |
+| Moving averages | Substantive | Part 02 explains row and range frames, missing dates and calendar spines; the revenue model computes an observed-row average. |
+| Interview patterns | Substantive | The interview section covers windows, deterministic deduplication, SCD2, NULL handling and set operations; actual interviews vary. |
+
+Review: corrected percentage calculations to use numeric arithmetic for integer
+inputs, labeled the moving average as observed rows rather than calendar days,
+and described ordering ties. Cast the recursive path anchor to text to match
+the concatenation result, clarified BigQuery temporal input types and corrected
+blanket UNION performance claims. Both quick-answer entries now acknowledge
+meaningful deterministic ordering and appropriate LAG/LEAD defaults. Eight
+official PostgreSQL, Snowflake and BigQuery reference URLs returned HTTP 200.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+contained the updated window, recursive CTE, BigQuery and quick-answer text.
+The SQLite workshop executes locally; the PostgreSQL, Snowflake, BigQuery and
+dbt examples were not executed against those engines. Link availability and
+syntax checks do not establish provider behavior. The 80-minute label is an
+unmeasured estimate. Production deployment remains to be verified.
 
 ## Next
 
-Deploy and verify lesson 14, then review lesson 15 (`sql-for-de`) and
-continue sequentially. After these reviews, 42 lessons and 290 tags remain
+Deploy and verify lesson 15, then review lesson 16 (`linux-shell`) and
+continue sequentially. After these reviews, 41 lessons and 284 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

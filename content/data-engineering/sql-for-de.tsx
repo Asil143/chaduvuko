@@ -148,8 +148,9 @@ export default function SQLForDEModule() {
 
         <Para>
           A data engineer&rsquo;s SQL calculates running totals and moving averages without
-          self-joins. It deduplicates millions of rows in a single pass using ranking
-          functions. It tracks slowly changing dimensions across historical snapshots.
+          self-joins. It can select versions from large datasets using ranking
+          functions, although the query plan and cost depend on the engine and data.
+          It tracks slowly changing dimensions across historical snapshots.
           It handles NULL in ways that prevent silent aggregation errors. It is written
           as modular, testable CTEs rather than nested subqueries. And it is written
           with query performance in mind — because a query that takes 4 minutes instead
@@ -220,7 +221,7 @@ export default function SQLForDEModule() {
           to the current row — without collapsing those rows into a single group the
           way GROUP BY does. They are the feature that separates junior SQL writers
           from senior ones, and they appear in virtually every data engineering
-          interview.
+          interviews, though requirements vary by role and employer.
         </Para>
 
         <Para>
@@ -325,7 +326,7 @@ SELECT store_id, order_date, daily_revenue,
           OR LAG(daily_revenue, 1) OVER (PARTITION BY store_id ORDER BY order_date) = 0
         THEN NULL
         ELSE ROUND(
-            (daily_revenue - LAG(daily_revenue, 1) OVER (PARTITION BY store_id ORDER BY order_date))
+            (daily_revenue - LAG(daily_revenue, 1) OVER (PARTITION BY store_id ORDER BY order_date))::NUMERIC
             / LAG(daily_revenue, 1) OVER (PARTITION BY store_id ORDER BY order_date) * 100, 2)
     END AS pct_change
 FROM gold.daily_store_revenue;
@@ -351,11 +352,11 @@ ORDER BY missing_days DESC;`}</CodeBox>
         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
     ) AS cumulative_revenue,
 
-    -- 7-day moving average (last 7 days including today)
+    -- Average of up to 7 observed rows, including the current row
     AVG(daily_revenue) OVER (
         PARTITION BY store_id ORDER BY order_date
         ROWS BETWEEN 6 PRECEDING AND CURRENT ROW
-    ) AS moving_avg_7d,
+    ) AS moving_avg_7_observed_rows,
 
     -- Month-to-date total (from first day of current month to today)
     SUM(daily_revenue) OVER (
@@ -365,7 +366,7 @@ ORDER BY missing_days DESC;`}</CodeBox>
     ) AS mtd_revenue,
 
     -- Percentage of store's total monthly revenue
-    daily_revenue / NULLIF(SUM(daily_revenue) OVER (
+    daily_revenue::NUMERIC / NULLIF(SUM(daily_revenue) OVER (
         PARTITION BY store_id, DATE_TRUNC('month', order_date)
     ), 0) * 100 AS pct_of_monthly_total
 
@@ -385,7 +386,9 @@ RANGE BETWEEN INTERVAL '6 days' PRECEDING AND CURRENT ROW
 
 RANGE includes available rows in the date range, not invented missing days.
 For a calendar-day average where missing days mean zero, first join a date
-spine and apply that business rule. ROWS describes a sequence of rows.`}</Output>
+spine and apply that business rule. ROWS describes a sequence of rows.
+Use a unique ordering when more than one row can share an order date;
+otherwise a ROWS frame can choose tied rows in an unspecified order.`}</Output>
 
         <SubSubTitle>NTILE and PERCENT_RANK — distribution functions</SubSubTitle>
 
@@ -557,7 +560,7 @@ SELECT * FROM final;`}</CodeBox>
 WITH RECURSIVE category_tree AS (
     -- Base case: start with root categories (no parent)
     SELECT category_id, name, parent_category_id,
-           name AS full_path, 0 AS depth
+           name::TEXT AS full_path, 0 AS depth
     FROM silver.categories
     WHERE parent_category_id IS NULL
 
@@ -815,13 +818,13 @@ LEFT JOIN customers c ON o.customer_id = c.customer_id;`}</CodeBox>
         <SubSubTitle>UNION ALL vs. UNION</SubSubTitle>
 
         <CodeBox label="Combining rows, with and without deduplication">{`-- UNION ALL: include all rows from both queries (keeps duplicates)
--- Use UNION ALL by default — faster, no deduplication step
+-- Use UNION ALL when every source row must be retained; it needs no set deduplication.
 SELECT order_id, order_amount, 'online' AS channel FROM silver.online_orders
 UNION ALL
 SELECT order_id, order_amount, 'instore' AS channel FROM silver.instore_orders;
 
 -- UNION (without ALL): deduplicate — removes rows that appear in both results
--- Slower — requires a sort or hash to find duplicates
+-- Deduplication can add work; inspect the plan and measure the actual query.
 SELECT customer_id FROM silver.email_subscribers
 UNION
 SELECT customer_id FROM silver.sms_subscribers;
@@ -1011,7 +1014,8 @@ WHERE customer_id = 4201938;
     DATE_TRUNC('year',  created_at) AS order_year        -- 2026-01-01 00:00:00
 FROM silver.orders;
 -- Snowflake: DATE_TRUNC('month', created_at) — same syntax
--- BigQuery:  DATE_TRUNC(created_at, MONTH)   — arguments reversed!
+-- BigQuery: DATE_TRUNC(order_date, MONTH) for DATE; use TIMESTAMP_TRUNC
+-- or DATETIME_TRUNC for the corresponding timestamp/datetime type.
 
 SELECT
     CURRENT_DATE - INTERVAL '7 days'  AS week_ago,
@@ -1272,14 +1276,17 @@ QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY updated_at DESC) = 1;
 
         <SubSubTitle>Date functions and row limiting</SubSubTitle>
 
-        <CodeBox label="The same operation, three different function names">{`-- Date truncation — BigQuery reverses the argument order:
-DATE_TRUNC('month', ts)         -- PostgreSQL, Snowflake
-DATE_TRUNC(ts, MONTH)           -- BigQuery — reversed!
+        <CodeBox label="The same operation, three different function names">{`        -- Date truncation — choose the function for the input type:
+        DATE_TRUNC('month', order_date) -- PostgreSQL, Snowflake
+        DATE_TRUNC(order_date, MONTH)   -- BigQuery DATE
+        TIMESTAMP_TRUNC(ts, MONTH, 'UTC') -- BigQuery TIMESTAMP
+        DATETIME_TRUNC(local_dt, MONTH)  -- BigQuery DATETIME
 
 -- Adding intervals:
 ts + INTERVAL '7 days'          -- PostgreSQL
 DATEADD('day', 7, ts)           -- Snowflake
-DATE_ADD(ts, INTERVAL 7 DAY)    -- BigQuery
+        DATE_ADD(order_date, INTERVAL 7 DAY) -- BigQuery DATE
+        TIMESTAMP_ADD(ts, INTERVAL 7 DAY)  -- BigQuery TIMESTAMP
 
 -- Limiting rows:
 SELECT * FROM orders LIMIT 10;                    -- PostgreSQL, Snowflake, BigQuery
@@ -1541,11 +1548,11 @@ This same trap appears in many other contexts: LEFT JOIN filtering, NOT IN with 
             q: 'Q5. What is the difference between UNION and UNION ALL? When should you use each in a data pipeline?',
             a: `Both UNION and UNION ALL combine the result sets of two queries with the same column structure. The difference is that UNION ALL includes all rows from both queries — including duplicates — while UNION deduplicates the result, returning only distinct rows.
 
-UNION internally sorts or hashes the combined result to identify and remove duplicates, which adds computational cost proportional to the result size. UNION ALL just concatenates the two result sets, with no additional processing. This makes UNION ALL significantly faster, especially on large datasets.
+UNION removes duplicate projected rows, which can add sorting or hashing work. UNION ALL preserves multiplicity. Actual execution plans and performance depend on the engine and workload; benchmark the query instead of assuming a fixed speed difference.
 
 In data engineering, UNION ALL should be the default choice in almost all cases, for three reasons.
 
-First, performance: UNION ALL is consistently faster. On a warehouse query combining two large tables, the difference can be seconds versus minutes.
+First, performance: UNION ALL avoids set-level deduplication, which can reduce work when both forms otherwise meet the requirement. Measure the actual plan.
 
 Second, correctness for source combination: when you are combining data from multiple sources into one unified table — all payments from Stripe, Square, and Venmo into a single payments table — you typically want all records from all sources. A legitimate payment in Stripe that happens to have the same amount and timestamp as a Square payment would be silently removed by UNION but correctly preserved by UNION ALL.
 
@@ -1719,7 +1726,7 @@ for order_id, status in db.execute(query):
         'SCD Type 1 overwrites — simple but loses history. SCD Type 2 adds a new row with valid_from/valid_to dates — preserves full history, enables point-in-time queries. SCD Type 3 adds a previous-value column — simple but only one change back. Use SCD2 for dimensions where historical analysis matters.',
         'Choose appropriate temporal types and reporting timezones. PostgreSQL TIMESTAMPTZ represents an instant; local time conversion is also needed for local-day reporting, not only display. DATE_TRUNC signatures and supported types vary between warehouses.',
         'Query optimisation begins with measured plans, data distribution, and workload. Evaluate filter shape, projection, indexes, partition pruning, joins, and materialisation; optimizer behavior varies by engine and no single rule guarantees a faster query.',
-        'UNION ALL is almost always the right choice over UNION. UNION ALL is faster (no deduplication step) and preserves all records from all sources. Use UNION only when you explicitly want distinct values across two sets. When deduplication is needed, do it explicitly with ROW_NUMBER rather than implicitly with UNION.',
+        'Use UNION ALL when source-row multiplicity must be preserved; use UNION when distinct projected values are required. If selecting a business version, define the key and stable ordering explicitly. Measure actual performance rather than assuming a fixed speed difference.',
       ]} />
 
       <HighlightBox>

@@ -35,7 +35,7 @@ print(clean)`,
     answer: 'SQL for data engineers goes beyond SELECT: window functions, CTEs, deduplication, NULL handling and set operations are the tools you use to build and debug pipelines and answer analysts\' questions against large tables.',
     points: [
       'Window functions compute per-group values without collapsing rows.',
-      'Deduplicate with ROW_NUMBER and keep rn = 1.',
+      'Use ROW_NUMBER with a meaningful stable tie-breaker to choose a version per key.',
       'CTEs break a complex query into readable steps.',
     ],
     example: {

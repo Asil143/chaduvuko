@@ -373,8 +373,8 @@ for n, batch in enumerate(chunks(csv.DictReader(data), size=3), start=1):
   [`${E}/sql-for-de`]: {
     answer: 'Data engineers lean on a few advanced SQL tools daily: window functions (ROW_NUMBER, RANK, LAG, running totals), CTEs to structure multi-step logic, deduplication with ROW_NUMBER, and careful NULL handling.',
     points: [
-      'Deduplicate with ROW_NUMBER() OVER (PARTITION BY key ORDER BY updated_at DESC) and keep rn = 1.',
-      'Give LAG and LEAD a default for the first and last rows.',
+      'Deduplicate with ROW_NUMBER using a meaningful, stable ordering and unique tie-breaker.',
+      'Choose a LAG or LEAD default only when it matches the business rule.',
       'COALESCE turns NULLs into explicit defaults.',
     ],
     example: {
