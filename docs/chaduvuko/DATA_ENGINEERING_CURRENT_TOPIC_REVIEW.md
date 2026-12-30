@@ -554,11 +554,46 @@ snippets parsed as YAML, including the reviewed environment and six steps;
 the local production preview contained the revised guidance and quick answer.
 No GitHub Actions workflow, environment approval, pre-commit hook, Snowflake,
 dbt or Git LFS service was executed. The 55-minute label is an unmeasured
-estimate. Production deployment remains to be verified.
+estimate. Vercel reported deployment successful and the official lesson page
+showed the revised CI and revert guidance.
+
+## Lesson 18: Working with APIs
+
+Source: [`working-with-apis.tsx`](../../content/data-engineering/working-with-apis.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| REST fundamentals | Substantive | Part 02 covers requests, methods, responses, status handling and REST versus GraphQL and gRPC. Provider behavior must be checked separately. |
+| Pagination patterns | Substantive | Part 04 demonstrates offset, cursor and next-URL approaches, bounded requests, loop detection, trusted origins and replay limitations. |
+| OAuth 2.0 | Substantive | Part 03 explains client credentials, authorization code, token expiry and secret handling; examples do not establish provider integration. |
+| Rate limiting & backoff | Substantive | Part 05 implements Retry-After handling and a per-process token bucket; Part 08 adds bounded retries and jitter. Shared quotas require coordination. |
+| Checkpointing | Substantive | Part 04 implements a persistent page checkpoint atomically with local SQLite writes; Part 08 and the workshop explain durable boundaries and replay. The assembled fictional pipeline separately restarts a fixed interval rather than persisting a page checkpoint. |
+| Webhooks | Substantive | Part 06 discusses authentication, durable receipt, duplicate handling, replay and reconciliation; provider delivery was not exercised. |
+
+Review: bounded all four pagination examples, explicitly fail incomplete runs,
+detect repeated cursors before yielding their pages, and explain short-page and
+provider consistency assumptions. Corrected status, OAuth, token-bucket,
+logging and quick-answer overstatements. The assembled example now closes its
+connection, records only failure types in its minimal local file, reports
+rejected records as incomplete, and distinguishes that file from replayable
+quarantine. Added a runnable SQLite page-checkpoint fixture and recovery
+guidance. The vendor endpoint and response are fictional.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. Offline tests extracted the actual
+four pagination snippets and checked normal completion, invalid caps, page
+limits and repeated cursors where applicable. The local SQLite fixture was
+tested for page-cap resume, rollback on both page and checkpoint write failure,
+completion and rerun. The production preview showed the new checkpoint, limit,
+rate and quick-answer guidance. The three official reference links returned
+HTTP 200. No live API, OAuth provider, PostgreSQL, distributed
+limiter or webhook integration was exercised; the 75-minute label is an
+unmeasured estimate. The local checkpoint is not a verified capability of the
+assembled example or a distributed integration. Production deployment remains
+to be verified.
 
 ## Next
 
-Deploy and verify lesson 17, then review lesson 18 (`working-with-apis`) and
-continue sequentially. After these reviews, 39 lessons and 273 tags remain
-without a disposition in this ledger. External service integrations and
-advertised reading times remain unverified.
+Review lesson 19 and continue sequentially. After these reviews, 38 lessons and 267
+tags remain without a disposition in this ledger. External service integrations
+and advertised reading times remain unverified.

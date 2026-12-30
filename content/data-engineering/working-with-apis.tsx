@@ -177,7 +177,7 @@ export default function WorkingWithAPIsModule() {
   return (
     <LearnLayout
       title="Working with APIs — REST, Auth, Pagination, Rate Limits"
-      description="How APIs work, every auth pattern, all pagination styles, rate limits, and webhooks vs polling — built as one real payment-ingestion pipeline, not a wall of unrelated snippets."
+      description="How APIs work, common authentication and pagination patterns, rate limits, and webhooks vs polling — connected through an illustrative payment-ingestion pipeline."
       section="Data Engineering — Lesson 18"
       readTime="75 min"
     >
@@ -319,12 +319,12 @@ X-RateLimit-Reset: 1710720000
           keys={['code', 'meaning', 'action']}
           rows={[
             { code: '200 / 201', meaning: 'Success; body depends on the endpoint', action: 'Validate and process the response' },
-            { code: '202 Accepted', meaning: 'Request received, processing async', action: 'Poll for the result' },
-            { code: '400 Bad Request', meaning: 'Your request is malformed', action: 'Log and send to DLQ — do not retry' },
+            { code: '202 Accepted', meaning: 'Request accepted, processing not complete', action: 'Follow the documented status mechanism' },
+            { code: '400 Bad Request', meaning: 'Request rejected as invalid', action: 'Investigate the cause; do not blindly retry' },
             { code: '401 Unauthorized', meaning: 'Credentials missing, invalid or expired', action: 'Refresh if supported; otherwise alert' },
-            { code: '404 Not Found', meaning: 'Resource does not exist', action: 'Log a warning, may have been deleted' },
+            { code: '404 Not Found', meaning: 'Resource not found or not disclosed', action: 'Investigate the endpoint, access and source contract' },
             { code: '429 Too Many Requests', meaning: 'Rate limit exceeded', action: 'Back off and retry (Part 05)' },
-            { code: '5xx', meaning: "Something failed on their end", action: 'Retry with exponential backoff' },
+            { code: '5xx', meaning: "Server error", action: 'Retry documented transient errors only when safe' },
           ]}
         />
 
@@ -417,8 +417,9 @@ requests.get(url, params={'api_key': API_KEY})`}</CodeBox>
 
         <Para>
           OAuth 2.0 is the standard for delegated authorisation — your pipeline
-          gets a limited, time-boxed token instead of ever seeing a real
-          password. Providers such as Salesforce, Google Analytics and HubSpot
+          gets scoped access under the provider's policy. Tokens can expire or
+          be revoked; client credentials and refresh tokens remain sensitive.
+          Providers such as Salesforce, Google Analytics and HubSpot
           offer OAuth-based access. <strong>Client Credentials</strong> is a
           server-to-server grant when the provider supports it; other resources
           can require user consent or another provider-specific flow.
@@ -603,20 +604,21 @@ def is_jwt_expired(token, buffer_seconds=60):
           duplicated without an error, depending on ordering and the change.
         </Para>
 
-        <CodeBox label="A minimal offset-paginated fetch loop">{`def fetch_all_offset(base_url, headers, limit=100):
-    page = 1
-    while True:
+        <CodeBox label="A minimal offset-paginated fetch loop">{`def fetch_all_offset(base_url, headers, limit=100, max_pages=100):
+    if limit < 1 or max_pages < 1:
+        raise ValueError('limit and max_pages must be positive')
+    for page in range(1, max_pages + 1):
         resp = requests.get(base_url, headers=headers, params={'page': page, 'limit': limit}, timeout=30)
         resp.raise_for_status()
         items = resp.json()['items']  # required by this example's API contract
         if not isinstance(items, list):
             raise ValueError('items must be a list')
         if not items:
-            break
+            return
         yield from items
         if len(items) < limit:
-            break
-        page += 1`}</CodeBox>
+            return
+    raise RuntimeError('pagination exceeded max_pages; run is incomplete')`}</CodeBox>
 
         <Callout type="tip">
           Reach for offset pagination only for small, largely static datasets,
@@ -637,11 +639,13 @@ def is_jwt_expired(token, buffer_seconds=60):
           guarantees still matter. Measure performance and reconcile results.
         </Para>
 
-        <CodeBox label="A cursor-paginated fetch loop, with a checkpoint you'll extend in Part 08">{`def fetch_all_cursor(url, headers, params):
+        <CodeBox label="A cursor-paginated fetch loop, with a checkpoint you'll extend in Part 08">{`def fetch_all_cursor(url, headers, params, max_pages=100):
+    if max_pages < 1:
+        raise ValueError('max_pages must be positive')
     cursor = None  # extraction-only example; caller owns durable checkpoints
     seen_cursors = set()
 
-    while True:
+    for _ in range(max_pages):
         request_params = {**params, **({'cursor': cursor} if cursor else {})}
         resp = requests.get(url, headers=headers, params=request_params, timeout=30)
         resp.raise_for_status()
@@ -650,22 +654,84 @@ def is_jwt_expired(token, buffer_seconds=60):
         items = data['items']
         if not isinstance(items, list):
             raise ValueError('items must be a list')
-        yield from items
-
-        cursor = data.get('cursor')
+        next_cursor = data.get('cursor')
         # Never persist a cursor before the caller commits the page's output.
 
-        if not cursor:
-            break
-        if cursor in seen_cursors:
+        if next_cursor and next_cursor in seen_cursors:
             raise RuntimeError('pagination cursor did not progress')
-        seen_cursors.add(cursor)`}</CodeBox>
+        if next_cursor:
+            seen_cursors.add(next_cursor)
+        yield from items
+        if not next_cursor:
+            return
+        cursor = next_cursor
+    raise RuntimeError('pagination exceeded max_pages; run is incomplete')`}</CodeBox>
 
         <Para>
           This generator fetches records but does not know whether the caller has committed them.
           For resumability, commit each page and its next cursor together, or commit the page
           first and allow idempotent replay if checkpoint persistence fails. Saving a cursor
           while its records remain in a memory buffer can skip data after a crash.
+          The page cap bounds requests but is not a completeness guarantee; an
+          exceeded cap fails the run. The offset example assumes the provider
+          guarantees that a short page is the last page.
+        </Para>
+
+        <SubSubTitle>Practice — commit a page and its checkpoint together</SubSubTitle>
+        <Para>
+          This runnable SQLite fixture persists both rows and the next cursor in
+          one local transaction. Interrupt it after a committed page and rerun
+          with the same database file to resume. A missing checkpoint starts at
+          the first page; a completed flag distinguishes the end from that
+          initial state. The fixture models one writer and immutable pages,
+          not an actual API or a distributed database.
+        </Para>
+        <CodeBox label="Local page-level checkpoint with an offline fixture">{`import sqlite3
+
+PAGES = {
+    None: ([('p1', 'paid'), ('p2', 'paid')], 'page-2'),
+    'page-2': ([('p3', 'pending')], None),
+}
+
+def load_pages(conn, max_pages=100):
+    if max_pages < 1:
+        raise ValueError('max_pages must be positive')
+    conn.execute('CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, status TEXT NOT NULL)')
+    conn.execute('CREATE TABLE IF NOT EXISTS checkpoint (stream TEXT PRIMARY KEY, cursor TEXT, completed INTEGER NOT NULL)')
+    state = conn.execute("SELECT cursor, completed FROM checkpoint WHERE stream = 'fixture'").fetchone()
+    if state and state[1]:
+        return
+    cursor = state[0] if state else None
+    seen = {cursor} if cursor is not None else set()
+    for _ in range(max_pages):
+        rows, next_cursor = PAGES[cursor]  # replace only with a documented, bounded fetch
+        if next_cursor is not None and next_cursor in seen:
+            raise RuntimeError('pagination cursor did not progress')
+        with conn:
+            conn.executemany(
+                'INSERT INTO payments (id, status) VALUES (?, ?) '
+                'ON CONFLICT(id) DO UPDATE SET status = excluded.status', rows)
+            conn.execute(
+                "INSERT INTO checkpoint (stream, cursor, completed) VALUES ('fixture', ?, ?) "
+                'ON CONFLICT(stream) DO UPDATE SET cursor = excluded.cursor, completed = excluded.completed',
+                (next_cursor, int(next_cursor is None)))
+        if next_cursor is None:
+            return
+        seen.add(next_cursor)
+        cursor = next_cursor
+    raise RuntimeError('pagination exceeded max_pages; rerun to resume')
+
+with sqlite3.connect('api-checkpoint-demo.sqlite') as conn:
+    load_pages(conn)
+    print(conn.execute('SELECT id, status FROM payments ORDER BY id').fetchall())`}</CodeBox>
+        <Para>
+          If either write fails, the transaction rolls back both the page and
+          checkpoint. If the process stops after commit, the next run reads the
+          committed cursor. In production, scope checkpoints to a fixed source
+          and extraction window, coordinate concurrent workers, handle expired
+          cursors, and reconcile changes or late arrivals. An external sink and
+          a separate checkpoint store do not share this SQLite transaction;
+          use replay-safe writes and a recovery design for that boundary.
         </Para>
 
         <SubSubTitle>Style 3 — Next-URL / Link header</SubSubTitle>
@@ -685,11 +751,13 @@ def trusted_origin(url):
         raise ValueError('expected an HTTPS URL without userinfo')
     return (parts.scheme, parts.hostname, parts.port or 443)
 
-def fetch_all_next_url(start_url, headers):
+def fetch_all_next_url(start_url, headers, max_pages=100):
+    if max_pages < 1:
+        raise ValueError('max_pages must be positive')
     url = start_url
     origin = trusted_origin(start_url)
     seen = set()
-    while url:
+    for _ in range(max_pages):
         if trusted_origin(url) != origin or url in seen:
             raise ValueError('untrusted or repeated next URL')
         seen.add(url)
@@ -705,7 +773,10 @@ def fetch_all_next_url(start_url, headers):
         yield from items
 
         next_url = data.get('next') or resp.links.get('next', {}).get('url')
-        url = urljoin(resp.url, next_url) if next_url else None`}</CodeBox>
+        url = urljoin(resp.url, next_url) if next_url else None
+        if not url:
+            return
+    raise RuntimeError('pagination exceeded max_pages; run is incomplete')`}</CodeBox>
         <Para>
           Requests exposes parsed Link relations as <code style={inlineCode}>response.links</code>.
           This illustrative endpoint returns an object with <code style={inlineCode}>items</code>;
@@ -799,7 +870,8 @@ def handle_rate_limit_response(response):
           pipeline should rarely trigger one at all. A <strong>token
           bucket</strong> smooths this out: a bucket holds a fixed number of
           tokens, refills at a steady rate, and every call consumes one token,
-          waiting if none are available.
+          waiting if none are available. This implementation starts full and
+          permits an initial burst up to its configured capacity.
         </Para>
 
         <CodeBox label="A minimal token bucket limiter">{`import math, threading, time
@@ -840,10 +912,11 @@ class TokenBucketRateLimiter:
         <TryThis>
           Set <code style={inlineCode}>calls_per_second=2</code> and call{' '}
           <code style={inlineCode}>acquire()</code> in a tight loop 10 times
-          with a timestamp printed each time. You'll see the calls naturally
-          space themselves roughly 0.5s apart — the bucket enforcing the rate
-          without you writing any explicit <code style={inlineCode}>sleep</code>{' '}
-          logic yourself.
+          with a timestamp printed each time. The first two calls can happen
+          immediately because the bucket starts full; subsequent calls are
+          paced at roughly 0.5s apart, subject to scheduling. Set{' '}
+          <code style={inlineCode}>burst_size=1</code> to allow only one
+          initially available token.
         </TryThis>
       </section>
 
@@ -1065,16 +1138,16 @@ def parse_timestamp(raw, epoch_unit="seconds"):
       {/* ── Part 08 — Building the Production Pipeline ────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 08 — Building the Production Pipeline" />
-        <SectionTitle>Assembling Everything Into One Real Ingestion Pipeline</SectionTitle>
+        <SectionTitle>Assembling an Illustrative Ingestion Pipeline</SectionTitle>
 
         <Para>
-          Every piece so far has been in isolation. Now they combine into the
-          actual FreshCart payment-ingestion pipeline this lesson has been
-          building toward — five properties stacked in order: authenticated,
-          rate-limited, resumable, defensive, and idempotent.
+          Every piece so far has been in isolation. Now they combine into an
+          illustrative FreshCart payment-ingestion pipeline. It demonstrates
+          authentication, pacing, bounded replay and validation, but is not a
+          deployed service or a complete provider-specific implementation.
         </Para>
 
-        <SubSubTitle>Step 1 — configuration and structured logging</SubSubTitle>
+        <SubSubTitle>Step 1 — configuration and logging</SubSubTitle>
 
         <CodeBox label="payment_ingestion.py — setup">{`import os, json, time, logging, uuid
 import psycopg2
@@ -1089,9 +1162,10 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger('payment_ingestion')`}</CodeBox>
 
         <Para>
-          <code style={inlineCode}>RUN_ID</code> gets attached to every log line
-          for this run — when three pipeline runs overlap in a shared log file
-          at 2 AM, this is what lets you filter to just the one that failed.
+          <code style={inlineCode}>RUN_ID</code> appears in the start message.
+          To attach it to every line, configure a logging adapter or filter and
+          a formatter with a run ID field; the basic configuration above does
+          not do that automatically.
         </Para>
 
         <SubSubTitle>Step 2 — an authenticated fetch with retry, rate limiting, and backoff</SubSubTitle>
@@ -1138,58 +1212,63 @@ def api_get(path, params, max_retries=5):
           Part 05's rate limiting and backoff — expressed as code, nothing new.
         </Para>
 
-        <SubSubTitle>Step 3 — paginated fetch with a checkpoint</SubSubTitle>
+        <SubSubTitle>Step 3 — bounded paginated fetch and checkpoint design</SubSubTitle>
 
-        <CodeBox label="A bounded replay baseline; cursor persistence belongs after durable writes">{`def fetch_payments(from_ts, to_ts):
+        <CodeBox label="A bounded replay baseline; cursor persistence belongs after durable writes">{`def fetch_payments(from_ts, to_ts, max_pages=100):
+    if max_pages < 1:
+        raise ValueError('max_pages must be positive')
     cursor = None
     seen_cursors = set()
 
-    while True:
+    for _ in range(max_pages):
         params = {'from': from_ts, 'to': to_ts, 'count': 100, **({'cursor': cursor} if cursor else {})}
         data = api_get('/payments', params)
 
         items = data['items']
         if not isinstance(items, list):
             raise ValueError('items must be a list')
-        yield from items
-
-        cursor = data.get('cursor')
-        if cursor:
-            if cursor in seen_cursors:
+        next_cursor = data.get('cursor')
+        if next_cursor:
+            if next_cursor in seen_cursors:
                 raise RuntimeError("pagination cursor did not progress")
-            seen_cursors.add(cursor)
-        if not cursor:
-            break
+            seen_cursors.add(next_cursor)
+        yield from items
+        if not next_cursor:
+            return
+        cursor = next_cursor
 
     # A failed run restarts this fixed interval. Idempotent writes absorb replay.
-    # For large intervals, use page-level transactions with durable checkpoints.`}</CodeBox>
+    # For large intervals, use page-level transactions with durable checkpoints.
+    raise RuntimeError('pagination exceeded max_pages; run is incomplete')`}</CodeBox>
 
-        <SubSubTitle>Step 4 — parse defensively, route failures to a dead-letter queue</SubSubTitle>
+        <SubSubTitle>Step 4 — parse defensively and record failures</SubSubTitle>
 
-        <CodeBox label="Record invalid rows in a DLQ and mark the run incomplete">{`def parse_payment_safe(raw):
+        <CodeBox label="Record failure types and mark the run incomplete">{`def parse_payment_safe(raw):
     try:
         record = parse_payment(raw)   # from Part 07
         if record['amount'] is None or record['amount'] < 0:
             raise ValueError(f"invalid amount: {raw.get('amount')}")
         return record
     except (KeyError, TypeError, ValueError, OverflowError) as e:
-        with open(DLQ_PATH, 'a') as f:
-            f.write(json.dumps({'error': str(e), 'record': raw}) + '\\n')
-        log.warning('Record sent to DLQ: %s', e)
+        with open(DLQ_PATH, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'error_type': type(e).__name__}) + '\\n')
+        log.warning('Record rejected: error_type=%s', type(e).__name__)
         return None`}</CodeBox>
 
         <Para>
-          The dead-letter queue is what makes a bad record a Tuesday-afternoon
-          investigation instead of a failed pipeline run at 6 AM — one
-          malformed row can be recorded separately while good rows load. The
+          A dead-letter queue can make a bad record an actionable investigation:
+          malformed rows are quarantined separately while good rows load. The
           run must still report incomplete data, alert an operator, and provide
-          a remediation path. Protect DLQ contents and ensure the directory is
-          writable; a DLQ write failure must fail the run.
+          a remediation path. This minimal local file omits raw data and cannot
+          replay a record by itself. A real quarantine needs an approved,
+          durable, access-controlled reference or payload, retention and replay
+          procedures. Ensure the directory is writable; a write failure must
+          fail the run.
         </Para>
 
         <SubSubTitle>Step 5 — idempotent writes</SubSubTitle>
 
-        <CodeBox label="An upsert, keyed on the provider's own ID — the whole idempotency story in one query">{`from psycopg2.extras import execute_values
+        <CodeBox label="An illustrative upsert keyed on the provider's own ID">{`from psycopg2.extras import execute_values
 
 def upsert_batch(records, conn):
     rows = [(r['payment_id'], r['amount'], r['currency'], r['status'], r['created_at']) for r in records]
@@ -1223,7 +1302,8 @@ def upsert_batch(records, conn):
 
     processed, skipped, batch = 0, 0, []
 
-    with psycopg2.connect(os.environ['DATABASE_URL']) as conn:
+    from contextlib import closing
+    with closing(psycopg2.connect(os.environ['DATABASE_URL'])) as conn:
         for raw in fetch_payments(from_ts, to_ts):
             parsed = parse_payment_safe(raw)
             if parsed is None:
@@ -1237,7 +1317,7 @@ def upsert_batch(records, conn):
             processed += upsert_batch(batch, conn)
 
     if skipped:
-        raise RuntimeError(f'Pipeline incomplete: processed={processed} sent_to_dlq={skipped}')
+        raise RuntimeError(f'Pipeline incomplete: processed={processed} rejected={skipped}')
     log.info('Pipeline complete: processed=%d skipped=%d', processed, skipped)`}</CodeBox>
         <Para>
           The processed count is the number of records submitted to upsert, not
@@ -1300,13 +1380,20 @@ def upsert_batch(records, conn):
           </Para>
 
           <SubSubTitle>Step 2 — test with curl before writing any code</SubSubTitle>
-          <CodeBox label="Manual exploration, before any pipeline code exists">{`          curl --fail --silent --show-error -H "X-API-Key: $SHIPFAST_API_KEY" \\
+          <CodeBox label="Manual exploration, before any pipeline code exists">{`          curl --fail --silent --show-error --max-time 30 -H "X-API-Key: $SHIPFAST_API_KEY" \\
                "https://api.shipfast.example/v2/deliveries?date=2026-03-17&limit=5"
           # Illustrative URL: replace with the documented provider endpoint.`}</CodeBox>
           <Output label="response">{`{
   "data": [ ... ],
   "pagination": { "cursor": "eyJpZCI6MTI...", "has_more": true, "total": 48234 }
 }`}</Output>
+          <Para>
+            This fictional endpoint is not a live service. The command illustrates
+            the request shape, but credentials in command-line arguments can be
+            visible to other users or process-monitoring tools. Use the approved
+            credential mechanism for your environment and never run it with real
+            credentials against an unverified endpoint.
+          </Para>
           <Para>
             One request, and three of Part 04's exact concepts are already
             confirmed: cursor-based, a <code style={inlineCode}>total</code>{' '}
@@ -1435,13 +1522,13 @@ Three things support it. First, use a unique business key and a deliberate upser
           },
           {
             q: 'Q5. What is OAuth 2.0, and when would a pipeline use it instead of a simple API key?',
-            a: `OAuth 2.0 grants limited, time-boxed access without ever sharing a real password — a token represents a specific set of permissions instead.
+            a: `OAuth 2.0 authorizes scoped access under the provider's rules; token lifetime and revocation depend on its implementation.
 
 A pipeline reaches for it in two situations. The first is accessing user-specific data on a third-party platform when user consent is required. An Authorization Code flow can issue a refresh token where supported; it may be rotated, revoked or expire, and renewed consent may be necessary.
 
 The second is server-to-server access where the provider supports the Client Credentials grant. Short-lived tokens can limit exposure time, but the client credential itself remains sensitive; scope, storage, rotation and provider policy matter as well.
 
-The practical cost: an API-key pipeline sends the same string forever, while an OAuth pipeline must track token expiry and refresh proactively — more moving parts, but required whenever the API mandates it.`,
+The practical cost: both API keys and OAuth credentials need secure storage and rotation. An OAuth pipeline must also manage token lifetime and renewal as supported by its provider.`,
           },
         ].map((item, i) => (
           <div key={i} style={{

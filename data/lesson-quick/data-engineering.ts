@@ -448,11 +448,11 @@ git push -u origin fix/orders-dedup     # open a pull request; configured checks
   },
 
   [`${E}/working-with-apis`]: {
-    answer: 'Ingesting from an API means sending authenticated HTTP requests, following pagination until the data is complete, respecting rate limits (429 with Retry-After), and retrying server errors with backoff while failing fast on client errors.',
+    answer: 'API ingestion uses authenticated requests, provider-specific pagination and rate limits, and bounded retries for documented transient failures. Completion and safe retries depend on the provider contract; a checkpoint alone does not guarantee completeness.',
     points: [
-      '2xx success; 4xx your request is wrong; 5xx retry with backoff.',
-      'Prefer cursor pagination: stable under writes and resumable.',
-      'Store a checkpoint so a failed run resumes where it stopped.',
+      'Some 4xx responses, including 429, can be retryable; not every 5xx operation is safe to retry.',
+      'Cursor stability and expiry depend on the provider; reconcile changing data.',
+      'Persist checkpoints after durable writes and design for safe replay.',
     ],
     example: {
       label: 'Follow a cursor until there are no more pages',
