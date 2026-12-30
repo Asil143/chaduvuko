@@ -157,11 +157,43 @@ were executed against local SQLite and returned their documented results.
 266 syntax blocks). `npm run lint` passed with three existing unrelated
 warnings; `npm run build` passed its catalog, SEO, lesson-date, quick-results
 and Data Engineering checks. No external provider integration or PostgreSQL
-execution was performed.
+execution was performed. The follow-up deployment succeeded, and both SQL
+exercises were visible on the official lesson pages.
+
+## Lesson 05: Data Engineer vs Analyst vs Scientist vs ML Engineer
+
+Source: [`de-vs-other-roles.tsx`](../../content/data-engineering/de-vs-other-roles.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Data engineer vs data analyst | Substantive | Parts 02–03 compare pipelines and analysis while recognizing that both roles can model data and investigate quality. |
+| Data engineer vs data scientist | Substantive | Parts 02 and 04, plus interview Q1 and Q3, compare reliable data systems with modeling and data preparation, including shared ownership. |
+| Data engineer vs ML engineer | Substantive | Parts 02 and 05 compare analytical and ML-serving pipelines without using freshness as a fixed role boundary. |
+| Who works with whom | Substantive | Parts 06 and 09 illustrate handoffs; the incident workshop assigns evidence collection to owners while allowing roles to be combined. |
+| Which role to target | Substantive | Part 08 provides interest questions, alternative learning paths and a project-based comparison; timelines are illustrations, not hiring promises. |
+
+Review: changed an unsupported claim that one career route is universally
+most accessible and expanded the self-assessment into a concrete project
+comparison. Corrected the workshop's unit-conversion example: a duration in
+milliseconds interpreted as seconds is 1,000 times too large, with an explicit
+120-second fixture. Updated the quick-answer label to include all four roles
+and clarified that pipeline ownership varies. Replaced an AWS least-privilege
+link that returned 404 with the accessible official IAM best-practices page.
+The Microsoft certification page confirms the Azure Data Engineer credential
+retired March 31, 2025. All other checked references returned HTTP 200 except
+the BLS Seattle page, which returned HTTP 403 to the reviewing client; its
+availability to other readers is unverified. Existing title-specific salary
+illustrations lack a source and date and are explicitly marked unverified,
+not evidence of current offers. Study durations are unmeasured illustrations.
+
+Validation: the duration conversion fixture was checked locally; `npm run
+validate:de`, `npm run lint`, and `npm run build` passed, with three existing
+unrelated lint warnings. The local production-build preview showed the revised
+exercise, quick answer and AWS reference. External ML systems were not run.
 
 ## Next
 
-Validate and deploy the follow-up corrections to lessons 03 and 04, then review
-lesson 05 (`de-vs-other-roles`) and continue sequentially. After these two
-reviews, 52 lessons and 342 tags remain without a disposition in this ledger.
-External service integrations and advertised reading times remain unverified.
+Validate and deploy the lesson 05 corrections, then review lesson 06
+(`de-usa-job-market`) and continue sequentially. After these reviews, 51 lessons
+and 337 tags remain without a disposition in this ledger. External service
+integrations and advertised reading times remain unverified.

@@ -125,7 +125,7 @@ Quality          dbt tests / Great Expectations`,
       'ML engineers turn models into reliable production services.',
     ],
     example: {
-      label: 'The same orders data, three roles\' questions',
+      label: 'The same orders data, four roles\' questions',
       lang: 'text',
       code: `Data engineer   Did last night's orders load completely and on time?
 Data analyst    Which store had the most revenue in March?
@@ -137,7 +137,7 @@ ML engineer     How do we serve that forecast to the app in 50 ms?`,
       question: 'Who typically owns the pipeline that loads raw orders into the warehouse?',
       options: ['Data analyst', 'Data engineer', 'Data scientist', 'ML engineer'],
       answer: 1,
-      explanation: 'Moving data reliably into the platform is the data engineer\'s core responsibility.',
+      explanation: 'Data engineers commonly own ingestion, although analysts, platform engineers or other roles may share that responsibility on a particular team.',
     },
   },
 

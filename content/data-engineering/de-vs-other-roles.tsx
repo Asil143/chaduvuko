@@ -168,7 +168,7 @@ export default function RolesComparisonModule() {
               { role: 'Data Engineer',   color: '#00e676', question: '"Is the data getting where it needs to go, reliably and at scale?"' },
               { role: 'Data Analyst',    color: '#7b61ff', question: '"What does the data tell us about what happened and why?"' },
               { role: 'Data Scientist',  color: '#f97316', question: '"What will likely happen next, and what factors drive it?"' },
-              { role: 'ML Engineer',     color: '#4285f4', question: '"How do we serve model predictions reliably to millions of users?"' },
+              { role: 'ML Engineer',     color: '#4285f4', question: '"How do we run and monitor ML systems reliably for their users?"' },
             ].map((item) => (
               <div key={item.role} style={{
                 borderLeft: `3px solid ${item.color}`,
@@ -968,11 +968,11 @@ planning                 Serves predictions in real-time
         <SubTitle>The honest advice for non-IT background candidates</SubTitle>
 
         <Para>
-          If you are coming from a non-IT background, the most accessible path in
-          terms of a possible learning sequence is
-          <strong> Data Analyst → Data Engineer</strong>, or Data Engineer directly if
-          programming and systems work interest you. Accessibility and hiring time vary
-          with prior experience, location, portfolio, opportunities, and market conditions.
+          If you are coming from a non-IT background, one possible learning sequence is
+          <strong> Data Analyst → Data Engineer</strong>; another is to study data engineering
+          directly if programming and systems work interest you. Neither is universally more
+          accessible. Consider prior skills, local opportunities, time, cost and the work you
+          enjoy; accessibility and hiring time vary with the individual and market.
         </Para>
 
         <Para>
@@ -1012,6 +1012,18 @@ Practice consistently and check current job and exam requirements.`}</CodeBox>
           that against the role you're currently pursuing or studying for — if they
           disagree, that's worth sitting with rather than dismissing.
         </TryThis>
+
+        <SubTitle>Turn the comparison into evidence</SubTitle>
+        <Para>
+          Try a small project from two role perspectives using the same public or fictional
+          dataset. For engineering, document an ingestion contract, a failed-run recovery
+          and a data-quality check. For analysis, define a metric, investigate a question
+          and explain a limitation. For science, state a hypothesis or prediction target,
+          choose a time-aware evaluation and explain possible leakage. For ML engineering,
+          document a serving interface, input validation, monitoring and rollback. You do not
+          need to build all four: compare what you enjoyed with current job descriptions and
+          record the evidence and gaps you would discuss in an interview.
+        </Para>
       </section>
 
       <Divider />
@@ -1383,9 +1395,9 @@ Did user behavior or the metric change?        Analyst + product: cohort analysi
 Who coordinates the incident?                  Named incident lead, not a job title`}</WorkshopCode>
         <p>These are typical responsibilities, not universal job descriptions. Analytics engineers often own modeled SQL datasets and tests. Platform engineers may own shared compute and deployment tooling. In a small team one person may hold several responsibilities, but each dataset and service still needs an accountable owner.</p>
         <h3>Practice: write a useful handoff</h3>
-        <p>You discover that a source field changed from seconds to milliseconds. Write a handoff containing impact, affected interval, evidence, proposed repair and the owner needed for approval. Avoid “the model is bad” as the entire diagnosis.</p>
+        <p>You discover that a source duration field changed from seconds to milliseconds, but downstream code still interprets its raw value as seconds. Write a handoff containing impact, affected interval, evidence, proposed repair and the owner needed for approval. Avoid “the model is bad” as the entire diagnosis.</p>
         <WorkshopAnswer>
-          <p>A useful handoff states that feature age became 1,000 times larger after source version v2, identifies the first affected event and training run, and includes a query comparing raw and normalized timestamps. The source owner confirms the new unit, DE repairs normalization and rebuilds affected features, DS reevaluates the model, and the serving owner checks online parity before restoring normal traffic.</p>
+        <p>A useful handoff gives a concrete example: a duration of 120 seconds arrived as 120 before v2 and 120,000 milliseconds after v2; code that still interprets the raw value as seconds makes that feature 1,000 times too large. Identify the first affected event and training run, and compare raw and normalized values. The source owner confirms the new unit, DE repairs normalization and rebuilds affected features, DS reevaluates the model, and the serving owner checks online parity before restoring normal traffic.</p>
           <p>Assessment: explain why a successful pipeline does not prove model quality and why a model-quality alert does not prove that the data team caused the regression.</p>
         </WorkshopAnswer>
         <p>Further study: <a href="/learn/data-engineering/data-governance">dataset ownership and lineage</a> and <a href="/learn/ai-ml">the AI/ML learning path</a>.</p>
@@ -1420,7 +1432,7 @@ Who coordinates the incident?                  Named incident lead, not a job ti
           For the scenario and troubleshooting examples, see
           {' '}<a href="https://developers.google.com/machine-learning/crash-course/production-ml-systems/monitoring">Google's production ML monitoring guidance</a>,
           {' '}<a href="https://docs.cloud.google.com/architecture/mlops-continuous-delivery-and-automation-pipelines-in-machine-learning">Google Cloud MLOps validation guidance</a>, and
-          {' '}<a href="https://docs.aws.amazon.com/wellarchitected/latest/framework/sec_permissions_least_privileges.html">AWS least-privilege guidance</a>.
+          {' '}<a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html">AWS IAM best practices</a>.
         </Para>
       </section>
 
