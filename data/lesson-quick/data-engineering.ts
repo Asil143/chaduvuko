@@ -266,11 +266,11 @@ SELECT first_name FROM customers WHERE customer_id = 7;`,
   },
 
   [`${E}/warehouse-lake-lakehouse`]: {
-    answer: 'A data warehouse is a structured, columnar SQL database with schema-on-write and strong governance. A data lake is cheap object storage holding any file format with schema-on-read. A lakehouse adds an open table format (Delta, Iceberg, Hudi) to the lake for ACID transactions and warehouse-like SQL.',
+    answer: 'A warehouse is an analytical system commonly used for modeled data and SQL. A lake often holds varied data in object storage. A lakehouse combines lake storage with analytical table capabilities; transactions, governance and performance depend on the format, engine and configuration.',
     points: [
-      'Warehouses are fast and governed but cost more per GB.',
-      'A lake without formats, partitioning and a catalogue becomes a swamp.',
-      'A lakehouse keeps one copy of data for BI and ML.',
+      'Warehouse and lake costs depend on storage, compute, access, maintenance and the workload.',
+      'A lake needs ownership, discovery, validation and access controls; file layout and partitioning should fit its queries.',
+      'A lakehouse can support BI and ML on shared tables, but additional copies or serving layers may still be needed.',
     ],
     example: {
       label: 'A lakehouse table: Parquet files plus a transaction log',
@@ -282,10 +282,10 @@ SELECT first_name FROM customers WHERE customer_id = 7;`,
       static: true,
     },
     check: {
-      question: 'What does a lakehouse add to a data lake?',
-      options: ['Cheaper storage', 'ACID transactions through an open table format', 'Unstructured data support', 'A BI tool'],
+      question: 'What can a compatible transactional table format add to a data lake?',
+      options: ['Guaranteed lower total cost', 'Coordinated table snapshots and transactions', 'Automatic governance', 'A BI tool'],
       answer: 1,
-      explanation: 'Delta Lake, Iceberg and Hudi add a transaction log over Parquet files, giving ACID semantics on object storage.',
+      explanation: 'Delta Lake, Iceberg and Hudi use different metadata designs to manage table state. Transaction guarantees depend on supported operations, readers, writers and configuration.',
     },
   },
 

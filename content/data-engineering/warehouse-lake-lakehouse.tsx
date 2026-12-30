@@ -295,15 +295,17 @@ export default function WarehouseLakeLakehouseModule() {
         </Para>
 
         <Para>
-          An operational database (PostgreSQL, MySQL) is row-oriented and normalised —
+          An operational database (such as PostgreSQL or MySQL) is often row-oriented
+          and normalized —
           optimised for fast individual record access with ACID transactions. An
           large analytical scan may compete with application queries; its actual
           impact depends on indexes, workload, hardware and capacity.
         </Para>
 
         <Para>
-          A data warehouse (Snowflake, BigQuery, Redshift) is columnar and typically
-          denormalised — often optimised for aggregate queries across many rows.
+          A data warehouse (such as Snowflake, BigQuery or Redshift) often uses columnar
+          storage and may use
+          denormalized models — often optimized for aggregate queries across many rows.
           Columnar storage, pruning and distributed execution can help, but performance
           depends on the system, query, data layout and resources. Both operational
           databases and warehouses can use multiple modelling approaches.
@@ -314,7 +316,7 @@ export default function WarehouseLakeLakehouseModule() {
                    category for the last 90 days?
 
 ON POSTGRESQL (operational database):
-  SELECT DATE(created_at), r.city, r.category, SUM(o.amount)
+  SELECT DATE(o.created_at), r.city, r.category, SUM(o.amount)
   FROM orders o
   JOIN restaurants r ON o.restaurant_id = r.id
   WHERE o.created_at >= NOW() - INTERVAL '90 days'
@@ -488,7 +490,8 @@ ON SNOWFLAKE (data warehouse):
       status VARCHAR(20) NOT NULL CHECK (status IN (...)),
       created_at TIMESTAMP NOT NULL
     );
-  Data that doesn't match this schema → REJECTED
+  Invalid types or enforced constraints may reject a row. Enforcement of
+  declared constraints varies by warehouse and configuration.
 
   New field added to source (restaurant_tier)?
     → May require ALTER TABLE and downstream compatibility work.
@@ -542,7 +545,7 @@ Trade-offs: configure validation, quality, governance and query optimization.`}<
           },
           {
             problem: 'Slow SQL performance without proper organisation',
-            detail: 'A plain S3 directory of JSON files is slow to query. Without Parquet format, date partitioning, and a proper query engine, even basic aggregations require full dataset scans. Many early data lakes stored raw JSON from APIs, making analytical queries impractically slow.',
+            detail: 'Querying raw JSON can require substantial parsing and scanning, depending on the engine, file layout, filters and workload. Columnar formats and suitable partitioning can reduce work for some queries, but neither a full scan nor a specific slowdown is inevitable. Measure representative queries.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -606,7 +609,7 @@ Trade-offs: configure validation, quality, governance and query optimization.`}<
               'Without validation, inconsistent data can enter the lake',
               'Plain files need a protocol for atomic multi-file publication',
               'Row-level changes require an appropriate rewrite or table format',
-              'Slow SQL without Parquet + partitioning + proper engine',
+              'Poor file layout and missing pruning can increase SQL scan work',
               'Becomes a swamp without active governance',
               'Fine-grained access control requires suitable services and policies',
             ].map((s, i) => (
@@ -783,7 +786,7 @@ availability and serialization depend on the writer and table configuration.`}</
               'Transactions for supported engines and operations',
               'Row-level updates and deletes with appropriate support',
               'Time travel while required metadata and data are retained',
-              'Schema evolution without full rewrites',
+              'Some schema evolution can avoid full rewrites, depending on format and engine',
               'Open formats can improve portability; test engine compatibility',
               'Supports ML training (Spark direct access) and SQL (warehouse)',
             ].map((s, i) => (
@@ -802,9 +805,9 @@ availability and serialization depend on the writer and table configuration.`}</
               textTransform: 'uppercase', marginBottom: 10,
             }}>Lakehouse weaknesses</div>
             {[
-              'More complex to set up and operate than a pure warehouse',
-              'Compaction and maintenance jobs required (VACUUM, OPTIMIZE)',
-              'Small file accumulation degrades performance over time',
+              'Setup and operating complexity depend on the platform and team',
+              'Compaction and cleanup may be needed; operations differ by format',
+              'Small files can degrade performance; measure and manage them',
               'SQL performance depends on workload, engine and configuration',
               'Some features and BI integrations differ between engines',
               'Requires understanding of Spark or another compute engine',
@@ -1360,7 +1363,7 @@ Existing files:        A, B, C`}</WorkshopCode>
         <WorkshopAnswer>
           <p>Only A is no longer referenced by the retained snapshot. B and C are still needed. If a reader still needs snapshot 1, expiring it may break that reader; protect it for the duration of the job. Real maintenance must also consider other snapshots, references, concurrent writes, retention policies and format-specific rules.</p>
         </WorkshopAnswer>
-        <p>Continue with <a href="/learn/data-engineering/lakehouse-architecture">lakehouse transactions and snapshots</a> and <a href="/learn/data-engineering/warehouse-concepts">warehouse execution</a>.</p>
+        <p>References: <a href="https://docs.delta.io/latest/concurrency-control.html">Delta concurrency control</a>, <a href="https://iceberg.apache.org/docs/latest/reliability/">Iceberg reliability</a>, <a href="https://hudi.apache.org/docs/concurrency_control/">Hudi concurrency control</a>, <a href="https://docs.snowflake.com/en/sql-reference/constraints-overview">Snowflake constraints</a>, and <a href="https://docs.aws.amazon.com/redshift/latest/dg/c-using-spectrum.html">Redshift Spectrum</a>. Continue with <a href="/learn/data-engineering/lakehouse-architecture">lakehouse transactions and snapshots</a> and <a href="/learn/data-engineering/warehouse-concepts">warehouse execution</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[

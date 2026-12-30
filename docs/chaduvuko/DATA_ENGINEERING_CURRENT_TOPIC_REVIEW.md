@@ -314,6 +314,7 @@ unmeasured estimate.
 Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the revised locking, atomicity and B-tree explanations.
+The revised locking explanation was visible on the official lesson page.
 
 ## Lesson 10: SQL vs NoSQL — The Real Difference
 
@@ -347,9 +348,35 @@ with three existing unrelated lint warnings. The local production preview
 showed the revised fixed-window explanation and quick answer; it did not
 execute the Redis script.
 
+## Lesson 11: Data Warehouse vs Data Lake vs Lakehouse
+
+Source: [`warehouse-lake-lakehouse.tsx`](../../content/data-engineering/warehouse-lake-lakehouse.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Warehouse design | Substantive | Part 02 discusses analytical access, modeling, typed schemas, constraints and cost; products differ. |
+| Data lake design | Substantive | Part 03 covers object storage, schema-on-read, governance, publication and data quality. |
+| Lakehouse evolution | Substantive | Part 04 explains table metadata, snapshots, maintenance and differences among Delta, Iceberg and Hudi; the workshop separates table and storage layers. |
+| Cost vs flexibility | Substantive | Parts 05 and 08 and interview Q5 compare workload and cost trade-offs; the figures are hypothetical, not provider quotes. |
+| Choosing the right one | Substantive | Parts 06–07 and the workshop assess architecture against workload, security, team and operational requirements. |
+
+Review: qualified overly broad claims about warehouse layouts, schema
+enforcement, JSON scans and lakehouse maintenance. Corrected the SQL example
+to qualify the order timestamp. The quick answer no longer assumes warehouse
+cost, lakehouse single-copy architecture, universal governance or identical
+metadata structures across table formats. Added official Delta, Iceberg,
+Hudi, Snowflake and Redshift references; all five URLs returned HTTP 200.
+The retention exercise is conceptual: no cloud warehouse or table format was
+provisioned. The 55-minute label is an unmeasured estimate.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the revised constraints, shared-table caveat and official references.
+
 ## Next
 
-Validate and deploy lesson 10, then review lesson 11
-(`warehouse-lake-lakehouse`) and continue sequentially. After these reviews,
-46 lessons and 312 tags remain without a disposition in this ledger. External
-service integrations and advertised reading times remain unverified.
+Validate deployment of lesson 11, then review lesson 12
+(`schemas-tables-keys`) and continue sequentially.
+After these reviews, 45 lessons and 307 tags remain without a disposition in
+this ledger. External service integrations and advertised reading times remain
+unverified.
