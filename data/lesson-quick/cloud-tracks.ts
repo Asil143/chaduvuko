@@ -82,29 +82,31 @@ SELECT * FROM signups ORDER BY joined;`,
   '/learn/data-engineering/python-for-de': {
     answer: 'Python for data engineers is about writing clear code that reads data, transforms it, handles errors and talks to cloud services. You do not need to be a software engineer; you need readable functions, good error handling and the standard data libraries.',
     points: [
-      'Read files in chunks so memory does not grow with file size.',
+      'Process chunks without retaining earlier batches; measure parser and sink memory.',
       'Handle expected errors; let real bugs surface.',
       'Read configuration and secrets from the environment.',
     ],
     example: {
-      label: 'Transform rows and skip the bad ones',
+      label: 'Transform rows and count invalid records',
       lang: 'python',
-      code: `rows = ["1,59.69", "2,", "3,17.95", "bad-row"]
+      code: `from decimal import Decimal, InvalidOperation
+
+rows = ["1,59.69", "2,", "3,17.95", "bad-row"]
 clean, dropped = [], 0
 for row in rows:
     try:
         order_id, amount = row.split(",")
-        clean.append((int(order_id), float(amount)))
-    except ValueError:
+        clean.append((int(order_id), Decimal(amount)))
+    except (ValueError, InvalidOperation):
         dropped += 1
 print("kept", clean)
 print("dropped", dropped, "bad rows")`,
     },
     check: {
       question: 'Why read a large file in chunks instead of all at once?',
-      options: ['It is required by Python', 'Memory stays constant regardless of file size', 'It sorts the data', 'It is the only way to read files'],
+      options: ['It is required by Python', 'It can avoid holding the whole file at once', 'It sorts the data', 'It is the only way to read files'],
       answer: 1,
-      explanation: 'Loading a huge file entirely can exhaust memory; chunking keeps usage bounded.',
+      explanation: 'Chunking can reduce peak memory if previous chunks are released; record size, parser buffers, transformations and sinks also matter.',
     },
   },
 

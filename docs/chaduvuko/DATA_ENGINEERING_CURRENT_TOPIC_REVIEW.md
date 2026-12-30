@@ -434,11 +434,44 @@ with three existing unrelated lint warnings. The local production preview
 contained the updated savepoint, isolation, bulk-update and psycopg2 guidance.
 SQLite examples execute locally; PostgreSQL, psycopg2, BigQuery and DynamoDB
 integrations and concurrency were not exercised. The 50-minute label is an
-unmeasured estimate. Production deployment of this batch remains to be verified.
+unmeasured estimate. Vercel reported deployment successful and the official
+lesson page contained the revised savepoint and isolation guidance.
+
+## Lesson 14: Python for Data Engineering
+
+Source: [`python-for-de.tsx`](../../content/data-engineering/python-for-de.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| File I/O at scale | Substantive | Part 02 covers chunked CSV reads, columnar projection, remote streaming and memory limits; the cloud example is not exercised. |
+| REST API calls | Substantive | Part 03 covers authentication, cursor pagination and rate-limit responses. The endpoint and output are fictional. |
+| Error handling & retries | Substantive | Part 04 classifies errors, shows bounded retries with jitter and discusses quarantine and recovery. |
+| Logging patterns | Substantive | Part 05 builds a structured formatter and discusses severity, collection and privacy. |
+| Generators | Substantive | Part 06 compares lazy and eager processing, then chains validation, transformation and bounded batches. |
+| Writing testable code | Substantive | Part 08 separates transformation from I/O and provides unit and mocked API examples; the workshop executes a local pure transformation. |
+
+Review: fixed the live quick answer's claim that chunking guarantees constant
+memory and replaced its binary-float money example with Decimal. Aligned the
+duplicate quick entry. Added a page cap and repeated-cursor detection to the
+pagination example, and a per-delay wait budget to the HTTP 429 example.
+Qualified broad file-processing claims, made the fictional scenario explicit,
+and corrected advice suggesting that logging alone is sufficient recovery.
+Seven referenced documentation URLs returned HTTP 200.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+contained the updated examples and active quick answer. An offline mock test of
+the exact pagination and retry snippets covered successful pagination, repeated
+cursors, the page cap and excessive Retry-After; the host's Python 3.9 needed
+postponed annotation evaluation for these Python 3.10+ snippets. The workshop
+uses local Python. No live API, cloud storage, PostgreSQL, Pydantic or
+provider-specific integration was exercised; the retry example's per-delay
+budget and request timeout are not an end-to-end deadline. The 80-minute
+label is an unmeasured estimate. Production deployment remains to be verified.
 
 ## Next
 
-Deploy and verify lesson 13, then review lesson 14 (`python-for-de`) and
-continue sequentially. After these reviews, 43 lessons and 296 tags remain
+Deploy and verify lesson 14, then review lesson 15 (`sql-for-de`) and
+continue sequentially. After these reviews, 42 lessons and 290 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

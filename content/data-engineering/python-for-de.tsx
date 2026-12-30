@@ -161,17 +161,15 @@ export default function PythonForDEModule() {
         <SectionTitle>What Python for Data Engineering Actually Looks Like</SectionTitle>
 
         <Para>
-          Python for data engineering is not the same as Python for web development,
-          data science, or automation scripting. The patterns, the error-handling
-          discipline, the memory constraints, and the testing approach are all
-          different. A data scientist&rsquo;s notebook that works perfectly for exploring
-          a sample becomes a 3 AM production disaster when it runs unattended against
-          the full 50 GB dataset.
+          Python for data engineering shares foundations with web development, data
+          science, and automation, but unattended pipelines need particular attention
+          to memory, recovery, observability, and testing. A notebook that works for
+          exploring a sample may fail when run unattended against a much larger dataset.
         </Para>
 
         <Para>
-          This lesson is built around one running example: <strong>FreshCart</strong>,
-          a 10-store grocery chain. Every night, each store&rsquo;s point-of-sale system
+          This lesson is built around one fictional example: <strong>FreshCart</strong>,
+          an illustrative 10-store grocery chain. Every night, each store&rsquo;s point-of-sale system
           drops an orders export into blob storage — anywhere from 50 MB on a slow
           Tuesday to 6 GB on the Saturday before Thanksgiving. Your job is to build
           the Python that reads those files, cleans them, and loads them into the
@@ -297,10 +295,10 @@ chunk 482: 40,120 rows (running total: 48,200,000)`}</Output>
         <SubSubTitle>Parquet — when a store&rsquo;s export is too big for CSV to be practical</SubSubTitle>
 
         <Para>
-          CSV chunking solves the memory problem, but it still means scanning every
-          byte of the file even if you only need three of its twenty columns. Parquet
-          is a columnar format: it stores each column separately with its own
-          statistics, so a reader can skip whole sections of the file it doesn&rsquo;t need.
+          CSV chunking can reduce peak memory, but selecting a few columns generally
+          still requires scanning the rows. Parquet is a columnar format, allowing
+          readers to project selected columns and, when supported by the layout and
+          statistics, skip row groups that cannot match a filter.
         </Para>
 
         <CodeBox label="orders_parquet.py — writing and reading with PyArrow">{`import pyarrow as pa
@@ -418,11 +416,13 @@ def fetch_refund(order_id: int) -> dict:
 
         <SubSubTitle>Paging through results</SubSubTitle>
 
-        <CodeBox label="refunds_api.py — following a cursor until the API stops giving you one">{`def fetch_all_refunds(store_id: int) -> list[dict]:
-    """Follow cursor-based pagination until the API returns no next cursor."""
-    refunds, cursor = [], None
+        <CodeBox label="refunds_api.py — following a cursor until the API stops giving you one">{`def fetch_all_refunds(store_id: int, max_pages: int = 100) -> list[dict]:
+    """Fetch a bounded, small result or fail explicitly when paging cannot finish."""
+    if max_pages < 1:
+        raise ValueError("max_pages must be at least one")
+    refunds, cursor, seen_cursors = [], None, set()
 
-    while True:
+    for _ in range(max_pages):
         params = {'store_id': store_id, 'limit': 200}
         if cursor:
             params['cursor'] = cursor
@@ -438,9 +438,12 @@ def fetch_refund(order_id: int) -> dict:
         refunds.extend(page['items'])
         cursor = page.get('next_cursor')
         if not cursor:
-            break
+            return refunds
+        if cursor in seen_cursors:
+            raise RuntimeError("API returned a repeated cursor")
+        seen_cursors.add(cursor)
 
-    return refunds`}</CodeBox>
+    raise RuntimeError("API pagination exceeded max_pages")`}</CodeBox>
 
         <Output>{`>>> len(fetch_all_refunds(store_id=14))
 340
@@ -466,9 +469,12 @@ def retry_after_seconds(value: str | None, fallback: float) -> float:
     except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("Invalid Retry-After header") from exc
 
-def fetch_refund_with_retry(order_id: int, max_attempts: int = 4) -> dict:
+def fetch_refund_with_retry(order_id: int, max_attempts: int = 4,
+                            max_wait: float = 60.0) -> dict:
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least one")
+    if max_wait < 0:
+        raise ValueError("max_wait must not be negative")
     for attempt in range(1, max_attempts + 1):
         resp = requests.get(f'https://payments.freshcart.internal/v1/refunds/{order_id}',
                              headers={'Authorization': f'Bearer {os.environ["PAYMENTS_API_TOKEN"]}'},
@@ -478,6 +484,8 @@ def fetch_refund_with_retry(order_id: int, max_attempts: int = 4) -> dict:
                 resp.raise_for_status()
             wait = retry_after_seconds(resp.headers.get('Retry-After'), 2 ** attempt)
             resp.close()
+            if wait > max_wait:
+                raise RuntimeError("Retry-After exceeds wait budget; reschedule")
             time.sleep(wait)
             continue
         resp.raise_for_status()
@@ -487,12 +495,13 @@ def fetch_refund_with_retry(order_id: int, max_attempts: int = 4) -> dict:
 
         <Para>
           This example retries only HTTP 429; a timeout still propagates. The server
-          may supply seconds or an HTTP date in <code>Retry-After</code>. Set an
-          operational time budget: if a required wait exceeds it, fail or reschedule
-          rather than retrying sooner than requested. Cursor pagination needs a
-          source-specific stability contract, repeated-cursor detection, and durable
-          checkpoints to make a completeness claim; the list example retains all
-          pages in memory and is intended for a small result.
+          may supply seconds or an HTTP date in <code>Retry-After</code>. The example
+          fails rather than retrying sooner than requested when the wait exceeds its
+          per-delay budget; request timeout is not a total run deadline. Pagination
+          has a page cap and repeated-cursor detection, but still needs a source-specific
+          stability contract and durable checkpoints for a completeness claim. The
+          list retains all pages in memory and is intended only for a small result.
+          The endpoint and output are fictional; network access is optional.
         </Para>
 
         <Callout type="tip">
@@ -1459,7 +1468,7 @@ ERROR indicates a failure that requires attention. The pipeline may have continu
             q: 'Q5. How would you handle an API that returns a different number of records on the same request when retried? How do you ensure your data is complete?',
             a: `            Different counts may reflect changing live data, eventual consistency, unstable pagination, filtering, incomplete responses, or another source-specific condition. Investigate the API contract rather than assuming a single cause.
 
-For a data ingestion pipeline, this means a simple "retry if count does not match" strategy will never terminate on a live API. Instead, I would use a different approach based on the nature of the data.
+For a data ingestion pipeline, a simple "retry if count does not match" strategy may never terminate on a changing API. Instead, I would use a different approach based on the nature of the data.
 
 If the source contract supports it, use a fixed half-open UTC window [start, next-day start), avoiding gaps in sub-second timestamps. A window closing does not guarantee late or eventually consistent records have arrived. Choose a delay and overlapping reprocessing window from observed lateness and the provider's guarantees, and monitor for later arrivals.
 
@@ -1492,7 +1501,7 @@ For completeness verification, reconcile against an authoritative total when ava
         {[
           {
             q: 'Using a bare except: that swallows every exception, including the ones you need to see',
-            a: 'A bare except: catches KeyboardInterrupt and SystemExit along with real bugs, and silently hides errors you actually needed to know about. Always catch specific exception types, and if you must catch broadly, use except Exception (not except:) and log the full exception before continuing.',
+            a: 'A bare except: catches KeyboardInterrupt and SystemExit along with real bugs. Catch expected, specific exception types. At a top-level boundary, an except Exception can report a sanitized error and re-raise; continue only when an explicit recovery policy makes it safe.',
           },
           {
             q: 'Using a mutable default argument like def add_record(record, cache={})',
@@ -1508,7 +1517,7 @@ For completeness verification, reconcile against an authoritative total when ava
           },
           {
             q: 'Catching an exception and doing nothing with it (except Exception: pass)',
-            a: 'This makes a real failure invisible — the pipeline appears to succeed while quietly dropping data. Every except block should either re-raise, write to a dead letter queue with the error (Part 04), or log at WARNING/ERROR with enough context to explain what happened.',
+            a: 'This makes a real failure invisible — the pipeline appears to succeed while quietly dropping data. Re-raise unexpected failures; quarantine expected invalid records only when the data contract permits it, and track their count. A log message alone does not make an incomplete run successful.',
           },
         ].map((item, i) => (
           <div key={i} style={{

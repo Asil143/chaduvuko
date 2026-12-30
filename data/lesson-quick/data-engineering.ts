@@ -339,7 +339,7 @@ SELECT product_name, unit_price FROM products LIMIT 3;`,
   [`${E}/python-for-de`]: {
     answer: 'Python for data engineering is about reliable plumbing: streaming large files in chunks, calling APIs with auth, pagination and rate limits, retrying only transient errors, logging in a structured way, and writing small functions you can test.',
     points: [
-      'Process big files in chunks or with generators; memory should not grow with file size.',
+      'Process large files incrementally; measure memory across readers, transformations and sinks.',
       'Retry transient errors with backoff; fail fast on permanent ones.',
       'Read configuration and secrets from the environment.',
     ],
@@ -366,7 +366,7 @@ for n, batch in enumerate(chunks(csv.DictReader(data), size=3), start=1):
       question: 'Which error should a pipeline retry?',
       options: ['401 Unauthorized', 'A schema validation failure', 'A 503 Service Unavailable', 'A missing configuration value'],
       answer: 2,
-      explanation: '503 is transient; retrying with backoff often succeeds. The others fail the same way every time.',
+      explanation: '503 may be transient; retry safe operations with bounded backoff. The others generally need a change before retrying.',
     },
   },
 
