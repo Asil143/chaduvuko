@@ -148,11 +148,10 @@ export default function DEEcosystemModule() {
         </Para>
 
         <Para>
-          Once you have that map, three things happen. First, every job posting becomes
-          readable — you can immediately categorise any tool you see. Second, learning a
-          new tool becomes fast — you already know what problem it solves, so you only need
-          to learn its specific API. Third, you can have intelligent conversations about
-          tool choices without having used every tool personally.
+          A map helps you identify the problems mentioned in job postings and relate unfamiliar
+          products to tools you know. It does not replace hands-on experience: learning a new
+          tool also means understanding its guarantees, operations, configuration and failure
+          modes. Use the map to frame informed questions, then verify the product's documentation.
         </Para>
 
         <SubTitle>The key insight — tools change, problems do not</SubTitle>
@@ -183,10 +182,10 @@ export default function DEEcosystemModule() {
           </div>
           <Para>
             When a job posting lists "Spark, Kafka, Airflow" it is not asking "have you memorised
-            these specific tools?" It is asking: "Do you understand distributed processing,
-            event streaming, and pipeline orchestration well enough to be productive?" The
-            tools are just the current industry vocabulary for those categories. Learn the
-            categories. The specific tools follow quickly.
+            these specific tools?" Some employers do require hands-on experience with named
+            products, while others value transferable knowledge of distributed processing,
+            event streaming and orchestration. Learn the categories, then build and honestly
+            describe practical experience with the tools relevant to the role.
           </Para>
         </HighlightBox>
 
@@ -231,7 +230,7 @@ export default function DEEcosystemModule() {
   [Object Stores     ]   Cheap, scalable storage for raw and processed files
 
   [6. Table Formats   ]   Delta Lake, Apache Iceberg, Apache Hudi
-  [& Data Lakes      ]   Add ACID transactions and SQL semantics to object storage
+  [& Data Lakes      ]   Table metadata and transactions with compatible engines
 
   [7. Data Warehouses ]   Snowflake, BigQuery, Redshift, Azure Synapse, ClickHouse
   [                  ]   Columnar SQL databases optimised for analytical queries
@@ -291,7 +290,7 @@ export default function DEEcosystemModule() {
 
             <SubTitle>Python — the dominant language</SubTitle>
             <Para>
-              Python is the primary language of data engineering. It runs ingestion scripts,
+              Python is a common language in data engineering. It runs ingestion scripts,
               orchestration logic, data quality checks, transformation code, and API integrations.
               Python dominates because: it has the richest ecosystem of data libraries (Pandas,
               PySpark, SQLAlchemy, requests, Pydantic), it is readable enough that analysts and
@@ -323,10 +322,10 @@ export default function DEEcosystemModule() {
 
             <SubTitle>Bash — the glue of the command line</SubTitle>
             <Para>
-              Bash scripts automate file operations, trigger pipeline runs, manage cron jobs,
-              and monitor processes. Every data engineer uses Bash regularly even if they do
-              not consider themselves a Bash programmer. The ability to chain Unix commands
-              and write basic shell scripts is a practical daily-use skill.
+              Bash scripts can automate file operations, trigger pipeline runs, manage cron jobs,
+              and monitor processes. Some teams use other shells or managed interfaces instead.
+              The ability to chain Unix commands and write basic shell scripts is a practical
+              skill where the team's environment supports them.
             </Para>
 
             <div style={{
@@ -374,10 +373,9 @@ export default function DEEcosystemModule() {
             </div>
 
             <Para>
-              Source systems are where data engineering begins. They are not tools data
-              engineers build — they are tools data engineers must deeply understand in order
-              to extract from them reliably. The production database, the event stream, the
-              vendor API — these are the wells your pipelines draw from.
+              Source systems provide data to a pipeline. Data engineers may build or operate
+              some sources and consume others owned by different teams. Understand the source's
+              contract before extracting from a production database, event stream or vendor API.
             </Para>
 
             <Para>
@@ -391,7 +389,7 @@ export default function DEEcosystemModule() {
    Files (CSV, JSON, XML, Parquet)        → Format parsing, schema detection
 
 2. HOW DOES DATA CHANGE?
-   Inserts only (event tables)     → Filter by max ID or timestamp
+   Inserts only (event tables)     → Use a reliable cursor; account for late commits
    Updates in-place (user profiles) → CDC, full load, or reliable update watermark
    Deletes (e.g. data removal)     → CDC, tombstones, or reconciliation with source
    Batch exports (daily dump)      → Full load or file diff comparison
@@ -936,10 +934,10 @@ The most important insight:
             </div>
 
             <Para>
-              Orchestration is what makes data pipelines run automatically, in the right order,
-              on a schedule, with failure handling, retries, and alerts. Without orchestration,
-              a data engineer would need to manually trigger every pipeline step in the right
-              sequence every day. Orchestration tools eliminate that entirely.
+              Orchestration coordinates pipeline dependencies, schedules or events, retries,
+              and alerts when configured. A simple scheduler or custom workflow can also automate
+              steps; an orchestrator adds capabilities but still requires operators to handle
+              incidents, recovery and changes that cannot be automated safely.
             </Para>
 
             <Para>
@@ -1166,16 +1164,16 @@ Tools:
             type: 'High-scale consumer platform (illustrative scenario)',
             color: '#ff9900',
             stack: [
-              { cat: 'Languages', tool: 'Python + SQL + Scala + Java', why: 'Scale requires all options' },
-              { cat: 'Ingestion', tool: 'Custom internal platform + Kafka Connect', why: 'Scale makes custom tools cost-effective' },
+              { cat: 'Languages', tool: 'Python + SQL + Scala + Java', why: 'Illustrative mix; choose for team and workloads' },
+              { cat: 'Ingestion', tool: 'Custom internal platform + Kafka Connect', why: 'Evaluate custom operating costs against alternatives' },
               { cat: 'Message Broker', tool: 'Apache Kafka (multi-cluster)', why: 'High-volume event processing' },
               { cat: 'Object Storage', tool: 'Amazon S3 (multi-region)', why: 'AWS-native, multi-region redundancy' },
               { cat: 'Table Format', tool: 'Apache Iceberg', why: 'Engine-agnostic, works with Athena + Spark + Flink' },
               { cat: 'Warehouse', tool: 'Amazon Redshift + BigQuery', why: 'Different warehouses for different workloads' },
               { cat: 'Processing', tool: 'Apache Spark (custom EMR) + Flink + Trino', why: 'Different engines for different scale/latency needs' },
-              { cat: 'Orchestration', tool: 'Internal platform + Airflow', why: 'Scale requires custom scheduling infrastructure' },
+              { cat: 'Orchestration', tool: 'Internal platform + Airflow', why: 'Illustrative combination; managed options may also fit' },
               { cat: 'Serving', tool: 'BI platform + product data APIs', why: 'Different consumers need distinct contracts' },
-              { cat: 'Quality', tool: 'Custom internal + Monte Carlo', why: 'Petabyte scale needs automated ML-based detection' },
+              { cat: 'Quality', tool: 'Custom internal + Monte Carlo', why: 'Evaluate monitoring coverage against explicit quality contracts' },
             ],
           },
         ].map((company) => (
@@ -1290,7 +1288,7 @@ What this JD is really asking:
         {[
           {
             wrong: '"You need to learn every tool in the ecosystem — Spark, Kafka, Airflow, dbt, Snowflake, and dozens more — before you can get hired"',
-            right: 'Part 01 is explicit that a job posting listing many tools is asking whether you understand the underlying categories — distributed processing, event streaming, orchestration — not whether you have hands-on experience with every named tool. Learn the eleven categories from Part 02 and specific tools become easier to evaluate.',
+            right: 'Part 01 recommends learning underlying categories such as distributed processing, event streaming and orchestration. Employers may also require hands-on experience with particular products, so prioritize the tools in your target roles and demonstrate the experience you actually have.',
           },
           {
             wrong: '"Apache Spark is the industry-standard transformation tool, so every serious data engineer should default to it"',
@@ -1387,9 +1385,10 @@ What this JD is really asking:
 
           <Para>
             <strong>Category 9 (Orchestration):</strong> For a two-person data team building
-            a new platform, Airflow's operational overhead is too high. You propose starting
-            with Prefect Cloud — simpler to deploy, hosted scheduler, better developer
-            experience for a small team. You can migrate to Airflow later if needed.
+            a new platform, you compare a managed orchestrator with a simple scheduler and
+            Airflow. Prefect Cloud is one option to evaluate; check current pricing, deployment,
+            team skills, operational responsibilities and recovery requirements before deciding.
+            Migration later has its own cost, so document the reason for the initial choice.
           </Para>
 
           <Para>
@@ -1449,11 +1448,11 @@ An orchestrator like Airflow solves the more complex problems that appear as soo
 
 Dependency management: an orchestrator ensures step B only runs after step A completes successfully. A cron job has no awareness of other jobs — if you schedule step A at 2 AM and step B at 3 AM, and step A takes 90 minutes due to a large data volume, step B starts before A finishes, producing incorrect results.
 
-Failure handling: when an orchestrator task fails, it retries automatically according to a configured policy, sends alerts, and marks the task as failed in its metadata database. With cron, a failed script writes an error to a log file that nobody reads unless they happen to check.
+Failure handling: an orchestrator can record failures, retry according to a configured policy and send configured alerts. A cron-based system can also log, alert and retry, but the team must build or integrate those capabilities.
 
-Visibility: orchestrators provide a UI showing every run, its status, its duration, its logs, and the state of each task within it. With cron, you have no centralised visibility into what ran, what failed, or how long things took.
+Visibility: many orchestrators provide a UI showing runs, task states, durations and logs. A cron-based system can obtain visibility through separate logging and monitoring tools.
 
-Backfill: if a pipeline was broken and missed several days of data, an orchestrator can backfill — re-run the pipeline for each missed day with the correct execution date parameter. Cron has no concept of historical execution.`,
+Backfill: an orchestrator can support re-running missed periods with the right parameters. Cron does not supply historical execution tracking by itself; a script or separate system can implement it. Either approach needs idempotent writes and reconciliation.`,
           },
           {
             q: 'Q5. A startup is just beginning to build a data platform. What minimum viable stack would you recommend and why?',
@@ -1496,7 +1495,7 @@ I would defer a table format (Delta Lake, Iceberg) or a separate quality tool if
         {[
           {
             q: 'Trying to learn every tool in every category before applying for jobs',
-            a: 'Part 01\'s hiring-manager framing and this lesson\'s Misconceptions section both make the same point: a job posting listing twenty tools is testing category understanding, not tool-by-tool memorisation. Pick one representative tool per category (Part 02) that matters for your target roles and go deep on those, not shallow on all twenty.',
+            a: 'Part 01 and the Misconceptions section explain how category knowledge transfers across tools. Some postings require specific hands-on experience; prioritize the categories and products relevant to your target roles and build evidence rather than trying to master every tool first.',
           },
           {
             q: 'Reaching for Apache Spark by default because it sounds like the "serious" choice for a resume',
@@ -1617,6 +1616,16 @@ Storage                 Query latency, retention, access controls and restore
 Operating cost          Compute + storage + requests + egress + engineering time
 Portability             Export format, metadata access and migration procedure`}</WorkshopCode>
         <p>Compare two candidates against the same dataset and acceptance tests. Record runtime, scanned bytes, recovery steps and operator effort. “Managed” moves some infrastructure duties to a provider; it does not transfer ownership of metric definitions, broken source contracts or incident communication.</p>
+        <h3>Try it: a portable quality check</h3>
+        <p>Run this fictional fixture in SQLite or PostgreSQL to test an order-grain uniqueness
+          contract. The expected result identifies order 101 twice. A real check must also
+          define the dataset snapshot, null-key policy, response to failure and accountable owner.</p>
+        <WorkshopCode>{`WITH orders(order_id) AS (VALUES (101), (101), (102), (103))
+SELECT order_id, COUNT(*) AS copies
+FROM orders
+GROUP BY order_id
+HAVING COUNT(*) > 1;
+-- Expected: order_id 101, copies 2`}</WorkshopCode>
         <h3>Practice: respond to a new requirement</h3>
         <p>The fraud team now needs a signal within 10 seconds, but finance still needs a daily reconciled total. Decide whether to replace the entire batch platform or introduce a separate path. State how the two outputs will be reconciled.</p>
         <WorkshopAnswer>

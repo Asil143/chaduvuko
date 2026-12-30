@@ -86,13 +86,13 @@ the active quick answer. The Vercel deployment succeeded and the updated text
 was verified on the official lesson page. External provider integrations were
 not run.
 
-## Lesson 03: How Data Moves Through a Company — review in progress
+## Lesson 03: How Data Moves Through a Company
 
 Source: [`how-data-moves.tsx`](../../content/data-engineering/how-data-moves.tsx).
-The following maps the five current card tags to teaching; it does not mark
-the whole lesson or its remaining claims as fully audited.
+The following maps the five current card tags to teaching; it does not certify
+every claim or an external integration.
 
-| Current advertised tag | Initial disposition | Teaching evidence and limits |
+| Current advertised tag | Disposition | Teaching evidence and limits |
 | --- | --- | --- |
 | Source systems | Substantive | Part 02 compares operational databases, streams, files, APIs, logs and sensors, with source contracts and workload limits. |
 | Data in motion | Substantive | Part 03 explains batch, streaming, full and incremental loads, change capture, late changes and recovery. Part 08 compares example paths. |
@@ -100,7 +100,7 @@ the whole lesson or its remaining claims as fully audited.
 | Who uses the data | Substantive | Part 07 discusses analysts, scientists, ML engineers, business teams and applications; actual needs and ownership vary. |
 | Fictional data journey | Substantive | Part 01 traces the fictional FreshCart order through a dashboard; Part 10 and the workshop investigate discrepancies. These are illustrative, not deployed provider integrations. |
 
-Review in progress: corrected universal claims about operational sources,
+Review: corrected universal claims about operational sources,
 landing-zone acceptance and replay, consumer roles and feature serving; aligned
 the quick answer and quiz with conditional recovery and retention. In the
 fictional incident, aligned the stated percentage with the dollar amounts,
@@ -108,19 +108,60 @@ made the volumes more realistic, added identifier reconciliation before
 concluding where records disappeared, and clarified the need for corrected
 historical data before backfill. All eleven external reference URLs returned
 HTTP 200 when checked. Link availability does not verify every technical claim.
+The follow-up review corrected the incident's attribution: an upstream tagging
+defect interacts with the Silver filter, and a reporting discrepancy alone
+cannot establish whether actual business performance changed. It also corrected
+blanket claims about API and log behavior and added a SQLite-tested SQL
+identifier-reconciliation fixture to the workshop.
 
 Validation for this partial batch: `npm run validate:de` passed (56 workshops,
 46 executable Python examples, 266 syntax blocks). `npm run lint` passed with
 three existing unrelated warnings. `npm run build` and its catalog, SEO,
 lesson-date, quick-results and Data Engineering checks passed. The local
 production-build preview returned the revised lesson and quick-answer text.
-These checks do not verify external platforms or complete the prose review.
+The first correction batch was deployed successfully and its revised text was
+seen on the official lesson page. These checks do not verify external platforms.
+
+## Lesson 04: The Data Engineering Ecosystem
+
+Source: [`de-ecosystem.tsx`](../../content/data-engineering/de-ecosystem.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Ingestion tools | Substantive | Part 03, category 3 compares managed connectors and custom ingestion, including source support, maintenance and cost. |
+| Storage tools | Substantive | Part 03, categories 5–7 distinguish object storage, table formats and warehouses, including configuration and retention limitations. |
+| Processing tools | Substantive | Part 03, category 8 compares Spark, dbt, Pandas, Flink and query engines; dbt submits work to supported platforms rather than being the engine. |
+| Orchestration tools | Substantive | Part 03, category 9 explains dependencies and failure handling; interview Q4 compares an orchestrator with a scheduler and the responsibilities left to operators. |
+| Serving tools | Substantive | Part 03, category 10 maps BI, APIs and ML consumption to access, freshness and contract requirements. |
+
+Review: corrected claims that category knowledge alone satisfies named-tool
+hiring requirements or makes every tool quick to learn, that Python/SQL appear
+in every stack, that source systems are never built by data engineers, that
+orchestration removes all manual work, and that large-scale teams must use a
+specific collection of tools. Distinguished configurable cron-based
+observability and backfill from built-in orchestrator capabilities. The
+workshop now includes a SQLite-tested duplicate-key query; the active quick
+answer includes serving and distinguishes Airflow task execution from storage.
+All 17 referenced external URLs and the Kafka, dbt and Snowflake tutorial
+links returned HTTP 200 on review. Official dbt Python model documentation
+confirms platform-specific support; BigQuery's pricing page confirms the
+on-demand free query allowance as of this review, subject to its terms and
+other charges. Shopify's cited 2021 case study confirms the historical
+65,000 average and 100,000 peak change records per second for a subset of
+tables. These references do not validate every product claim or imply a
+current provider integration was exercised.
+
+Validation for the lesson 03 follow-up and lesson 04: both new SQL fixtures
+were executed against local SQLite and returned their documented results.
+`npm run validate:de` passed (56 workshops, 46 executable Python examples,
+266 syntax blocks). `npm run lint` passed with three existing unrelated
+warnings; `npm run build` passed its catalog, SEO, lesson-date, quick-results
+and Data Engineering checks. No external provider integration or PostgreSQL
+execution was performed.
 
 ## Next
 
-Finish lesson 03's full claim-by-claim and exercise review, and record its
-validation and deployment status before treating the lesson as complete.
-Then continue with lesson 04 (`de-ecosystem`). Including the in-progress lesson,
-54 lessons and 352 tags remain without a final review disposition in this
-ledger. External service integrations and the advertised reading time remain
-unverified.
+Validate and deploy the follow-up corrections to lessons 03 and 04, then review
+lesson 05 (`de-vs-other-roles`) and continue sequentially. After these two
+reviews, 52 lessons and 342 tags remain without a disposition in this ledger.
+External service integrations and advertised reading times remain unverified.

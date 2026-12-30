@@ -89,10 +89,10 @@ LIMIT 5;`,
   },
 
   [`${E}/de-ecosystem`]: {
-    answer: 'Data engineering tools fall into a handful of categories: languages, source systems, ingestion, message brokers, object storage, table formats, warehouses, processing engines, orchestration and quality/observability. Tools change; the categories and the problems they solve do not.',
+    answer: 'Data engineering tools span languages, source systems, ingestion, message brokers, storage, table formats, warehouses, processing, orchestration, serving and quality/observability. Categories overlap and evolve; understand the problem before choosing a tool.',
     points: [
-      'Learn what each category solves; any tool in it then takes days, not months.',
-      'Python and SQL appear in every stack.',
+      'Category knowledge transfers, but learning time and hands-on requirements vary.',
+      'Python and SQL are useful foundations; stacks differ.',
       'Pick tools to fit the company stack, not the hype.',
     ],
     example: {
@@ -105,6 +105,7 @@ Table format     Delta Lake / Apache Iceberg
 Warehouse        Snowflake / BigQuery
 Processing       Spark / dbt (SQL)
 Orchestration    Airflow / Dagster
+Serving          BI tools / data APIs
 Quality          dbt tests / Great Expectations`,
       static: true,
     },
@@ -112,7 +113,7 @@ Quality          dbt tests / Great Expectations`,
       question: 'Which category does Apache Airflow belong to?',
       options: ['Warehouse', 'Orchestration', 'Message broker', 'Table format'],
       answer: 1,
-      explanation: 'Airflow schedules and coordinates pipeline tasks; it does not store or process the data itself.',
+      explanation: 'Airflow schedules and coordinates tasks. Operators may run code or invoke other systems; task execution and data storage depend on the deployment.',
     },
   },
 

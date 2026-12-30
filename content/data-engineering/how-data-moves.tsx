@@ -273,15 +273,15 @@ export default function HowDataMovesModule() {
             type: 'REST APIs',
             color: '#facc15',
             examples: 'Salesforce API, Google Analytics API, Stripe API, social media APIs',
-            what: `SaaS applications expose their data through REST APIs. Data engineers write ingestion code that calls these APIs, handles authentication (OAuth, API keys), manages pagination (APIs return data in pages of 100–1000 records), respects rate limits (maximum N calls per minute), and checkpoints progress so a failure does not require restarting from the beginning.`,
-            characteristics: 'Paginated · Rate-limited · Authenticated · JSON responses · Sometimes incomplete (not all data is exposed)',
+            what: `Many SaaS applications expose some data through APIs, including REST APIs. Data engineers handle the provider's authentication, pagination and rate limits when applicable, and checkpoint progress for recovery. Page size and response format depend on the endpoint; some fields or history may require extra permissions.`,
+            characteristics: 'Endpoint-specific authentication and pagination · Rate limits may apply · Data access may be incomplete',
           },
           {
             type: 'Log Files',
             color: '#4285f4',
             examples: 'Application logs, web server logs, database query logs, security audit logs',
-            what: `Every running application emits logs — text lines recording what happened at what time. Web server logs record every HTTP request. Application logs record errors, warnings, and debug information. These logs are a rich source of data about system behaviour and user activity. Parsing log files requires handling inconsistent formats, high volume, and the challenge that log schemas change whenever developers change log statements.`,
-            characteristics: 'Unstructured text · Very high volume · Schema changes frequently · Append-only · Time-ordered',
+            what: `Applications may emit structured or unstructured logs about system behavior, errors and user activity. Logging configuration determines which events are recorded; logs can contain sensitive information, arrive late or be lost. Parsing requires handling the actual format, volume and schema changes.`,
+            characteristics: 'Structured or unstructured · Volume varies · May contain sensitive data · Ordering and completeness are not guaranteed',
           },
           {
             type: 'IoT and Sensor Data',
@@ -357,7 +357,7 @@ export default function HowDataMovesModule() {
         </Para>
 
         <HighlightBox>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 28 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: 28 }}>
             <div>
               <div style={{
                 fontSize: 12, fontWeight: 700, color: '#00e676',
@@ -1021,7 +1021,7 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
           },
           {
             wrong: '"A data discrepancy on a dashboard almost always means the source system has bad data"',
-            right: 'Part 10\'s Real World walkthrough and Interview Prep Q5 both model the opposite assumption: bisect the pipeline layer by layer without presuming where the bug is. In the worked example, the actual cause was a Silver-layer filter bug, not bad source data at all — assuming the source is guilty first wastes the exact time the bisection method is designed to save.',
+            right: 'Part 10 and Interview Prep Q5 trace the discrepancy across boundaries without presuming where the bug is. In the example, an upstream status-tagging defect interacts with a Silver filter to exclude genuine orders. The investigation needs both the source owner and the transformation owner.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: '20px 24px', marginBottom: 16 }}>
@@ -1103,8 +1103,8 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
 
           <SubSubTitle>The resolution</SubSubTitle>
           <Para>
-            You raise an incident, notify the Head of Growth that it is a data issue (not a
-            business issue), coordinate with the engineering team to fix the status tagging
+            You raise an incident, notify the Head of Growth that a data issue affects the
+            reported number, and coordinate with engineering to fix the status tagging
             bug in production, then backfill the Silver and Gold layers for Saturday and
             Sunday once corrected source records are available. Confirm that historical
             corrections reach Bronze before replaying; otherwise arrange a supported recovery.
@@ -1112,6 +1112,8 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
           </Para>
 
           <Para>
+            The discrepancy does not prove whether the underlying business also changed;
+            compare the corrected metrics before drawing that conclusion.
             This is why understanding the layers matters. Without knowing the architecture,
             you cannot systematically trace where data was lost. With it, you bisect the
             problem systematically. Four queries and three hours are illustrative results,
@@ -1312,6 +1314,20 @@ Landing manifest      200          200              10000
 Cleaned orders        180          180               9000
 Published daily mart    1          n/a               9000`}</WorkshopCode>
         <p>The first divergence is between landing and cleaning. Inspect rejected records and transformation predicates there. If the cleaning stage deliberately quarantines 20 malformed records, 200 = 180 accepted + 20 quarantined is a useful accounting identity. If those records are legitimate, the rule needs correction before replay.</p>
+        <h3>Try it: reconcile order IDs</h3>
+        <p>This small, fictional fixture isolates the boundary check. Run it in SQLite or PostgreSQL;
+          the missing ID should be 102. In a real incident, filter both sides to the same snapshot,
+          time window and grain before comparing, and investigate duplicates separately.</p>
+        <WorkshopCode>{`WITH landing(order_id) AS (VALUES (101), (102), (103)),
+     cleaned(order_id) AS (VALUES (101), (103))
+SELECT landing.order_id
+FROM landing
+WHERE NOT EXISTS (
+  SELECT 1 FROM cleaned
+  WHERE cleaned.order_id = landing.order_id
+)
+ORDER BY landing.order_id;
+-- Expected: 102`}</WorkshopCode>
         <h3>Practice: counts can agree while money is wrong</h3>
         <p>A join adds promotions to orders. One order has two promotions, and another order has no match. An inner join duplicates the first order and drops the second, leaving the same total row count. Explain which two checks catch this when a row-count-only check passes.</p>
         <WorkshopAnswer>
