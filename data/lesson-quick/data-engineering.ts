@@ -6,9 +6,9 @@ const E = '/learn/data-engineering'
 // shell, Airflow, Terraform and dbt snippets are shown as code.
 export const DE_QUICK: Record<string, LessonQuick> = {
   [`${E}/what-is-data`]: {
-    answer: 'Data is a recorded fact about the world, such as a purchase, a click or a temperature reading, captured by a system. Computers store all of it as binary: bits grouped into bytes, interpreted by a data type.',
+    answer: 'Data is a recorded representation, such as an observation, a measurement, a plan or a fictional example. Digital systems commonly represent it as binary bits grouped into bytes; an encoding or data type determines how those bytes are interpreted.',
     points: [
-      'If it was not recorded, it is not data.',
+      'A recorded observation is not automatically accurate; preserve its context and source.',
       'One byte is 8 bits and holds 256 values.',
       'The data type decides size and correctness: int32 vs int64, float vs decimal.',
     ],
