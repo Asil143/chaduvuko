@@ -164,11 +164,11 @@ ML engineer     How do we serve that forecast to the app in 50 ms?`,
   },
 
   [`${E}/data-types-structured`]: {
-    answer: 'Data comes in three shapes. Structured data has a fixed schema (database tables, CSVs with headers); semi-structured data describes itself and can vary (JSON, XML); unstructured data has no schema at all (images, PDFs, free text).',
+    answer: 'Structured data uses an explicit schema for its modeled records; semi-structured data carries labels or nested fields whose shape may vary; “unstructured” describes content not organized into a fixed tabular model, though files and metadata still have structure. Choose handling from the contract and task.',
     points: [
-      'Structured data is easy to query but breaks pipelines when the schema changes.',
-      'CSV looks structured but nothing enforces it; validate it.',
-      'Semi-structured data needs flattening before analysis.',
+      'Structured data can be easy to query, but incompatible schema changes can break consumers.',
+      'CSV looks structured but does not enforce types or consistent fields; validate it.',
+      'Flatten nested data only when the engine or downstream contract needs tabular rows.',
     ],
     example: {
       label: 'Flattening semi-structured JSON into rows',
@@ -188,11 +188,11 @@ for item in event["items"]:
   },
 
   [`${E}/data-formats`]: {
-    answer: 'CSV, JSON and Avro store data row by row, which suits writing records and exchanging data. Parquet and ORC store it column by column, which suits analytics: queries read only the columns they need and skip row groups using stored statistics.',
+    answer: 'CSV, JSON and Avro often represent data as records, while Parquet and ORC organize data by column. A compatible engine can use column projection and, when supported and useful, metadata to skip data. Actual performance depends on the query, data layout and reader.',
     points: [
-      'Convert CSV to Parquet when data lands in the lake.',
+      'Choose formats for the workload; converting CSV to Parquet can help repeated analytical queries but has a conversion cost.',
       'Avro carries a schema and is common on Kafka.',
-      'Columnar files compress far better.',
+      'Column encodings and compression can reduce storage; savings depend on the data and settings.',
     ],
     example: {
       label: 'Row-oriented vs column-oriented layout of the same table',
@@ -206,10 +206,10 @@ print("column file:", column_layout)
 print("SUM(total) reads only:", column_layout["total"])`,
     },
     check: {
-      question: 'Why is Parquet faster than CSV for SELECT SUM(amount)?',
-      options: ['It is always cached', 'It reads only the amount column instead of whole rows', 'It sorts the data', 'It skips NULLs'],
+      question: 'How can a Parquet reader reduce data reads for SELECT SUM(amount)?',
+      options: ['It is always cached', 'It can read the amount column without reading other data columns', 'It automatically sorts the data', 'It skips all metadata'],
       answer: 1,
-      explanation: 'Columnar storage keeps each column together, so the query reads one column\'s bytes and nothing else.',
+      explanation: 'Column projection lets a compatible reader select the amount column; metadata is also read, and speed depends on the engine, file layout, and workload.',
     },
   },
 
