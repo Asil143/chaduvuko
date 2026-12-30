@@ -659,7 +659,7 @@ These hypothetical numbers are not measured database or query latencies.`}</Outp
         </Para>
 
         <Para>
-          Why write to the WAL before changing the data? Because the WAL is sequential.
+          WAL enables recovery; its sequential write pattern also has performance implications.
           Sequential writes can be cheaper than scattered writes, particularly on
           spinning disks, although hardware and workload determine the difference.
           By writing changes to the WAL first in one sequential pass, and flushing

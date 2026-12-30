@@ -214,7 +214,7 @@ print("SUM(total) reads only:", column_layout["total"])`,
   },
 
   [`${E}/databases-internals`]: {
-    answer: 'A database stores data in fixed-size pages on disk, finds rows through B-tree indexes, keeps hot pages in a memory buffer pool, records every change in a write-ahead log before applying it, and uses transactions with MVCC so readers and writers do not block each other.',
+    answer: 'Database engines vary. PostgreSQL stores data and indexes in pages, caches pages in memory, and uses WAL for recovery. WAL must be flushed before its changed page is written to disk; the page may already have changed in memory. MVCC usually lets ordinary reads and writes proceed without blocking each other, but locks and conflicts still occur.',
     points: [
       'An index lookup is O(log n); a full scan reads every page.',
       'LSM-tree engines (Cassandra, RocksDB) favour heavy writes.',
@@ -227,10 +227,10 @@ print("SUM(total) reads only:", column_layout["total"])`,
 SELECT first_name FROM customers WHERE customer_id = 7;`,
     },
     check: {
-      question: 'What does the write-ahead log (WAL) guarantee?',
-      options: ['Faster reads', 'Committed changes survive a crash', 'Smaller tables', 'Automatic indexing'],
+      question: 'How does PostgreSQL WAL support crash recovery?',
+      options: ['It makes every read faster', 'It records changes so recovery can redo them', 'It makes every table smaller', 'It automatically creates indexes'],
       answer: 1,
-      explanation: 'Changes are logged durably before data pages change, so recovery can replay committed work.',
+      explanation: 'WAL must reach durable storage before its changed data page is written to disk. A synchronous commit normally flushes its commit WAL before acknowledgement; settings and reliable storage affect durability.',
     },
   },
 
