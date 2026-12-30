@@ -254,10 +254,42 @@ Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the external-processing safeguards, OCR correction and revised quick
 quiz. No external model or provider integration was exercised.
+The deployment succeeded and the revised content was visible on the official
+lesson page.
+
+## Lesson 08: Data Formats — CSV, JSON, Parquet, Avro, ORC
+
+Source: [`data-formats.tsx`](../../content/data-engineering/data-formats.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| CSV internals | Substantive | Part 02 explains record boundaries, quoting, text and types; the Python workshop parses a multiline record. |
+| JSON & nesting | Substantive | Part 03 covers JSON and line-oriented framing; the preceding data-types lesson develops nested-object handling. |
+| Parquet columnar | Substantive | Part 04 explains row groups, projection, statistics, encoding and reader-dependent pruning; the workshop illustrates min/max decisions. |
+| Avro & schema evolution | Substantive | Part 05 explains writer/reader schema resolution and compatibility directions, with default and removal examples. Registry behavior depends on configuration. |
+| ORC for Hive | Substantive | Part 06 compares ORC with Parquet and distinguishes Hive ACID from the file format. |
+| Format selection and trade-offs | Substantive | Parts 07–09 compare capabilities, costs and a fictional migration; the workshop asks learners to select formats and test compatibility. Size and cost figures are hypothetical. |
+
+Review: clarified that JSON Lines can contain any JSON value when a contract
+allows it, and that an Avro nullable union does not itself supply a default or
+make writer fields optional. Removed an unsupported implication that Parquet
+is generally superior to Avro, qualified CSV scan behavior and corrected an
+overconfident diagnosis of Spark schema-inference errors.
+
+The nine other linked documentation and pricing URLs returned HTTP 200 on
+review. The DoorDash article returned HTTP 403 to this client, so its contents
+and availability could not be independently verified. The workshop uses local
+Python; actual Parquet, ORC, Avro, Spark, Athena and registry integration has
+not been executed. The 60-minute label is an unmeasured estimate.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. Local production preview showed
+the revised Avro defaults, JSON Lines and Spark diagnostic explanations. This
+does not validate actual provider or format-library integration.
 
 ## Next
 
-Validate and deploy lesson 07, then review lesson 08 (`data-formats`) and
-continue sequentially. After these reviews, 49 lessons and 328 tags remain
+Validate and deploy lesson 08, then review lesson 09 (`databases-internals`)
+and continue sequentially. After these reviews, 48 lessons and 322 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

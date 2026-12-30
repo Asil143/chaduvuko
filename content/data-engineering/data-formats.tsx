@@ -404,7 +404,7 @@ Quoting rule (RFC 4180):
               'No schema enforcement — any garbage can be written',
               'Text can be verbose; compression results depend on data and codec',
               'No standard native nesting — embedded values need an agreed convention',
-              'Slow for analytics — must read all columns to access one',
+              'Selective analytics may require scanning or parsing other fields in each relevant record',
               'Delimiter ambiguity — commas in values require quoting',
               'Encoding issues — no way to declare encoding in the file itself',
             ].map((s, i) => (
@@ -462,10 +462,11 @@ Quoting rule (RFC 4180):
         </Para>
 
         <Para>
-          The solution used in data engineering is <strong>NDJSON</strong> (Newline
-          Delimited JSON) or JSON Lines — one complete JSON object per line, with
-          a newline between records. This allows streaming parsers to read one record
-          at a time without loading the entire file.
+          One option used in data engineering is <strong>NDJSON</strong> (Newline
+          Delimited JSON) or JSON Lines — one complete JSON value per line, with
+          a newline between records. This example uses objects, but values need not
+          be objects unless the application contract requires them. This framing
+          allows readers to process one record at a time without loading the entire file.
         </Para>
 
         <CodeBox label="JSON array vs NDJSON — how large datasets are stored">{`Option 1 — single JSON array:
@@ -483,7 +484,8 @@ Option 2 — NDJSON / JSON Lines:
 {"order_id": 9284752, "amount": 220.00, "city": "New York"}
 {"order_id": 9284753, "amount": 540.00, "city": "Austin"}
 
-Each line is a complete, valid JSON object.
+Each line here is a complete, valid JSON object; other JSON values
+are possible if the receiving application's contract permits them.
 Parsers can process records line by line without materializing the file.
 Memory still depends on the largest record and processing state.
 Individual lines can be processed independently when the application
@@ -741,7 +743,10 @@ Compression ratio and CPU cost depend on the data and settings.`}</CodeBox>
         <Para>
           Avro separates the schema from the data. The schema — written in JSON —
           defines the structure of every record: field names, types, whether fields
-          are nullable, and default values for missing fields. The data is stored
+          are           nullable, and reader defaults for fields absent from the writer schema.
+          A nullable union does not itself supply a default, and a default used in
+          schema resolution does not make a field optional when encoding a record.
+          The data is stored
           in a compact binary format that does not repeat field names. To read an
           record, you need the writer schema. An Avro object-container file embeds
           its writer schema in the header; individual message encodings may instead
@@ -1198,7 +1203,7 @@ The second is predicate pushdown using available column statistics. A compatible
 An illustrative 50 GB versus 300 MB comparison is approximately 167 times fewer bytes, but it is not a measured result or a runtime guarantee. Benchmark equivalent data, filters, caching, scanned bytes, elapsed time and costs.`,
           },
           {
-            q: 'Q2. Why would you choose Avro over Parquet for a Kafka pipeline, even though Parquet is generally the better format?',
+            q: 'Q2. Why might you choose Avro over Parquet for a Kafka pipeline?',
             a: `This is a question about choosing the right tool for the right job rather than picking an absolute winner. A Kafka producer can serialize individual records using Avro, JSON, Protobuf or another agreed encoding.
 
 Parquet is a columnar file format optimized for selective analytical reads. Streaming applications can write Parquet using file writers and buffering or rolling policies; the resulting file latency, size and resources depend on configuration. It is not incompatible with streaming.
@@ -1276,7 +1281,7 @@ I would present an incremental migration plan with validation, access controls, 
         {[
           {
             q: 'Pointing a query engine at a Parquet directory without checking it actually contains matching files',
-            a: 'This lesson\'s Error Library shows the "Unable to infer schema" exception that results — the path is wrong, the upstream pipeline wrote nothing, or files with conflicting schemas are mixed together. A quick `aws s3 ls --recursive | grep .parquet` before debugging further saves time chasing the wrong cause.',
+            a: 'The Error Library notes that an empty or incorrect path is one possible cause of an "Unable to infer schema" exception. Check permissions, input paths and writer output; conflicting schemas can produce different errors and need separate investigation. For S3, use an appropriately scoped listing to inspect the expected prefix.',
           },
           {
             q: 'Removing or renaming an Avro field without checking compatibility first',
