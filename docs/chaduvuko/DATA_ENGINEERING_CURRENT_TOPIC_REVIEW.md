@@ -498,11 +498,39 @@ contained the updated window, recursive CTE, BigQuery and quick-answer text.
 The SQLite workshop executes locally; the PostgreSQL, Snowflake, BigQuery and
 dbt examples were not executed against those engines. Link availability and
 syntax checks do not establish provider behavior. The 80-minute label is an
-unmeasured estimate. Production deployment remains to be verified.
+unmeasured estimate. Vercel reported deployment successful and the official
+lesson page contained the revised window, BigQuery and quick-answer content.
+
+## Lesson 16: Linux and Shell Scripting for Data Engineers
+
+Source: [`linux-shell.tsx`](../../content/data-engineering/linux-shell.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| File system navigation | Substantive | Part 02 introduces paths, listings, find, file inspection and disk usage. |
+| grep / awk / sed | Substantive | Parts 04–06 introduce searching, text extraction and substitution, with explicit limitations for quoted CSV. |
+| Bash scripting | Substantive | Parts 10–13 cover variables, conditions, retries, functions, error handling and an illustrative pipeline wrapper. |
+| Cron jobs | Substantive | Parts 09 and 12 explain schedules, environment differences, output and diagnosis. |
+| Log processing | Substantive | Parts 04 and 06 show search and aggregation; the fictional incident uses logs alongside process and disk checks. |
+| SSH & remote access | Substantive | Part 08 discusses authorized SSH, key and host fingerprint verification, scp and rsync. Remote hosts were not accessed. |
+
+Review: changed the grep example to distinguish no match from operational
+failure and noted the limitations of quiet mode. Clarified access, scheduling,
+deletion and signal-handling advice, corrected the quick answer's CSV and
+permissions generalizations, and replaced a broken GNU find link with an
+accessible manual page. Four other lesson reference URLs returned HTTP 200;
+the GNU site later timed out, so its availability was not established.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. An offline test of the actual
+grep example covered match, no match and a missing-file error; the local
+production preview showed the updated guidance and active quick answer.
+No SSH, cron, S3, or shared production host was used. The 70-minute label is
+an unmeasured estimate. Production deployment remains to be verified.
 
 ## Next
 
-Deploy and verify lesson 15, then review lesson 16 (`linux-shell`) and
-continue sequentially. After these reviews, 41 lessons and 284 tags remain
+Deploy and verify lesson 16, then review lesson 17 (`git-for-data`) and
+continue sequentially. After these reviews, 40 lessons and 278 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

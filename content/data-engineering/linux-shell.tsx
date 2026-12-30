@@ -217,9 +217,8 @@ export default function LinuxShellModule() {
           problems, and being able to write shell scripts that automate the repetitive
           operational tasks that surround every data pipeline. This lesson is built
           around a single thread you will follow the whole way through: a fictional
-          orders pipeline for a company called FreshCart, and the tools introduced along
-          the way is one you will actually use on it — not a detached command reference
-          you have to mentally translate into a real situation later.
+          orders pipeline for a company called FreshCart. The examples connect the
+          tools to that scenario rather than treating them as a detached command reference.
         </Para>
 
         <HighlightBox>
@@ -592,13 +591,23 @@ grep -l "ERROR" /var/log/pipelines/*.log          # list which FILES contain it 
 /var/log/pipelines/inventory_20260317.log`}</Output>
 
         <Para>
-          <code>grep -q</code> (quiet — no output at all, just a pass/fail exit
-          code) is what makes grep useful inside a script's own logic, not just for
-          reading logs yourself:
+          <code>grep -q</code> suppresses matching output; status 0 means a match,
+          1 means no match, and other statuses indicate errors. Some implementations
+          can still return 0 after finding a match even if an error also occurred;
+          do not treat this as proof the entire input was read successfully.
+          That exit status makes grep useful inside script logic:
         </Para>
 
         <CodeBox label="Command">{`if grep -q "CRITICAL" orders_20260317.log; then
     echo "Critical error found — alerting team"
+else
+    status=$?
+    if (( status == 1 )); then
+        echo "No critical match found"
+    else
+        echo "Log search failed with status $status" >&2
+        exit "$status"
+    fi
 fi`}</CodeBox>
 
         <TryThis>
@@ -868,10 +877,10 @@ echo $!`}</CodeBox>
         <SectionTitle>scp, rsync, curl, and S3 — Choosing the Right Tool</SectionTitle>
 
         <Para>
-          Data engineering involves constant movement of files — from a source
+          Data engineering involves movement of files — from a source
           server to a data lake, between cloud regions, from an external partner's
-          SFTP drop to a processing node. Four tools cover almost every case, and
-          the right one depends entirely on what you're actually doing.
+          SFTP drop to a processing node. The appropriate tool depends on the
+          systems, authorization, security requirements and transfer guarantees.
         </Para>
 
         <Table
@@ -966,8 +975,8 @@ aws s3 sync /data/local/ s3://freshcart-data/processed/`}</CodeBox>
         <Para>
           For a pipeline that doesn't yet warrant a full orchestration tool like
           Airflow, cron can be a simple way to schedule it. And even
-          once you <em>are</em> using Airflow, its schedule strings use this exact
-          same syntax — so cron is never wasted knowledge.
+          once you <em>are</em> using           Airflow, it also supports cron-style schedules, with extensions and
+          timezone behavior that depend on the scheduler and version.
         </Para>
 
         <SubSubTitle>Reading cron syntax</SubSubTitle>
@@ -1654,7 +1663,7 @@ Fifth, validate numeric and categorical fields with a CSV parser and explicit sc
         {[
           {
             q: 'Running rm -rf without checking the path with ls first',
-            a: 'There is no undo, no trash can, no confirmation prompt by default. Before any -rf, run the same path through ls or find to see exactly what it matches — a single stray space between two paths turns one deletion into two.',
+            a: 'There is no undo or trash can by default. Establish authorization, ownership, retention and recovery first; preview the exact targets and inspect the resolved paths. A listing is not proof that a recursive deletion is safe, especially with concurrent changes or a broad path.',
           },
           {
             q: 'Testing a script by hand, seeing it work, and assuming it will work identically under cron',
@@ -1662,7 +1671,7 @@ Fifth, validate numeric and categorical fields with a CSV parser and explicit sc
           },
           {
             q: 'Reaching for kill -9 as the default, instead of plain kill first',
-            a: 'SIGKILL gives a process no chance to close files or database connections cleanly. Always send SIGTERM (plain kill) first, wait a few seconds, and only escalate to -9 if the process is still alive.',
+            a: 'SIGKILL gives a process no chance to close files or database connections cleanly. Verify the process identity and follow the authorized stop procedure; allow the runbook\'s shutdown interval and investigate before any escalation.',
           },
           {
             q: 'Forgetting that uniq only removes adjacent duplicates',
@@ -1670,7 +1679,7 @@ Fifth, validate numeric and categorical fields with a CSV parser and explicit sc
           },
           {
             q: "Writing a cron entry with a relative path or no output redirection",
-            a: 'Both of these produce a job that fails silently — no error visible anywhere, because cron either can\'t find the relative path or has nowhere to send the output it produced. Always use absolute paths and redirect: script.sh >> /var/log/job.log 2>&1.',
+            a: 'Relative paths depend on the job environment, and uncaptured output can make failures hard to find. Use known absolute paths and an accessible log destination, then verify the scheduler and logging configuration.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1698,8 +1707,8 @@ Fifth, validate numeric and categorical fields with a CSV parser and explicit sc
           },
           {
             error: `Cron job "ran" but nothing happened — no output, no error anywhere`,
-            cause: 'Cron executed the job, the job failed, but its output was never captured. Cron tries to email stdout/stderr, but most servers have no mail configured, so the output is silently dropped.',
-            fix: 'Add explicit redirection to the crontab entry: >> /var/log/myjob.log 2>&1. Add set -euo pipefail to the script so failures are loud, and review the log after the next scheduled run.',
+            cause: 'The scheduler may not have started the job, the command may have failed, or output may not have reached its configured destination. Cron mail and logging behavior vary by system.',
+            fix: 'Check the scheduler status and job logs, use an accessible output destination, and test the command under the service account. Strict mode is useful but has exceptions; explicitly check critical errors.',
           },
           {
             error: `xargs: argument line too long`,
@@ -1775,7 +1784,7 @@ bash -o pipefail -c 'false | cat >/dev/null; printf "with pipefail: %s\n" "$?"'
         <SubSubTitle>Official references for further study</SubSubTitle>
         <Para>
           Consult the <a href="https://www.gnu.org/software/bash/manual/bash.html">Bash manual</a>,{' '}
-          <a href="https://www.gnu.org/software/findutils/manual/html_mono/find.html">GNU find manual</a>,{' '}
+          <a href="https://man7.org/linux/man-pages/man1/find.1.html">find manual page</a>,{' '}
           <a href="https://www.gnu.org/software/coreutils/manual/coreutils.html">GNU coreutils manual</a>,{' '}
           <a href="https://curl.se/docs/manpage.html">curl manual</a>, and{' '}
           <a href="https://docs.aws.amazon.com/cli/latest/reference/s3/sync.html">AWS CLI S3 sync reference</a>.

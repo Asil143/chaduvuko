@@ -402,24 +402,24 @@ LIMIT 5;`,
   [`${E}/linux-shell`]: {
     answer: 'Data engineers use the shell daily to inspect servers and files: check disk space (df -h, du -sh), read logs (tail, grep), count and rank values (cut | sort | uniq -c), manage permissions (chmod) and schedule jobs (cron).',
     points: [
-      'A full disk causes failures that look like anything else; check it first.',
-      'cut | sort | uniq -c | sort -rn ranks any column without code.',
-      'Permissions: 755 scripts, 644 configs, 600 secrets.',
+      'Investigate available disk space, inodes and quotas when appropriate.',
+      'cut | sort | uniq -c works for simple delimiters, not arbitrary quoted CSV.',
+      'Choose permissions using least privilege, including directory permissions and ACLs.',
     ],
     example: {
       label: 'Rank the most frequent error codes in a log',
       lang: 'bash',
       code: `df -h /data                       # is the disk full?
 grep ERROR pipeline.log | cut -d' ' -f4 | sort | uniq -c | sort -rn | head -5
-chmod 600 ~/.secrets/warehouse.env
-crontab -e                         # 0 2 * * * /opt/etl/run.sh >> /var/log/etl.log 2>&1`,
+ls -l ~/.secrets/warehouse.env    # inspect permissions; do not print the secret
+crontab -l                        # inspect scheduled jobs`,
       static: true,
     },
     check: {
       question: 'Which permission fits a file that holds credentials?',
       options: ['777', '755', '644', '600'],
       answer: 3,
-      explanation: '600 lets only the owner read and write; nobody else can read the secret.',
+      explanation: '600 grants owner read/write through the Unix mode bits, but privileged access, ACLs and other controls also matter.',
     },
   },
 
