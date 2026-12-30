@@ -286,6 +286,7 @@ Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. Local production preview showed
 the revised Avro defaults, JSON Lines and Spark diagnostic explanations. This
 does not validate actual provider or format-library integration.
+The revised Avro explanation was also visible on the official lesson page.
 
 ## Lesson 09: Databases — What They Are and How They Work Internally
 
@@ -314,9 +315,41 @@ Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 showed the revised locking, atomicity and B-tree explanations.
 
+## Lesson 10: SQL vs NoSQL — The Real Difference
+
+Source: [`sql-vs-nosql.tsx`](../../content/data-engineering/sql-vs-nosql.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Relational model | Substantive | Part 02 covers relations, joins, schema, constraints and normalization, including variable-data alternatives. |
+| Document stores | Substantive | Part 03 compares embedding and references, indexing, validation and MongoDB transactions. |
+| Key-value stores | Substantive | Part 03 explains key access and Redis data structures, expiry, persistence and recovery trade-offs. |
+| Column-family stores | Substantive | Part 03 demonstrates Cassandra partition and clustering keys, query patterns, duplication and alternative access paths. |
+| Workload-led database selection | Substantive | Part 05 and the workshop compare access patterns, consistency, scale and operational requirements; Part 07 is a fictional case study. |
+
+Review: fixed the quick answer's incorrect categorical claim that Redis cannot
+be a primary store and qualified its other database-family claims. Replaced an
+example that could reset a rate-limit counter per request with an atomic
+increment-and-initial-expiry script following the Redis documentation, explained
+the fixed-window and operational limits, and removed an unsupported latency
+target. Corrected DynamoDB's classification, qualified the Cassandra dashboard
+answer and clarified that transactions alone do not ensure correct business
+logic or external side effects. The quick example is now valid JSON.
+
+The eight official references in the workshop and the Redis INCR documentation
+returned HTTP 200 on review. The local replay example is a simulation, not a
+Redis, MongoDB, Cassandra or cloud integration. The Redis script's actual
+execution, concurrency and failover behavior have not been tested here. The
+55-minute label is an unmeasured estimate.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the revised fixed-window explanation and quick answer; it did not
+execute the Redis script.
+
 ## Next
 
-Validate and deploy lesson 09, then review lesson 10 (`sql-vs-nosql`) and
-continue sequentially. After these reviews, 47 lessons and 317 tags remain
-without a disposition in this ledger. External service integrations and
-advertised reading times remain unverified.
+Validate and deploy lesson 10, then review lesson 11
+(`warehouse-lake-lakehouse`) and continue sequentially. After these reviews,
+46 lessons and 312 tags remain without a disposition in this ledger. External
+service integrations and advertised reading times remain unverified.

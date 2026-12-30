@@ -238,18 +238,16 @@ SELECT first_name FROM customers WHERE customer_id = 7;`,
   },
 
   [`${E}/sql-vs-nosql`]: {
-    answer: 'Choose a database by access pattern, not by "SQL vs NoSQL". Relational databases give flexible queries and strong consistency; NoSQL families each optimise one pattern: key-value (Redis) for lookups by key, document (MongoDB) for whole-entity reads, column-family (Cassandra) for massive writes, graph (Neo4j) for relationships.',
+    answer: 'Choose a database by access pattern, transaction scope, consistency, operations and cost, not by "SQL vs NoSQL". Relational, key-value, document, wide-column and graph models overlap in capabilities; guarantees depend on the product and configuration.',
     points: [
-      'Relational is the right default for structured, related data.',
-      'Redis is a cache and counter store, not a primary database.',
-      'Cassandra tables are designed around the queries you will run.',
+      'Relational databases can be useful for related data and flexible queries; other models can also support these needs.',
+      'Redis can be used as a cache or primary store; assess persistence, failover, recovery and the data-loss budget.',
+      'Cassandra tables are often designed around important queries; indexes and other access paths have different costs.',
     ],
     example: {
-      label: 'The same order as rows and as a document',
+      label: 'An order as a document; a relational model could use orders, items and customers tables',
       lang: 'json',
-      code: `// relational: orders, order_items and customers tables joined at read time
-// document (MongoDB): one read returns the whole order
-{
+      code: `{
   "order_id": 1002,
   "customer": { "id": 2, "name": "Liam Williams" },
   "items": [
@@ -263,7 +261,7 @@ SELECT first_name FROM customers WHERE customer_id = 7;`,
       question: 'Which store fits rate limiting with counters per user per minute?',
       options: ['A document database', 'A key-value store like Redis', 'A graph database', 'A data warehouse'],
       answer: 1,
-      explanation: 'Fast increments on a key with expiry are exactly what Redis is built for.',
+      explanation: 'A Redis counter with expiry is one possible fit. Atomic update and expiry, enforcement, failure behavior and operational guarantees still need design and testing.',
     },
   },
 

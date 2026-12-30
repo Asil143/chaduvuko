@@ -278,7 +278,7 @@ export default function SQLvsNoSQLModule() {
           {
             prop: 'ACID transactions',
             color: '#f97316',
-            detail: 'Multiple operations across multiple tables can be grouped into one atomic transaction. Either all succeed or all fail, leaving the database in a consistent state. This is essential for financial systems, inventory management, and any domain where partial updates are catastrophic.',
+            detail: 'Multiple operations across tables can be grouped in one atomic transaction. Correct error handling, isolation, constraints and business logic are still necessary; a transaction does not automatically make external side effects atomic.',
           },
           {
             prop: 'Flexible ad-hoc queries',
@@ -425,8 +425,11 @@ Table has 80+ columns, 75% NULL for any given row`}</Output>
   GET session:user_4201938  → returns the JSON string (or nil if expired)
   DEL session:user_4201938
 
-  SET rate_limit:ip_192.168.1.1 0 EX 60
-  INCR rate_limit:ip_192.168.1.1  → returns 1, 2, 3... (atomic increment)
+  # Example fixed-window counter, called once per request:
+  EVAL "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], 60) end; return n" 1 rate_limit:ip_192.168.1.1
+  # The application rejects the request when the returned count exceeds
+  # its configured limit. The window starts with the first request.
+  # Repeating SET key 0 on each request would reset the counter.
 
 Redis data structures (beyond plain strings):
   Hash:   HSET user:4201938 name "Emily" email "emily@example.com"
@@ -445,7 +448,7 @@ Redis data structures (beyond plain strings):
   ✓ Rate limiting (N requests per minute per IP)
   ✓ Real-time leaderboards (sorted sets)
   ✓ Pub/sub messaging between services
-  ✓ Feature store serving (ML model features served in <10ms)
+  ✓ Feature store serving (measure actual latency against your requirements)
 
 AVOID FOR:
   △ Complex relationships or JOINs may need another model or search capability
@@ -474,6 +477,13 @@ AVOID FOR:
               ))}
             </div>
           </div>
+          <Para>
+            The counter and its initial expiry are set in one Redis script to avoid
+            a client failure between separate INCR and EXPIRE calls. This is a fixed
+            window, not a sliding-window limiter. Choose a failure policy, key
+            identity, eviction and failover behavior, and test concurrency before
+            relying on it for enforcement. See the <a href="https://redis.io/docs/latest/commands/incr/">Redis counter and rate-limiter documentation</a>.
+          </Para>
         </div>
 
         {/* ── Document ── */}
@@ -833,7 +843,7 @@ REAL USE CASES:
 
         <Para>
           The CAP theorem, stated by Eric Brewer in 2000 and proved by Gilbert and
-          Lynch in 2002, makes a precise claim about distributed databases: a
+          Lynch in 2002, makes a precise claim about distributed databases:
           in its formal model, a distributed read/write system cannot guarantee both
           linearizability and availability when network partitions occur.
           Understanding the assumptions helps explain failure behavior; it does not
@@ -976,7 +986,7 @@ REAL USE CASES:
   → OLAP warehouse (Snowflake, BigQuery) for analytical queries
 
 "Write millions of events per second, query by a known key"
-  → Column-family (Cassandra, DynamoDB)
+  → Column-family (Cassandra); DynamoDB is a key-value/document service
   → Time-series (InfluxDB, TimescaleDB) for temporal data
 
 "How are these entities connected? Find N-hop relationships"
@@ -1264,7 +1274,7 @@ The practical implication: preserve source primary keys, event identifiers, orde
           },
           {
             q: 'Q3. A team wants to use Cassandra for their analytics dashboard because "it scales well." What would you tell them?',
-            a: `I would explain that Cassandra's scaling characteristics are optimised for a workload that is the opposite of what analytics dashboards require.
+            a: `            I would compare the dashboard's specific queries with Cassandra's access patterns; a modeled or precomputed dashboard may fit, while flexible cross-partition analysis may need a different design.
 
 Cassandra distributes partitions across replica nodes. Queries designed around a partition key are often efficient; indexes, token-range scans and filtering also exist, with different costs and restrictions.
 
