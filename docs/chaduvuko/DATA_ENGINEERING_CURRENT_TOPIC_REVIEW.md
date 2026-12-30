@@ -287,9 +287,36 @@ with three existing unrelated lint warnings. Local production preview showed
 the revised Avro defaults, JSON Lines and Spark diagnostic explanations. This
 does not validate actual provider or format-library integration.
 
+## Lesson 09: Databases — What They Are and How They Work Internally
+
+Source: [`databases-internals.tsx`](../../content/data-engineering/databases-internals.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Storage engines | Substantive | Part 02 contrasts heap/B-tree and LSM designs, including compaction and workload trade-offs. |
+| B-tree indexes | Substantive | Part 03 covers tree navigation, composite and other indexes, plan selection and write costs. The SQLite workshop observes an index plan. |
+| Buffer pool | Substantive | Part 04 explains shared buffers, operating-system caching, eviction and interpretation of cumulative table-heap metrics. |
+| WAL & durability | Substantive | Part 05 and interview Q2 explain PostgreSQL WAL ordering, synchronous commit, crash recovery, replication and CDC; durability depends on configuration and storage. |
+| How reads & writes work | Substantive | Parts 02–07 cover access paths, MVCC, locks and query plans, including a disposable PostgreSQL locking lab. |
+
+Review: corrected the claim that PostgreSQL writers create versions without
+locking old rows, and distinguished database atomicity from correct business
+logic, savepoint handling and external side effects. The quick answer now
+limits logarithmic navigation to B-trees and explains the additional matching
+and data-access work; recovery guidance explicitly includes backups.
+
+All eight cited SQLite, PostgreSQL and Debezium documentation URLs returned
+HTTP 200 on review. The optional two-session PostgreSQL lab and CDC/replication
+integrations were not executed in this review. The 65-minute label is an
+unmeasured estimate.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+showed the revised locking, atomicity and B-tree explanations.
+
 ## Next
 
-Validate and deploy lesson 08, then review lesson 09 (`databases-internals`)
-and continue sequentially. After these reviews, 48 lessons and 322 tags remain
+Validate and deploy lesson 09, then review lesson 10 (`sql-vs-nosql`) and
+continue sequentially. After these reviews, 47 lessons and 317 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

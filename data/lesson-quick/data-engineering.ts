@@ -219,9 +219,9 @@ print("SUM(total) reads only:", column_layout["total"])`,
   [`${E}/databases-internals`]: {
     answer: 'Database engines vary. PostgreSQL stores data and indexes in pages, caches pages in memory, and uses WAL for recovery. WAL must be flushed before its changed page is written to disk; the page may already have changed in memory. MVCC usually lets ordinary reads and writes proceed without blocking each other, but locks and conflicts still occur.',
     points: [
-      'An index lookup is O(log n); a full scan reads every page.',
-      'LSM-tree engines (Cassandra, RocksDB) favour heavy writes.',
-      'The write-ahead log is what makes recovery after a crash possible.',
+      'A B-tree search navigates logarithmic tree levels; matching entries, table fetches and caching affect total work. Other index types differ.',
+      'LSM-tree designs buffer writes and compact sorted files; evaluate write, read and space trade-offs for the workload.',
+      'PostgreSQL WAL supports crash recovery, but backups and tested restores are still essential.',
     ],
     example: {
       label: 'A query plan: index search vs full scan',

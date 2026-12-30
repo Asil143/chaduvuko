@@ -764,11 +764,12 @@ Full "before" values depend on replica identity and connector configuration.`}</
 
         <Para>
           A transaction is a group of database operations that execute as a single
-          atomic unit — either all succeed together or all fail together with no
-          partial state left behind. Transactions are what make databases safe for
-          concurrent use by thousands of connections simultaneously. Without
-          transaction semantics, concurrent reads and writes produce inconsistent,
-          corrupt, or impossible data.
+          atomic unit within its transactional scope — a committed transaction's
+          changes take effect together, and a rollback discards its transactional
+          changes. Error handling, savepoints and external side effects require
+          separate care. Isolation and correctness also depend on the database,
+          isolation level and application design; transactions alone do not prevent
+          every concurrency anomaly.
         </Para>
 
         <SubTitle>ACID — the four guarantees of a transaction</SubTitle>
@@ -778,7 +779,7 @@ Full "before" values depend on replica identity and connector configuration.`}</
             letter: 'A',
             word: 'Atomicity',
             color: '#00e676',
-            def: 'All operations in a transaction succeed together, or none of them do. A bank transfer subtracts from account A and adds to account B. If anything fails between the two operations, both are rolled back. The money is never lost and never duplicated.',
+            def: 'Within the transactional scope, commit makes the changes effective together and rollback discards them. Handle errors and savepoints correctly; database atomicity alone does not guarantee that business logic or external payments are correct.',
             real: 'Illustrative internal ledger: debit one ledger account and credit another in the same database transaction. An external payment or bank transfer requires additional coordination and is not automatically part of that transaction.',
           },
           {
@@ -894,7 +895,8 @@ Timeline:
 
 NEITHER QUERY BLOCKED THE OTHER.
 Readers see a consistent point-in-time snapshot.
-Writers create new row versions, not locking old ones.
+PostgreSQL writers create new row versions and can hold row locks;
+conflicting writers or locking reads may have to wait.
 
 Ordinary SELECT and UPDATE row locks normally do not block one another.
 Explicit locking reads and conflicting table-level locks are different cases.
