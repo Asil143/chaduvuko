@@ -424,11 +424,11 @@ crontab -l                        # inspect scheduled jobs`,
   },
 
   [`${E}/git-for-data`]: {
-    answer: 'Git tracks every change to pipeline code, SQL models and configuration. You edit in the working directory, stage with git add, record with git commit, and propose changes on a short-lived branch through a pull request that CI tests before merging.',
+    answer: 'Git records committed versions of pipeline code, SQL models and configuration. Teams can stage and commit changes, then use branches, pull requests and configured checks to review them before deployment.',
     points: [
-      'Use one protected main branch with short feature branches (GitHub Flow).',
-      'Never commit secrets, data files or generated output; use .gitignore.',
-      'git revert undoes a shared commit safely; avoid rewriting shared history.',
+      'GitHub Flow uses short-lived branches; protection and checks require configuration.',
+      'Keep secrets and sensitive data out of Git; reviewed synthetic fixtures may be appropriate.',
+      'A revert preserves history but may conflict or require separate data repair.',
     ],
     example: {
       label: 'A feature branch from start to pull request',
@@ -436,7 +436,7 @@ crontab -l                        # inspect scheduled jobs`,
       code: `git switch -c fix/orders-dedup
 git add models/silver/orders.sql
 git commit -m "Deduplicate orders by latest updated_at"
-git push -u origin fix/orders-dedup     # then open a pull request; CI runs dbt tests`,
+git push -u origin fix/orders-dedup     # open a pull request; configured checks may run`,
       static: true,
     },
     check: {

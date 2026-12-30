@@ -526,11 +526,39 @@ with three existing unrelated lint warnings. An offline test of the actual
 grep example covered match, no match and a missing-file error; the local
 production preview showed the updated guidance and active quick answer.
 No SSH, cron, S3, or shared production host was used. The 70-minute label is
-an unmeasured estimate. Production deployment remains to be verified.
+an unmeasured estimate. Vercel reported deployment successful and the official
+lesson page contained the revised log-search, quick-answer and reference text.
+
+## Lesson 17: Git and Version Control for Data Projects
+
+Source: [`git-for-data.tsx`](../../content/data-engineering/git-for-data.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Branching strategies | Substantive | Part 03 compares GitHub Flow, trunk-based development and Git Flow; branch protection depends on configuration. |
+| git-lfs for data | Substantive | Part 05 explains LFS pointers, tracking, history and cost; sensitive data still needs controlled storage. |
+| .gitignore patterns | Substantive | Part 04 explains ignore rules, tracked files, fixture exceptions and response to exposed credentials. |
+| Pre-commit hooks | Substantive | Part 04 demonstrates a secret-scanning hook and explains bypass and server-side coverage limitations. |
+| PR workflows | Substantive | Parts 06, 07 and 09 cover review, testing, environment isolation and data-project collaboration. |
+
+Review: changed the illustrative secret-bearing warehouse CI workflow to manual
+dispatch with an explicitly configured reviewed environment, and clarified that
+same-repository PR code can be untrusted. Corrected misleading automatic-rebase
+advice after a rejected push and qualified the quick answer's claims about
+checks, synthetic fixtures and reverts. The seven official reference URLs
+returned HTTP 200 on review.
+
+Validation: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The three combined CI-example
+snippets parsed as YAML, including the reviewed environment and six steps;
+the local production preview contained the revised guidance and quick answer.
+No GitHub Actions workflow, environment approval, pre-commit hook, Snowflake,
+dbt or Git LFS service was executed. The 55-minute label is an unmeasured
+estimate. Production deployment remains to be verified.
 
 ## Next
 
-Deploy and verify lesson 16, then review lesson 17 (`git-for-data`) and
-continue sequentially. After these reviews, 40 lessons and 278 tags remain
+Deploy and verify lesson 17, then review lesson 18 (`working-with-apis`) and
+continue sequentially. After these reviews, 39 lessons and 273 tags remain
 without a disposition in this ledger. External service integrations and
 advertised reading times remain unverified.

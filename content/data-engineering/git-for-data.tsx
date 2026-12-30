@@ -183,7 +183,7 @@ export default function GitForDataModule() {
         <SectionTitle>Git for Data Engineers — More Than Just Committing Code</SectionTitle>
 
         <Para>
-          Every data engineer uses Git daily. Not just for committing pipeline code —
+          Many data engineers use Git to manage pipeline code —
           for managing dbt model changes that affect production dashboards, for
           triggering CI/CD pipelines that deploy Airflow DAGs, for reviewing SQL
           transformations before they hit the Gold layer (Bronze/Silver/Gold refers
@@ -838,18 +838,16 @@ Verified in production on 2026-03-31."
 
         <SubSubTitle>The CI workflow — trigger and setup</SubSubTitle>
 
-        <CodeBox label=".github/workflows/ci.yml — trusted PRs, isolated Snowflake CI">{`name: dbt CI
+        <CodeBox label=".github/workflows/ci.yml — manually approved, isolated Snowflake CI">{`name: dbt CI
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 jobs:
   dbt-ci:
-    # Fork PRs do not normally receive repository secrets.
-    if: \${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
+    environment: ci-reviewed
     timeout-minutes: 30
     env:
       DBT_ACCOUNT: \${{ secrets.SNOWFLAKE_ACCOUNT }}
@@ -905,13 +903,19 @@ jobs:
         # Project sources must be accessible to the CI role.`}</CodeBox>
 
         <Para>
+          This is a manually dispatched example, not automatic PR validation.
+          Select the exact reviewed ref and configure required reviewers for the
+          <code>ci-reviewed</code> environment before enabling it. An environment
+          name by itself does not require approval. Same-repository PR code can
+          also be untrusted: never give it secrets merely because it is not a fork.
+          Use separate low-privilege CI credentials and isolated, non-sensitive data.
           Configure the secrets, warehouse, role, database and source grants before
           using this example. The unique schema is not automatically deleted:
           establish a reviewed, narrowly scoped cleanup procedure and a scheduled
           fallback for cancelled jobs before enabling CI. Custom schema-generation
           macros may create additional schemas; include those in isolation and cleanup.
-          A skipped fork job is not a successful warehouse test; define a safe review
-          process for external contributions without exposing secrets to untrusted code.
+          Define a safe separate process for external contributions without exposing
+          secrets to untrusted code; a run not performed is not a passing warehouse test.
         </Para>
         <SubSubTitle>Optional: state-based CI and deferral</SubSubTitle>
         <CodeBox label="Optional commands after supplying a trusted baseline manifest">{`# Download a trusted prior production manifest to ./prod-manifest/manifest.json
@@ -1373,13 +1377,13 @@ Git Flow adds develop, release, and hotfix branches. Its extra coordination may 
           },
           {
             q: 'Q4. How would you set up a GitHub Actions workflow that automatically runs dbt tests on every pull request?',
-            a: `A CI workflow for a dbt project lives in .github/workflows/ci.yml and is triggered by the pull_request event targeting the main branch.
+            a: `A CI workflow for a dbt project can live in .github/workflows/ci.yml and run on pull_request events targeting main. Automatic checks that execute untrusted PR code must not receive warehouse credentials or sensitive data. The example in Part 07 instead uses a manually approved workflow for a reviewed ref.
 
 The workflow needs to: check out the code, install Python and the appropriate dbt adapter (dbt-snowflake, dbt-bigquery, etc.), configure a dbt profiles.yml using environment variables populated from secrets, and run dbt deps. dbt compile renders SQL but does not validate all SQL against the warehouse; dbt build executes selected resources and tests with suitable warehouse permissions.
 
 One possible optimisation is state-based selection: dbt run --select state:modified+ --defer --state ./prod-manifest. This requires a trusted earlier production manifest.json artifact (for example, stored in S3 or a workflow artifact), permissions to read deferred relations, and care about mixing environments. Runtime and test coverage depend on the project; measure the tradeoff.
 
-Store database credentials in GitHub Actions secrets and pass them through environment variables rather than embedding them in workflow files or shell commands. Masking is not guaranteed to prevent all disclosures. Fork pull requests generally do not receive repository secrets; do not expose credentials to untrusted PR code. Design an explicit review process for those contributions.
+Store database credentials in GitHub Actions secrets and pass them through environment variables rather than embedding them in workflow files or shell commands. Masking is not guaranteed to prevent all disclosures. Same-repository changes can be untrusted too; access to secrets must depend on trust and explicit approvals, not just repository origin. Design a safe review process for all contributions.
 
 For CI isolation, use a unique schema such as dbt_ci_\${{ github.run_id }}_\${{ github.run_attempt }} and confirm project macros and permissions preserve isolation. Configure an independently tested, narrowly scoped cleanup procedure and a scheduled fallback for cancelled runs; if: always() alone does not guarantee cleanup.`,
           },
@@ -1424,7 +1428,7 @@ Step four: prevent recurrence. Add .env and any other credential-containing file
           },
           {
             q: 'Force-pushing to main to "fix" a rejected push instead of pulling and rebasing first',
-            a: 'This lesson\'s Error Library is explicit that a rejected push means someone else\'s commits are on the remote that you don\'t have locally yet — git pull --rebase origin main is the fix; force-pushing over it silently discards their work, which is a very different outcome than the one you intended.',
+            a: 'A rejected push can have several causes, including remote changes or branch protection. Fetch and inspect the remote history and rejection message, then follow the repository\'s integration policy. Do not force-push over others\' work or automatically rebase a shared branch.',
           },
           {
             q: 'Rebasing a feature branch that a teammate has already pulled and is building on top of',
@@ -1457,7 +1461,7 @@ Step four: prevent recurrence. Add .env and any other credential-containing file
           {
             error: `error: failed to push some refs to 'origin' — Updates were rejected because the remote contains work that you do not have locally`,
             cause: 'Someone else pushed commits to the remote branch after you last pulled. Your local branch and the remote branch have diverged — git refuses to push because doing so would overwrite the commits you have not downloaded yet.',
-            fix: 'Pull the remote changes first: git pull --rebase origin main. This fetches the remote commits and replays your local commits on top of them, producing a linear history. Resolve any conflicts that arise, then git push. Never use git push --force on a shared branch to bypass this error — it overwrites other people\'s work. Force push is only appropriate on your own feature branch when no one else has pulled it.',
+            fix: 'Fetch the remote branch and inspect its history, your worktree and the exact rejection. Coordinate whether to merge or rebase under the repository policy; rebase rewrites commits and may be inappropriate for a shared branch. Resolve conflicts deliberately and test before retrying. Do not force-push to bypass a rejection.',
           },
           {
             error: `WARNING: LF will be replaced by CRLF in pipeline.py. The file will have its original line endings in your working directory`,
