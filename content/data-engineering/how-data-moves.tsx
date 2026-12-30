@@ -225,10 +225,10 @@ export default function HowDataMovesModule() {
         <SectionTitle>Source Systems — Where Every Data Journey Begins</SectionTitle>
 
         <Para>
-          A source system is any system that creates data as a byproduct of doing its primary
-          job. Source systems are not built to make data available for analysis — they are
-          built to run the business. Data availability for analytics is a side effect that
-          data engineers must deliberately capture.
+          A source system provides data consumed by another system. Some sources primarily
+          run business operations, while others are explicitly designed to publish analytical
+          data. Understand each source's intended use, access rules, and load limits before
+          extracting from it.
         </Para>
 
         <Para>
@@ -238,6 +238,13 @@ export default function HowDataMovesModule() {
           and how it changes over time.
         </Para>
 
+        <Para>
+          Start with a source owner and a data contract: identify permitted fields, expected
+          update and deletion behavior, access limits, and how long changes remain available.
+          A read replica can reduce load on a primary database, but may lag or need its own
+          capacity safeguards. Monitor extraction impact rather than assuming it is harmless.
+        </Para>
+
         <SubTitle>The six types of source systems</SubTitle>
 
         {[
@@ -245,8 +252,8 @@ export default function HowDataMovesModule() {
             type: 'Operational Databases (OLTP)',
             color: '#00e676',
             examples: 'PostgreSQL, MySQL, SQL Server, Oracle',
-            what: `The databases that run applications — order management, user accounts, inventory, payments. They are row-oriented, optimised for fast individual record reads and writes, and handle thousands of concurrent transactions per second. This is where most of the valuable business data lives. Data engineers typically cannot query production databases directly for analytics — it would slow down the live application.`,
-            characteristics: 'Row-oriented · High write volume · Normalised schema · ACID transactions · Rows are updated in-place (history is lost)',
+            what: `The databases that run applications — order management, user accounts, inventory, payments. Many use row-oriented storage and support individual record reads and writes. Their throughput, schema and transaction guarantees vary. Analytical queries can compete with application traffic, so assess the plan, capacity and access policy; a replica or separate analytical store may help.`,
+            characteristics: 'Often row-oriented · Workload-specific throughput · Constraints and transaction guarantees vary · Updates may overwrite history unless it is captured',
           },
           {
             type: 'Event Streams',
@@ -280,8 +287,8 @@ export default function HowDataMovesModule() {
             type: 'IoT and Sensor Data',
             color: '#ff4757',
             examples: 'GPS trackers, temperature sensors, payment terminals, smart meters',
-            what: `Physical devices emit data continuously — a delivery agent's phone sends GPS coordinates every few seconds, a temperature sensor in a warehouse reports readings every minute, a payment terminal reports transaction attempts in real time. IoT data is characterised by extremely high volume, small payload size per event, and the need for real-time processing to be useful.`,
-            characteristics: 'Very high volume · Small payload · Continuous stream · Device identity tracking · Out-of-order delivery possible',
+            what: `Physical devices can emit readings periodically or on events — for example, a delivery agent's phone may send GPS coordinates or a warehouse sensor may report temperature. Volume, payload size and freshness requirements depend on the device fleet and use case; some workloads need real-time processing and others can use batches.`,
+            characteristics: 'Volume and reporting frequency vary · Device identity may be sensitive · Out-of-order delivery possible',
           },
         ].map((item) => (
           <div key={item.type} style={{
@@ -318,12 +325,11 @@ export default function HowDataMovesModule() {
         ))}
 
         <Callout type="info">
-          <strong>A company rarely has just one source system.</strong> A typical mid-size US
-          startup has 5–15 source systems simultaneously: a PostgreSQL production database,
-          a Kafka cluster for events, a Salesforce CRM, a Google Analytics account, a
-          Stripe payment API, vendor CSV files, and application logs at minimum. The data
-          engineer's job is to ingest all of them reliably, even though each one has
-          completely different characteristics, access patterns, and failure modes.
+          <strong>A company can have multiple source systems.</strong> A hypothetical startup
+          might use a PostgreSQL database, an event stream, a CRM, an analytics service,
+          a payment API, vendor files, and application logs. Select the sources needed for
+          each use case and account for their access patterns and failure modes; their number
+          and ownership vary by organization.
         </Callout>
       </section>
 
@@ -336,10 +342,10 @@ export default function HowDataMovesModule() {
 
         <Para>
           Ingestion is the act of reading data from a source system and writing it into the
-          data platform. It sounds simple. In practice, it is where most data engineering
-          complexity lives, because source systems were not designed to be read from by
-          analytics pipelines. They were designed to serve applications. Ingestion is
-          the process of extracting data without disrupting that primary purpose.
+          data platform. It sounds simple, but ingestion can be complex: source capabilities,
+          permissions, workload limits and change history all affect what can be captured.
+          Operational sources may prioritize applications, so coordinate extraction to
+          protect their primary workload.
         </Para>
 
         <SubTitle>The two fundamental approaches to ingestion</SubTitle>
@@ -483,18 +489,16 @@ Question 3: How do you identify what has changed?
         <SectionTitle>The Landing Zone — Where Raw Data First Arrives</SectionTitle>
 
         <Para>
-          The landing zone is the first destination inside the data platform. It is a
-          temporary holding area — data arrives here exactly as it came from the source,
-          with no transformation, no cleaning, no schema enforcement. Its only job is to
-          accept everything that arrives and hold it until the next processing stage
-          picks it up.
+          In this example, a landing zone is an initial holding area in the data platform.
+          A design may preserve source files for replay, but access controls, privacy checks,
+          validation or required transformations can apply before or during landing. Not
+          every architecture needs a separate landing zone.
         </Para>
 
         <Para>
           Think of it like the receiving dock of a warehouse. Every delivery arrives here
-          first, regardless of what it is or what condition it is in. Nothing is
-          unpacked or inspected at the dock — it is just logged and stored temporarily.
-          Processing happens later, in a different area.
+          first, with receiving checks and access rules appropriate to the contents.
+          Further processing can happen later, in a different area.
         </Para>
 
         <SubTitle>Why the landing zone exists</SubTitle>
@@ -505,12 +509,11 @@ Question 3: How do you identify what has changed?
         </Para>
 
         <Para>
-          Without a landing zone, the ingestion pipeline writes directly to the
-          processing layer. If the processing logic has a bug, the pipeline must be
-          stopped, the bug fixed, and all the data re-ingested from the source.
-          If a source does not retain history, a failed extraction may be impossible to
-          reconstruct. Confirm source retention and recovery options before choosing a
-          replay strategy.
+          Without a separate landing zone, a pipeline may write directly to a processing
+          layer. Recovery depends on available source history, snapshots, logs, checkpoints,
+          and the destination's publication guarantees; a replay does not necessarily require
+          re-ingesting all data. If a source does not retain history, failed extraction may
+          be impossible to reconstruct. Confirm recovery options before choosing a strategy.
         </Para>
 
         <Para>
@@ -519,7 +522,7 @@ Question 3: How do you identify what has changed?
           policies explicitly; a landing zone does not preserve data permanently by itself.
         </Para>
 
-        <CodeBox label="Landing zone file organisation — real folder structure">{`Landing zone: Azure Data Lake Storage (ADLS Gen2)
+        <CodeBox label="Illustrative landing zone file organisation">{`Landing zone: Azure Data Lake Storage (ADLS Gen2)
 Container: raw-landing
 
 /orders/
@@ -540,7 +543,7 @@ Container: raw-landing
 Key rules for landing zones:
   ✓ Preserve raw files for the approved replay window; enforce retention and deletion policies
   ✓ Partition by date and time for efficient downstream reads
-  ✓ Store in original format — do not transform at this stage
+  ✓ Preserve original format where appropriate and permitted by the data contract
   ✓ Add metadata: source name, ingestion timestamp, pipeline run ID
   ✓ An example replay window might be 30–90 days; actual retention
     and deletion requirements depend on the data and approved policy`}</CodeBox>
@@ -803,25 +806,25 @@ COLUMNAR STORAGE (Snowflake, BigQuery, Redshift):
           {
             consumer: 'Business Analysts',
             tool: 'Power BI, Tableau, Metabase, Looker',
-            need: 'Pre-aggregated Gold tables with clear names, stable schemas, and fast query performance. Analysts write SQL but prefer not to write complex multi-table joins every time.',
+            need: 'Depending on the question, analysts may use pre-aggregated Gold tables or detailed records. Clear definitions, stable schemas and suitable query performance support both.',
             what: 'DE builds well-structured Gold tables and optimises them for the most common query patterns.',
           },
           {
             consumer: 'Data Scientists',
             tool: 'Python notebooks (Databricks, Jupyter), Spark',
-            need: 'Access to Silver layer data for model training — they need individual records, not pre-aggregated summaries. They also need feature tables: pre-computed signals about customers, products, or events.',
+            need: 'Training data may include individual records, aggregates and feature tables, depending on the model. Historical feature values must be aligned with the prediction time to avoid leakage.',
             what: 'DE builds feature pipelines that produce training datasets and feature stores on a regular schedule.',
           },
           {
             consumer: 'ML Engineers',
             tool: 'Feature stores, real-time inference APIs',
-            need: 'Low-latency access to the same features used during model training, but served in real time during prediction — within milliseconds.',
-            what: 'DE builds and maintains feature stores that serve pre-computed features with sub-second latency.',
+            need: 'Where online inference requires it, low-latency access to features consistent with training. Batch inference can have different latency and serving needs.',
+            what: 'DE may collaborate on feature pipelines or stores; ownership and latency objectives depend on the team and use case.',
           },
           {
             consumer: 'Business Teams',
             tool: 'Email reports, scheduled exports, ad-hoc CSV downloads',
-            need: 'Scheduled reports delivered to their inbox, or self-service access to filtered data exports. They do not write SQL.',
+            need: 'Scheduled reports or self-service access to appropriately filtered data; some business users also write SQL.',
             what: 'DE builds scheduled export pipelines and ensures the BI tools have appropriate row-level security so people only see the data they are permitted to see.',
           },
           {
@@ -1065,33 +1068,33 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
           <SubSubTitle>Step 1 — Check the Gold layer</SubSubTitle>
           <Para>
             You query the Gold <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>daily_order_metrics</code> table.
-            Saturday shows $380,000. Last Saturday showed $460,000. The drop is there. But
+            Saturday shows $377,200. Last Saturday showed $460,000. The drop is there. But
             is it real business data or a pipeline problem?
           </Para>
 
           <SubSubTitle>Step 2 — Check the Silver layer</SubSubTitle>
           <Para>
             You count rows in the Silver <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>orders_cleaned</code> table
-            for Saturday. You find 420,000 orders. That is significantly lower than the typical
-            520,000 on a Saturday. The missing orders are not in Silver. The problem happened
-            before Silver.
+            for Saturday. You find 4,200 orders. That is significantly lower than the typical
+            5,200 on a Saturday. This is a signal, not proof of missing records: compare the
+            same snapshot and order IDs before concluding where a discrepancy arose.
           </Para>
 
           <SubSubTitle>Step 3 — Check the Bronze layer</SubSubTitle>
           <Para>
             You count rows in the Bronze <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>orders_raw</code> table
-            for Saturday. 520,000 rows. The orders are in Bronze. The problem happened
-            between Bronze and Silver.
+            for Saturday. 5,200 rows. After reconciling IDs and time windows, you find
+            1,000 legitimate orders in Bronze but not Silver. Investigate that boundary.
           </Para>
 
           <SubSubTitle>Step 4 — Find the transformation bug</SubSubTitle>
           <Para>
             You look at the dbt model that transforms Bronze to Silver. You find a filter:
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> WHERE order_status != 'test'</code>.
-            You check the Bronze data for Saturday — 100,000 orders have
+            You check the Bronze data for Saturday — 1,000 orders have
             <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}> order_status = 'test'</code>.
-            Last week it was 2,000. The engineering team deployed a change on Friday that
-            accidentally tagged all restaurant-side orders as 'test'. 100,000 real orders
+            Last week it was 20. The engineering team deployed a change on Friday that
+            accidentally tagged all restaurant-side orders as 'test'. 1,000 real orders
             were silently excluded from Silver and never made it to Gold.
             Also inspect NULL statuses: SQL's <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>!= 'test'</code>
             {' '}does not include NULL values. Decide explicitly, with the source owner,
@@ -1103,7 +1106,9 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
             You raise an incident, notify the Head of Growth that it is a data issue (not a
             business issue), coordinate with the engineering team to fix the status tagging
             bug in production, then backfill the Silver and Gold layers for Saturday and
-            Sunday once the source data is corrected. Total resolution time: 3 hours.
+            Sunday once corrected source records are available. Confirm that historical
+            corrections reach Bronze before replaying; otherwise arrange a supported recovery.
+            Total resolution time: 3 hours.
           </Para>
 
           <Para>
@@ -1125,7 +1130,7 @@ Actual proportions, latency, cost, and guarantees vary by system.`}</Output>
         {[
           {
             q: 'Q1. Walk me through how data moves from a production database to a business dashboard.',
-            a: `Data starts in the production operational database — in most companies this is PostgreSQL or MySQL, running the application that creates the data. From there, an ingestion pipeline extracts new or changed records on a schedule, typically using incremental extraction based on a timestamp column or via Change Data Capture from the database transaction log.
+            a: `In this example, data starts in an application database such as PostgreSQL or MySQL. An ingestion pipeline extracts new or changed records on a schedule, using a reliable change timestamp or supported Change Data Capture from the database transaction log. The source and extraction method depend on the actual system.
 
 In this example, the extracted data lands in object storage — Amazon S3, Azure Data Lake, or Google Cloud Storage — in its raw form. A landing zone can decouple ingestion from processing for the approved retention and replay window; it is not automatically permanent. A processing pipeline can convert raw files to Parquet or a Delta Lake table and write a Bronze layer. Some systems combine stages or use other designs.
 
@@ -1135,7 +1140,7 @@ Each step is orchestrated by a scheduler like Airflow, which ensures they run in
           },
           {
             q: 'Q2. Why do we need a Bronze layer if we already have the data in the landing zone?',
-            a: `The landing zone and Bronze serve different purposes. The landing zone is a reception area — it accepts data in whatever format it arrived, with no structure requirements. Files in the landing zone might be JSON, CSV, XML, or binary formats from different sources, with no consistent partitioning or naming convention.
+            a: `In this example, the landing zone and Bronze serve different purposes. The landing zone receives source data under the team's access, privacy and validation rules. Files might be JSON, CSV, XML, or binary formats from different sources, with conventions defined by their contracts.
 
 In this example, Bronze converts the heterogeneous collection into a consistent, queryable format. It may use Parquet or Delta Lake, add metadata (ingestion timestamp, source identifier, pipeline run ID), and organise data into date partitions. Conversion changes representation and may affect metadata; preserve originals if exact byte-level replay is needed. Other designs keep the original format or combine landing and Bronze.
 
@@ -1325,7 +1330,7 @@ Published daily mart    1          n/a               9000`}</WorkshopCode>
 
       <KeyTakeaways items={[
         'The example follows Source → Landing → Bronze → Silver → Gold → Consumer. Other architectures combine or omit layers; define and reconcile every actual boundary.',
-        'Source systems are not built to serve analytics. They are built to run the business. The data engineer job is to capture data from them without disrupting their primary purpose.',
+        'Some source systems run operational workloads; others publish data for analysis. Capture only approved data while respecting each source’s access rules and workload limits.',
         'Preserve raw data for a documented replay window. Retention, deletion, backup and access policies determine how long it remains available.',
         'In the illustrated medallion pattern, Bronze retains raw or minimally transformed data, Silver validates data at a declared grain, and Gold shapes it for consumers. Contracts and retention vary.',
         'Columnar storage such as Parquet can support column pruning and compression. A 10–100× comparison is illustrative, not guaranteed; indexes, query plans, resources, and workload matter.',
@@ -1333,7 +1338,7 @@ Published daily mart    1          n/a               9000`}</WorkshopCode>
         'Medallion is one useful architecture pattern. Warehouse-first and other designs are also valid; choose layers for workload, ownership and recovery requirements.',
         'Investigate discrepancies across actual boundaries, comparing the same grain, time window, identifiers, and totals. Four queries or 15–20 minutes may be possible in an illustrative case, not guaranteed.',
         'The fictional FreshCart order can touch around eight systems, reaching the dashboard refresh about 9 hours 45 minutes after placement and the manager about 12 hours 45 minutes after placement. Ownership can span teams.',
-        'The serving layer is not just "put data in the warehouse." It means different things for different consumers: pre-aggregated Gold for analysts, Silver features for scientists, feature stores for ML engineers, reverse ETL for operational systems.',
+        'Serving depends on consumer needs: analysts may query aggregates or detailed records, model teams may use historical features or online stores, and applications may consume reverse ETL outputs.',
       ]} />
 
 

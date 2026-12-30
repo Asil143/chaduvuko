@@ -64,7 +64,7 @@ print({day: str(total) for day, total in warehouse.items()}, "| dropped", len(ra
   [`${E}/how-data-moves`]: {
     answer: 'Trace data through source, ingestion, validated storage, modeled outputs and consumers. Landing and Bronze/Silver/Gold are one useful design, not a mandatory path. Define and reconcile the boundaries actually operated.',
     points: [
-      'Source systems run the business; pipelines must not slow them down.',
+      'Respect each source’s access rules and workload limits, whether it serves operations or publishes analytical data.',
       'Retain landing-zone data only for an approved replay window; define access and deletion rules.',
       'Each layer has a contract consumers can rely on.',
     ],
@@ -82,9 +82,9 @@ LIMIT 5;`,
     },
     check: {
       question: 'Why keep the raw landing-zone copy after it has been cleaned?',
-      options: ['Regulators require it', 'So you can reprocess everything when transformation logic changes', 'It makes queries faster', 'It is not needed'],
+      options: ['Regulators always require it', 'Retained inputs can support replay within the approved window', 'It always makes queries faster', 'A copy is always needed'],
       answer: 1,
-      explanation: 'Raw data is the only way to rebuild the downstream layers after a bug fix or a logic change.',
+      explanation: 'Retained inputs can support replay after a logic change if the required data and metadata remain available. Snapshots, source history or backups may also support recovery; follow retention and deletion policies.',
     },
   },
 

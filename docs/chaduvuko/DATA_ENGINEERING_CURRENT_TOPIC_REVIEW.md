@@ -82,11 +82,45 @@ Validation: `npm run lint` passed with three existing unrelated warnings;
 `npm run build` passed its catalog, SEO, lesson-date, quick-results and
 Data Engineering checks (56 workshops, 46 executable examples, 266 syntax
 blocks). The local production-build preview returned the updated lesson and
-the active quick answer. External provider integrations were not run.
+the active quick answer. The Vercel deployment succeeded and the updated text
+was verified on the official lesson page. External provider integrations were
+not run.
+
+## Lesson 03: How Data Moves Through a Company — review in progress
+
+Source: [`how-data-moves.tsx`](../../content/data-engineering/how-data-moves.tsx).
+The following maps the five current card tags to teaching; it does not mark
+the whole lesson or its remaining claims as fully audited.
+
+| Current advertised tag | Initial disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Source systems | Substantive | Part 02 compares operational databases, streams, files, APIs, logs and sensors, with source contracts and workload limits. |
+| Data in motion | Substantive | Part 03 explains batch, streaming, full and incremental loads, change capture, late changes and recovery. Part 08 compares example paths. |
+| Storage layers | Substantive | Parts 04–06 explain landing, illustrative medallion layers and analytical storage; the architecture note contrasts a warehouse-first path. |
+| Who uses the data | Substantive | Part 07 discusses analysts, scientists, ML engineers, business teams and applications; actual needs and ownership vary. |
+| Fictional data journey | Substantive | Part 01 traces the fictional FreshCart order through a dashboard; Part 10 and the workshop investigate discrepancies. These are illustrative, not deployed provider integrations. |
+
+Review in progress: corrected universal claims about operational sources,
+landing-zone acceptance and replay, consumer roles and feature serving; aligned
+the quick answer and quiz with conditional recovery and retention. In the
+fictional incident, aligned the stated percentage with the dollar amounts,
+made the volumes more realistic, added identifier reconciliation before
+concluding where records disappeared, and clarified the need for corrected
+historical data before backfill. All eleven external reference URLs returned
+HTTP 200 when checked. Link availability does not verify every technical claim.
+
+Validation for this partial batch: `npm run validate:de` passed (56 workshops,
+46 executable Python examples, 266 syntax blocks). `npm run lint` passed with
+three existing unrelated warnings. `npm run build` and its catalog, SEO,
+lesson-date, quick-results and Data Engineering checks passed. The local
+production-build preview returned the revised lesson and quick-answer text.
+These checks do not verify external platforms or complete the prose review.
 
 ## Next
 
-Review lesson 03 (`how-data-moves`) against its five current tags, its quick
-answer, examples, references, prerequisites and course-card promises. Then
-continue sequentially. The remaining 54 lessons and 352 tags have not yet
-received a disposition in this current-curriculum ledger.
+Finish lesson 03's full claim-by-claim and exercise review, and record its
+validation and deployment status before treating the lesson as complete.
+Then continue with lesson 04 (`de-ecosystem`). Including the in-progress lesson,
+54 lessons and 352 tags remain without a final review disposition in this
+ledger. External service integrations and the advertised reading time remain
+unverified.
