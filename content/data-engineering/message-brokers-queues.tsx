@@ -207,8 +207,8 @@ export default function MessageBrokersQueuesModule() {
             <strong>Three useful forms of decoupling a broker can provide:</strong>
           </Para>
           <Para>
-            <strong>Temporal decoupling —</strong> the consumer does not need
-            to be running when the producer sends. A Stripe payment event
+            <strong>            Temporal decoupling —</strong> the consumer does not need
+            to be running when the producer sends. An illustrative payment event
             written at 3 AM can remain available for a consumer starting at
             6 AM, if the write succeeded and retention and durability permit it.
           </Para>
@@ -231,8 +231,8 @@ export default function MessageBrokersQueuesModule() {
 
         <Para>
           The broker is not a passive pipe. It is an active storage and
-          routing system with its own durability guarantees, replication
-          strategy, indexing structure, and failure modes. Understanding
+          routing           system with product-specific durability, routing, storage
+          and failure modes. Understanding
           those internals is what this lesson is about.
         </Para>
       </section>
@@ -295,7 +295,7 @@ export default function MessageBrokersQueuesModule() {
 # acknowledgement may cause redelivery; an acknowledged message may no longer
 # be replayable from this queue, depending on the service.
 
-# Real use case: Amazon order fulfilment
+# Illustrative use case: order fulfilment
 # 10,000 orders sitting in a queue
 # 50 fulfilment worker threads all pulling from the same queue
 # Workers compete for tasks; idempotency protects against duplicate fulfilment.`}
@@ -313,7 +313,7 @@ export default function MessageBrokersQueuesModule() {
         </Para>
 
         <Para>
-          This is the publish-subscribe (pub-sub) pattern. Shopify's order
+          This is the publish-subscribe (pub-sub) pattern. An illustrative order
           service publishes an <code>order.placed</code> event to the
           <code>orders</code> topic. The notification service subscribes and
           sends a confirmation SMS. The inventory service subscribes and
@@ -352,8 +352,8 @@ export default function MessageBrokersQueuesModule() {
             { '0': 'Fan-out', '1': 'Competing workers share work; redelivery possible', '2': 'Independent Kafka groups read retained records' },
             { '0': 'Replay', '1': 'Depends on queue and retention configuration', '2': 'Reset to available retained positions' },
             { '0': 'Consumer competition', '1': 'Consumers compete for messages — parallelism by default', '2': 'Consumer groups compete within a group; groups are independent' },
-            { '0': 'State', '1': 'Queue empties as messages are consumed', '2': 'Log grows until retention period expires' },
-            { '0': 'Ordering', '1': 'FIFO within the queue; across competing consumers, no global order', '2': 'Strict order within a partition' },
+            { '0': 'State', '1': 'Acknowledged work may be removed; retention varies', '2': 'Log history is bounded by configured cleanup' },
+            { '0': 'Ordering', '1': 'Depends on queue type, requeue and consumers', '2': 'Kafka partition append order; effects may complete out of order' },
             { '0': 'Use for', '1': 'Task distribution — email jobs, resize jobs, payment processing workers', '2': 'Event broadcasting — notify many systems of the same event' },
             { '0': 'Illustrative example', '1': 'Image resize jobs distributed across workers', '2': 'Order events consumed by independent services' },
           ]}
@@ -361,9 +361,9 @@ export default function MessageBrokersQueuesModule() {
 
         <Callout type="tip">
           Most modern brokers (Kafka, AWS Kinesis, Azure Event Hubs, Google
-          Pub/Sub) are topic-based. Traditional queue systems include
-          RabbitMQ, AWS SQS, and Azure Service Bus. The reason topic-based
-          systems are useful for replay over retained history. Product terminology
+          Pub/Sub) support subscription-style consumption. RabbitMQ, AWS SQS,
+          and Azure Service Bus also provide queue-oriented patterns.
+          Retained logs can support replay over available history. Product terminology
           differs: some queues support fan-out, retention or redrive, and a
           Kafka topic cannot replay records already removed.
         </Callout>
@@ -407,42 +407,37 @@ export default function MessageBrokersQueuesModule() {
         <SectionTitle>How a Broker Stores Data — The Commit Log, Segments, and Indexes</SectionTitle>
 
         <Para>
-          A message broker is, at its core, a specialised database optimised
-          for sequential writes and sequential reads. Understanding its storage
-          model explains why brokers can handle millions of events per second
-          on commodity hardware, why random access is slow, and why retention
-          and compaction work the way they do.
+          Brokers use different storage architectures. Kafka's partition log is
+          an example optimized for append and sequential reads. Understanding it
+          helps explain retention, indexing and compaction; throughput and access
+          costs depend on the hardware, workload and broker implementation.
         </Para>
 
         <SubTitle>The commit log</SubTitle>
 
         <Para>
-          Each partition is stored as a commit log — an append-only sequence
+          In this Kafka example, each partition is stored as a log — an append-oriented sequence
           of bytes on disk. Writes always go to the end of the log. There are
-          no inserts in the middle, no updates in place, and no deletions of
-          individual records. This makes writes extremely fast — sequential
-          disk writes (and page cache writes) are as fast as disk hardware
-          allows. Random writes (inserting in the middle of a file) are
-          orders of magnitude slower because the disk head must seek.
-          Sequential writes avoid seeking entirely.
+          no ordinary inserts or updates in the middle of that append stream.
+          Retention, administrative deletion and compaction can remove or rewrite
+          history. Sequential access can be efficient, but relative performance
+          depends on caching, storage media, replication and workload.
         </Para>
 
         <Para>
           The same is true for reads. Consumers read the log sequentially
           from their committed offset forward. The operating system's page
           cache (a region of RAM that mirrors recently accessed disk pages)
-          absorbs most reads — if the consumer is near the head of the log,
-          its reads almost certainly hit the page cache rather than physical
-          disk. This is why a broker can serve many consumers from the same
-          data with minimal disk I/O — they all read the same pages from RAM.
+          may serve recent data from memory. Cache hit rates and disk I/O depend
+          on workload, available memory and how far consumers are behind.
         </Para>
 
         <SubTitle>Segments — how the log is physically split on disk</SubTitle>
 
         <Para>
           A partition's log is not one giant file. It is split into segments —
-          fixed-size files (typically 1 GB) plus a corresponding index file.
-          When a segment reaches its size limit, a new segment is created.
+          segment files plus corresponding indexes. Size and time settings
+          can trigger a new segment; actual sizes and defaults are configurable.
           The currently-being-written segment is called the active segment.
           All older segments are immutable.
         </Para>
@@ -485,14 +480,12 @@ export default function MessageBrokersQueuesModule() {
         </Para>
 
         <Para>
-          Retention operates at the segment level, not the message level.
+          retention operates at the segment level, not the message level.
           A segment becomes eligible for deletion when the timestamp of its
           newest message is older than the retention period. The broker's
-          log cleaner thread periodically scans segments and deletes those
-          past the retention boundary. This is why you can't delete an
-          individual message from a topic — you can only wait for its
-          entire segment to age out. Size retention and administrative deletion
-          also matter; compaction rewrites segments and removes older keyed records.
+          retention cleanup periodically removes eligible segments. Size retention,
+          administrative deletion and compaction also matter; compaction rewrites
+          segments and can remove older keyed records.
         </Para>
 
         <Callout type="warning">
@@ -569,7 +562,7 @@ export default function MessageBrokersQueuesModule() {
 # If broker-3 goes offline (removed from ISR), acks=all only waits for broker-1 + broker-2
 # min.insync.replicas setting: refuse writes if ISR size drops below this number
 # Recommended: replication.factor=3, min.insync.replicas=2
-# → tolerates 1 broker failure without data loss
+# → can tolerate one broker failure under the stated healthy-ISR and election assumptions
 # → refuses writes if 2 brokers are down (rather than silently risking data loss)`}
         </CodeBox>
 
@@ -577,9 +570,9 @@ export default function MessageBrokersQueuesModule() {
 
         <Para>
           <code>min.insync.replicas=2</code> with <code>replication.factor=3</code>
-          means the topic is unavailable for writes if 2 out of 3 brokers are
-          down. This is the right trade-off for financial data — you prefer
-          rejecting writes to silently losing them. For metrics and logs where
+          causes <code>acks=all</code> writes to fail if fewer than two replicas
+          remain in sync. This can be a useful trade-off for financial data,
+          but it does not eliminate every loss mode. For metrics and logs where
           some data loss is acceptable, <code>min.insync.replicas=1</code>
           keeps the topic writable even when only 1 broker is alive.
         </Para>
@@ -1001,51 +994,71 @@ process_with_dlq(event, process_fn, dedicated_dlq_producer, "freshcart.orders.dl
           it after commit.
         </Para>
         <CodeBox label="PostgreSQL — one transaction writes business state and publish intent">{`BEGIN;
-INSERT INTO payments (payment_id, status, amount_minor)
-VALUES ('pay-2041', 'captured', 12500)
-ON CONFLICT (payment_id) DO NOTHING;
-
+WITH inserted_payment AS (
+  INSERT INTO payments (payment_id, status, amount_minor)
+  VALUES ('pay-2041', 'captured', 12500)
+  ON CONFLICT (payment_id) DO NOTHING
+  RETURNING payment_id, amount_minor
+)
 INSERT INTO outbox_events (
   event_id, aggregate_id, event_type, payload, published_at
-) VALUES (
-  'evt-8d31f4', 'pay-2041', 'payment.captured',
-  '{"payment_id":"pay-2041","amount_minor":12500}',
-  NULL
-);
+)
+SELECT 'evt-8d31f4', payment_id, 'payment.captured',
+       jsonb_build_object('payment_id', payment_id, 'amount_minor', amount_minor),
+       NULL
+FROM inserted_payment;
 COMMIT;
 
--- Relay claim:
+-- Relay claim: lease_until and lease_token are durable outbox columns.
+-- Supply a fresh :lease_token for this claim and a bounded lease duration.
 UPDATE outbox_events
-SET publish_attempted_at = NOW()
+SET lease_token = :lease_token, lease_until = NOW() + INTERVAL '1 minute'
 WHERE event_id = 'evt-8d31f4'
   AND published_at IS NULL
-  AND publish_attempted_at IS NULL
+  AND (lease_until IS NULL OR lease_until < NOW())
 RETURNING *;
 
--- Mark published only after broker acknowledgement or a transport-specific success.
--- A timeout or lost acknowledgement can leave the relay eligible to publish again.`}</CodeBox>
+-- Commit the claim, publish with the stable event_id, then after confirmation:
+UPDATE outbox_events
+SET published_at = NOW(), lease_token = NULL, lease_until = NULL
+WHERE event_id = 'evt-8d31f4' AND lease_token = :lease_token
+  AND published_at IS NULL;
+-- A crashed relay's lease expires. A timeout or expired lease can cause a
+-- duplicate publication, so receivers must deduplicate the stable event_id.`}</CodeBox>
         <Para>
           The outbox makes the database state and publish intent atomic. It does
           not prove that the broker accepted the relay or that the receiver
           processed it. The relay must retry, recheck acknowledgement, and keep
           a stable event ID so a receiver can deduplicate publication retries.
+          This example emits an event only for a newly inserted payment. On a
+          conflicting payment ID, verify the existing operation and its intent
+          rather than treating a different payload as a successful retry.
+          Lease expiry enables recovery but can overlap a slow publisher; use
+          stable IDs and downstream idempotency, not the lease as a uniqueness guarantee.
+          The <code>:lease_token</code> placeholder denotes a bound application
+          parameter; use the parameter syntax supported by your database driver.
         </Para>
         <SubTitle>Inbox deduplicates with the local effect</SubTitle>
         <CodeBox label="PostgreSQL — claim and effect commit together">{`BEGIN;
-INSERT INTO inbox_events (event_id, source_topic, source_offset)
-VALUES ('evt-8d31f4', 'payments', 98417)
-ON CONFLICT (event_id) DO NOTHING;
+WITH claimed AS (
+  INSERT INTO inbox_events (event_id, source_topic, source_offset)
+  VALUES ('evt-8d31f4', 'payments', 98417)
+  ON CONFLICT (event_id) DO NOTHING
+  RETURNING event_id
+), applied AS (
+  UPDATE account_balance
+  SET balance_minor = balance_minor + 12500
+  WHERE account_id = 'acct-91' AND EXISTS (SELECT 1 FROM claimed)
+  RETURNING account_id
+)
+SELECT (SELECT COUNT(*) FROM claimed) AS claims,
+       (SELECT COUNT(*) FROM applied) AS effects;
 
--- If the insert returned no new row, stop and acknowledge the delivery:
--- the effect was already recorded or is covered by another transaction.
-
-UPDATE account_balance
-SET balance_minor = balance_minor + 12500
-WHERE account_id = 'acct-91';
-
-COMMIT;
-
--- Ack the broker only after this transaction commits.
+-- Application checks the result before COMMIT:
+-- claims=1, effects=1: commit the new effect.
+-- claims=0, effects=0: commit/finish; this event was already claimed.
+-- claims=1, effects=0: ROLLBACK and investigate the missing account.
+-- Any SQL error: ROLLBACK. Ack only after a successful transaction.
 -- An ack lost after commit yields redelivery, but the inbox claim prevents
 -- the second execution of the same effect.
 -- For external effects, use an outbox, provider idempotency key or reconciliation.`}</CodeBox>
@@ -1424,8 +1437,8 @@ That broader case — read from topic A, process, write to topic B, and commit t
           },
           {
             error: `A schema change to an event's Avro definition causes every consumer of that topic to start throwing deserialization errors simultaneously`,
-            cause: 'The producer added a required field (or changed a field\'s type) without checking backward compatibility. Existing messages already in the topic don\'t have the new field, and consumers built against the old schema can\'t deserialize the new one — every consumer breaks at once, not gradually.',
-            fix: 'Add new fields as optional with a default value, never as required, and use a schema registry that enforces compatibility rules (BACKWARD, FORWARD, or FULL) at publish time so an incompatible schema change is rejected before it ever reaches the topic — this is the same class of problem covered for other formats in the DE track\'s schema-evolution material, and it applies identically to broker message schemas.',
+            cause: 'A schema change can break readers when writer and reader schemas, serialization, or deployment order are incompatible. Adding a field does not automatically break every old Avro reader; the result depends on schema resolution and reader behavior.',
+            fix: 'Check the applicable reader/writer compatibility direction, schema format and actual client versions. A default for a new reader field can help it read older records. Test old and new producers and consumers with retained messages; use a registry policy when available and confirm it is enforced on the publishing path.',
           },
           {
             error: `A "read-process-write" pipeline occasionally produces a result in the output topic with no corresponding offset commit — on restart, the same input is processed and written again`,
@@ -1517,7 +1530,7 @@ print(f"deliveries={len(deliveries)} unique_effects={count} total_minor={amount}
       <KeyTakeaways items={[
         'A broker decouples producers and consumers in three ways: temporal (consumer does not need to be running when producer writes), spatial (producer does not know consumer\'s address), and rate (producer and consumer can run at different speeds).',
         'Work queues distribute deliveries among competing workers and can redeliver. Kafka consumer groups independently read retained topic records; product-specific queue and topic behavior varies.',
-        'The commit log is an append-only, sequential file on disk. Its sequential write pattern is what makes brokers fast — no seeking, no in-place updates. Segments are fixed-size chunks of the log with a companion index file for fast offset lookup.',
+        'Kafka partition logs append records into segment files with indexes; retention and compaction can remove or rewrite older history. Broker storage and measured performance vary.',
         'Retention and compaction operate on broker segments; tombstones and combined cleanup policies affect which keyed state remains available.',
         'Replication.factor=3, min.insync.replicas=2 and acks=all can strengthen durability with an availability trade-off; actual guarantees depend on healthy replicas and failure modes.',
         'Committed-offset lag measures offset distance, not necessarily event count or freshness. Monitor its trend, event age and retention headroom together.',

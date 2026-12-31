@@ -695,10 +695,44 @@ lint` and `npm run build` passed; lint reported three existing unrelated
 warnings. The local production preview rendered the revised stream definition,
 retailer scenario, quiz and ordering heading. No Kafka, Flink, Spark or external
 sink integration was exercised; the 55-minute label is an unmeasured estimate.
-Deployment verification for this lesson is pending.
+Vercel reported success and the revised stream definition appeared on the
+official lesson page.
+
+## Lesson 23: Message Brokers and Queues — Internal Mechanics
+
+Source: [`message-brokers-queues.tsx`](../../content/data-engineering/message-brokers-queues.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Queues vs topics | Substantive | Part 02 compares competing workers, subscriptions and Kafka groups; the product table distinguishes broker semantics. |
+| Ack and visibility timeout | Substantive | Part 02 contrasts manual ack, SQS visibility and other product-specific acknowledgments; the DLQ timeout exercise addresses unconfirmed delivery. |
+| RabbitMQ/SQS/Pub/Sub/Service Bus/NATS | Substantive | Part 02 compares distribution, acknowledgments and ordering with official product references; provider integrations were not exercised. |
+| Durability and replication | Substantive | Part 04 covers Kafka replicas, ISR, acknowledgments and availability trade-offs; it does not promise survival of every failure. |
+| Ordering and requeue behavior | Substantive | Parts 02 and 06 discuss product-specific requeue, partition order, producer retry and consumer completion. |
+| Outbox and inbox transactions | Substantive | Inbox/outbox section demonstrates atomic intent, expiring relay leases and atomic database claim/effect; external publication remains separate. |
+| DLQ replay | Substantive | Part 08 and the workshop cover confirmed delivery, replay identity, duplicate risk, privacy and subscriber impact. |
+| Exactly-once boundaries | Substantive | Part 09 separates Kafka producer sessions, transactions, offsets and external effects; the workshop demonstrates local inbox idempotency. |
+
+Review: fixed an outbox relay claim that could remain stuck after a crash and an
+inbox SQL example whose unconditional update could apply duplicate effects.
+The outbox now couples event creation to the new payment, uses expiring claims
+and fences stale confirmations. The inbox gates the effect on a successful
+claim and requires rollback if the account is missing. Qualified assumptions
+about broker storage, queue ordering, Avro compatibility and a company example.
+The actual PostgreSQL snippets were exercised on an isolated local PostgreSQL
+16 instance for duplicate payment, lease expiration and stale confirmation,
+duplicate inbox delivery and missing-account rollback. This does not test
+concurrent workers, a live broker or an external sink. Eight official reference
+links returned HTTP 200; RabbitMQ returned HTTP 403 to the link check, so its
+availability was not verified. `npm run validate:de`, `npm run lint`, and
+`npm run build` passed; lint reported three existing unrelated warnings. The
+first build's unrelated `what-is-data` example timed out during postbuild, but
+validation and the full build passed on retry. The local production preview
+rendered the corrected lease and inbox checks. The 70-minute label is an
+unmeasured estimate; deployment verification is pending.
 
 ## Next
 
-Review lesson 23 and continue sequentially. After these reviews, 34 lessons and 244
+Review lesson 24 and continue sequentially. After these reviews, 33 lessons and 236
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
