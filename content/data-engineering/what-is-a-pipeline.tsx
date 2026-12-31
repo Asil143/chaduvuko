@@ -760,7 +760,7 @@ No row inserted for today by 8 AM    → pipeline did not run at all`}</Output>
           ]}
           keys={['term', 'meaning', 'example']}
           rows={[
-            { term: 'Task', meaning: 'The smallest unit of work — one atomic operation that succeeds or fails as a whole.', example: 'Run dbt model fct_orders. Extract one day of orders from API.' },
+            { term: 'Task', meaning: 'A scheduled unit of work; external writes are not necessarily atomic if it fails.', example: 'Run dbt model fct_orders. Extract one day of orders from API.' },
             { term: 'Job', meaning: 'A single executable unit — a script, a Spark application, a dbt model run.', example: 'orders_ingestion.py — a Python script that runs once and exits.' },
             { term: 'Pipeline', meaning: 'A sequence of tasks or jobs that move data from source to sink.', example: 'Extract orders → Bronze Parquet → Silver cleaning → Gold aggregation.' },
             { term: 'Workflow', meaning: 'A coordinated set of pipelines with dependencies, schedules, and error handling.', example: 'The daily FreshCart workflow: ingest orders + customers + products, then Silver, then Gold.' },
@@ -870,7 +870,7 @@ def write_parquet_batch(rows: list[dict], path: str, filesystem) -> None:
           <code style={{ fontFamily: 'var(--font-mono)', fontSize: 13 }}>run()</code> is
           the only function that calls the other three — it streams rows
           through extraction and validation, batches the valid ones into
-          Parquet staging writes, and records rejects in a local DLQ. This is
+          Parquet staging writes, and records rejection categories locally. This is
           not a published, checkpointed or automatically idempotent pipeline:
           a failed or repeated run has a separate staging prefix.
         </Para>
@@ -892,7 +892,7 @@ def write_parquet_batch(rows: list[dict], path: str, filesystem) -> None:
             if error:
                 stats['rows_rejected'] += 1
                 with open(DLQ_DIR / f'orders_{run_date}_{run_id}.ndjson', 'a') as f:
-                    f.write(json.dumps({'error': error, 'row': row}, default=str) + '\\n')
+                    f.write(json.dumps({'error': error}) + '\\n')
                 continue
             batch.append(clean)
             if len(batch) >= BATCH_SIZE:
@@ -909,7 +909,7 @@ def write_parquet_batch(rows: list[dict], path: str, filesystem) -> None:
 
     stats['staging_path'] = staging
     if stats['rows_rejected']:
-        raise RuntimeError(f"Run incomplete: {stats['rows_rejected']} rows in DLQ; run_id={run_id}")
+        raise RuntimeError(f"Run incomplete: {stats['rows_rejected']} rejected rows; run_id={run_id}")
     log.info('Pipeline staged: %s', stats)
     return stats
 
@@ -921,14 +921,16 @@ if __name__ == '__main__':
 
         <Output>{`Pipeline started
 ...
-RuntimeError: Run incomplete: 420 rows in DLQ; run_id=a1f9-...
+RuntimeError: Run incomplete: 420 rejected rows; run_id=a1f9-...
 $ echo $?
 1   # the staged output must not be published as a complete run`}</Output>
         <Para>
           Validate counts, keys and file inventory before an explicitly coordinated
           publish. A new run prefix does not deduplicate data if readers scan all
-          prefixes; use a manifest or transactional table format. Local DLQ files
-          require durable storage, access controls and retention before production.
+          prefixes; use a manifest or transactional table format. This local file
+          records error categories only and cannot replay a rejected record. A
+          production quarantine needs approved durable payloads or references,
+          access controls, retention and a remediation process.
           The server-side cursor holds a source transaction while processing; size
           batches and source isolation must be reviewed with the database owner.
         </Para>

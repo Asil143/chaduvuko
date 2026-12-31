@@ -624,8 +624,53 @@ other provider integration was exercised; the 65-minute label is an unmeasured
 estimate. Vercel reported deployment successful and the official lesson page
 showed the revised ID guidance, inventory fixture and schema exercise.
 
+## Lesson 20: What is a Data Pipeline?
+
+Source: [`what-is-a-pipeline.tsx`](../../content/data-engineering/what-is-a-pipeline.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Pipeline anatomy | Substantive | Parts 01–02 identify sources, extraction, transformation, sinks, orchestration and monitoring; the workshop defines stage contracts. |
+| Stages explained | Substantive | Part 02 demonstrates full and incremental extraction and compares replace, append and upsert; Part 08 stages example output. |
+| Design principles | Substantive | Part 03 covers eight principles, including idempotency, checkpoints, quality, isolation and atomicity. |
+| What makes a good pipeline | Substantive | Parts 06–08 discuss failures, metrics, code structure, staging and explicit publication; examples need provider-specific implementations. |
+| Common anti-patterns | Substantive | Misconceptions, the fictional pipeline audit, mistakes and error library cover silent filtering, replacement, missing metrics and unsafe reruns. |
+
+Review: corrected the quick answer's watermark and upsert generalizations,
+added a bounded, runnable SQL fixture, clarified that task failure does not
+imply atomic external writes, and removed raw records from the example's local
+rejection log. The example fails incomplete runs; a replayable quarantine
+still requires an approved durable implementation.
+
+## Lesson 21: Batch vs Streaming vs Micro-Batch
+
+Source: [`batch-vs-streaming.tsx`](../../content/data-engineering/batch-vs-streaming.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Batch processing | Substantive | Part 02 explains bounded input, schedules, corrections and recovery; triggers need not be scheduled. |
+| Streaming processing | Substantive | Part 03 covers event time, windows, watermarks, consumer offsets and a Spark/Delta example. |
+| Micro-batch | Substantive | Part 04 compares trigger-based processing and persistent state; the workshop examines checkpoint recovery. |
+| Latency vs throughput | Substantive | Parts 01, 05 and 07 compare workload and freshness trade-offs; the workshop calculates an event-to-visible budget. |
+| Choosing the right model | Substantive | Part 07 and the fictional FreshCart scenario compare requirements, recovery, cost and team capabilities. |
+
+Review: corrected the claim that batch must be scheduled, clarified that a
+batch with rejects needs a publication policy, and qualified cost, timing and
+processing-model generalizations in the lesson and quick answer.
+
+Validation for lessons 20–21: `npm run validate:de`, `npm run lint`, and
+`npm run build` passed,
+with three existing unrelated lint warnings. An offline test of the actual
+pipeline run function confirmed rejected records are not logged, rejected runs
+raise and the connection closes. All seven linked official PostgreSQL, Airflow,
+Spark, Delta and Kafka references returned HTTP 200. No external database,
+object store, broker, Spark, Delta or scheduler integration was exercised.
+The local production preview rendered the rejection-log and task atomicity
+guidance, as well as batch trigger and rejection-policy guidance. The 65- and
+55-minute labels are unmeasured estimates. Deployment verification is pending.
+
 ## Next
 
-Review lesson 20 and continue sequentially. After these reviews, 37 lessons and 262
+Review lesson 22 and continue sequentially. After these reviews, 35 lessons and 252
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

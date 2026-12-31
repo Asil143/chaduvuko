@@ -507,31 +507,37 @@ WHERE date = '2024-03-15'  →  may prune other partitions if the engine recogni
   [`${E}/what-is-a-pipeline`]: {
     answer: 'A data pipeline moves data from sources to destinations through stages: extract, transform, load, with orchestration and monitoring around them. Extraction is full or incremental, and loading is full replace, append or upsert.',
     points: [
-      'Incremental extraction needs a watermark column such as updated_at.',
-      'Upsert is the safe default for data that changes.',
+      'Incremental extraction may use a reliable change position, CDC or a watermark with a documented reconciliation policy.',
+      'Upserts need enforced keys, source-version ordering and conflict handling; they do not capture deletes by themselves.',
       'Every pipeline should be safe to re-run.',
     ],
     example: {
-      label: 'Incremental extraction with a watermark',
+      label: 'A bounded timestamp window, with reconciliation still required',
       lang: 'sql',
-      code: `-- last successful run saved its watermark: 2024-03-20
-SELECT order_id, order_date, order_status
-FROM orders
-WHERE order_date > '2024-03-20'
-ORDER BY order_date;`,
+      code: `-- Offline fixture; overlap and reconciliation depend on the source contract.
+WITH changes(order_id, updated_at, order_status) AS (
+  VALUES (1, '2024-03-20T08:00:00Z', 'placed'),
+         (2, '2024-03-21T08:00:00Z', 'paid')
+)
+SELECT order_id, updated_at, order_status
+FROM changes
+WHERE updated_at >= '2024-03-20'
+  AND updated_at < '2024-03-21'
+ORDER BY updated_at, order_id;
+-- Tied timestamps, late commits and deletes need additional handling.`,
     },
     check: {
-      question: 'What does incremental extraction require?',
-      options: ['A full table scan each run', 'A reliable column that shows what changed, such as updated_at', 'A message broker', 'Parquet files'],
+      question: 'What supports reliable incremental extraction?',
+      options: ['A full table scan each run', 'A suitable source change position and recovery policy', 'A message broker in every case', 'Parquet files in every case'],
       answer: 1,
-      explanation: 'The pipeline reads rows past the last saved watermark, so it needs a column that always advances on change.',
+      explanation: 'A source-provided change position or suitable watermark needs durable checkpointing, replay and reconciliation. Timestamp queries can miss late commits and deletes.',
     },
   },
 
   [`${E}/batch-vs-streaming`]: {
     answer: 'Batch processing runs to completion on bounded input; stream processing keeps a computation active over unbounded input and can process records continuously or in micro-batches. Micro-batching trades trigger interval for latency. Batch is often simpler, so choose a streaming design only when its latency or event-time behavior is needed.',
     points: [
-      'Batch is the right default for most workloads.',
+      'Compare batch with existing streaming infrastructure against freshness, recovery, workload and cost.',
       'Streaming suits fraud detection, live tracking and alerting.',
       'Spark Structured Streaming defaults to micro-batch; its separate Continuous Processing mode is constrained and at-least-once.',
     ],
@@ -547,7 +553,7 @@ Card fraud check per swipe     → streaming, milliseconds`,
       question: 'A finance report is read once each morning. Which model fits?',
       options: ['Streaming', 'Batch', 'Micro-batch every second', 'Change data capture'],
       answer: 1,
-      explanation: 'Nobody needs it sooner than the morning, so the simpler, cheaper batch run is right.',
+      explanation: 'A scheduled batch is a reasonable candidate if it completes before the deadline and source completeness is verified; compare actual costs and alternatives.',
     },
   },
 

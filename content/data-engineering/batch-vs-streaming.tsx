@@ -312,19 +312,21 @@ export default function BatchVsStreamingModule() {
         </div>
 
         <Para>
-          Batch processing runs a pipeline on a fixed schedule, processing a bounded
-          set of data in one execution. The pipeline starts, reads all the data in
-          its scope, processes it, writes the results, and exits. The next run starts
-          at the next scheduled interval. Everything between runs is accumulated and
-          processed together — hence &ldquo;batch.&rdquo;
+          Batch processing processes a bounded set of data in one execution.
+          A batch can be scheduled, triggered by an event or started manually.
+          It reads its defined scope, processes it, writes results and exits;
+          later executions have their own bounded inputs and recovery policies.
         </Para>
 
         <Para>
-          Batch processing is the default processing model and the correct choice for
-          the majority of data engineering workloads. Its simplicity is a feature,
-          not a limitation. A batch pipeline has a clear start, a clear end, a clear
-          scope, and a clear success criterion. Every debugging session, every rerun,
-          every backfill operates on well-understood bounded data.
+          Batch processing is often a useful starting point when freshness and
+          recovery requirements permit it. A clear start, end and scope can make
+          operations easier, but reproducible input versions, safe reruns and
+          explicit success criteria still require design.
+        </Para>
+        <Para>
+          A bounded input can be a file, an offset range or a database snapshot;
+          its boundary must be specified independently of how the job is triggered.
         </Para>
 
         <SubSubTitle>How batch processing works internally</SubSubTitle>
@@ -346,12 +348,13 @@ T=06:14  Aggregate phase (dbt Gold):
          dbt run --select models/gold/daily_revenue.sql
          → Computes SUM, COUNT, AVG per store per category
 
-T=06:17  PIPELINE EXITS — run complete. Duration: 17 minutes.
+T=06:17  PIPELINE EXITS — 47 rejected rows require an explicit consumer policy.
+         Do not claim a complete dataset until the policy and reconciliation pass.
          Next run: T+24h at 06:00`}</CodeBox>
 
         <Output>{`WHAT HAPPENS BETWEEN T=06:17 AND T=06:00 NEXT DAY:
-The pipeline does not exist as a running process — no compute resources
-are consumed. Data written between runs accumulates, waiting for next
+The batch process exits; schedulers, storage and other services may still
+consume resources. Data written between runs accumulates, waiting for next
 batch. A customer who placed an order at 08:00 PM won't see it in
 analytics until 06:17 AM the NEXT day (~10 hour latency).
 
@@ -681,7 +684,7 @@ query = hourly_revenue.writeStream \\
   not committed to Kafka by Spark's Kafka source. Processing can overrun.
 
 TRUE STREAMING (Apache Flink):
-  Event arrives → Immediately processed → Output emitted. No batch boundary.
+  Event arrives → Processing can begin without waiting for a batch boundary.
 
   Low latency is possible but depends on the entire deployment and sink.
   Stateful operators use a configured state backend and checkpoints.
@@ -1349,7 +1352,7 @@ print(f"event_window_after_replay={len(window)}")`}</WorkshopCode>
         'Choose processing models by measured end-to-end freshness, recovery, workload, expertise and cost; there is no universal latency threshold that selects an engine.',
         'Spark Structured Streaming normally uses micro-batches and also has an experimental continuous mode. Flink and Kafka Streams are record-oriented alternatives; benchmark any candidate against the actual SLA.',
         'Lambda, Kappa and hybrid architectures offer different trade-offs. Replay needs retained inputs, state recovery, safe output and reconciliation; shared tables need explicit conflict rules.',
-        'Mature data platforms use all three models simultaneously: batch for finance reports, micro-batch for operations dashboards, streaming for fraud detection. The skill is matching the model to the latency requirement — not picking one model for everything.',
+        'Some platforms combine batch, micro-batch and record-oriented processing. Choose models based on freshness, recovery, cost and team capability rather than assuming every platform needs all three.',
       ]} />
 
 
