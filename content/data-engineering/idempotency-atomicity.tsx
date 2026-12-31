@@ -184,10 +184,10 @@ export default function IdempotencyAtomicityModule() {
 
         <Para>
           A pipeline that works is not the same as a pipeline that is reliable.
-          A pipeline that runs successfully 95% of the time is not a pipeline — it
-          is a source of data corruption and operational anxiety. The 5% of runs
-          that fail are not just an inconvenience; they produce incomplete, partial,
-          or duplicated data that analysts act on and decisions are made from.
+          For example, a pipeline that succeeds on 95% of runs still fails on
+          the other 5%. Whether those failures cause incomplete, partial, or
+          duplicated data depends on its commit, publication, and recovery
+          design. Even correctly recovered failures can delay downstream decisions.
         </Para>
 
         <Para>
@@ -276,8 +276,8 @@ export default function IdempotencyAtomicityModule() {
         <TryThis>
           Ask of any pipeline you&rsquo;ve written: &ldquo;what happens if this runs twice for
           the exact same input, back to back?&rdquo; If you don&rsquo;t know the answer with
-          certainty, that pipeline isn&rsquo;t idempotent yet — it just hasn&rsquo;t been
-          rerun in a way that exposed it.
+          certainty, its idempotency is unverified; design tests that expose
+          replay and failure boundaries before relying on it.
         </TryThis>
       </section>
 
@@ -354,10 +354,17 @@ WHERE updated_at > '2026-03-17 05:45:00'   -- from checkpoint
         <CodeBox label="File replay needs stable identity and a safe publication boundary">{`# BAD: append without a stable record/file identity — replay can duplicate rows
 # with open('s3://bucket/orders/2026-03-17.csv', 'a') as f: f.write(new_rows)
 
-# Partition overwrite can be repeatable for the same input and schema.
-df.write.mode('overwrite').partitionBy('order_date').parquet('s3://freshcart-lake/silver/orders')
-# rerunning for 2026-03-17 overwrites the date=2026-03-17 partition —
-# output is logically repeatable for the same input and schema.
+# Example for a compatible Spark data-source writer in dynamic partition mode:
+from pyspark.sql import functions as F
+spark.conf.set('spark.sql.sources.partitionOverwriteMode', 'dynamic')
+run_day = '2026-03-17'
+day_rows = df.filter(F.col('order_date') == F.lit(run_day).cast('date'))
+day_rows.write.mode('overwrite').partitionBy('order_date').parquet(
+    's3://freshcart-lake/silver/orders')
+# Verify the writer and catalog honor dynamic partition overwrite. It replaces
+# partitions present in day_rows; an empty input does not clear an old partition.
+# Some table formats use their own overwrite semantics and configuration.
+# Retries require the same logical input, schema and intended partition.
 # Atomic publication depends on the table format and the storage committer;
 # plain multi-file output can expose a partial set after a failed overwrite.`}</CodeBox>
 
@@ -382,8 +389,10 @@ key = payment_intent_idempotency_key('payment-op-9284751-capture')
 response = requests.post(
     'https://api.stripe.com/v1/payment_intents',
     headers={'Idempotency-Key': key, 'Authorization': f'Bearer {api_key}'},
-    json={'amount': 38000, 'currency': 'usd'},
+    data={'amount': 38000, 'currency': 'usd'},
+    timeout=10,
 )
+response.raise_for_status()
 # Stripe API v1 caches a key's first result for at least 24 hours. Reuse the
 # same key and parameters for retries inside that window; design reconciliation
 # for ambiguous outcomes that outlive the provider's retention window.`}</CodeBox>
@@ -559,7 +568,7 @@ def write_parquet_atomically(df, final_path: str) -> None:
           the promotion transaction itself still needs replay-safe keys.
         </Para>
 
-        <CodeBox label="PostgreSQL example — write to staging, validate, then commit production">{`import re
+        <CodeBox label="PostgreSQL example — write to staging, validate, then commit production">{`from uuid import UUID
 import psycopg2.extras
 
 LOAD_COLUMNS = ('order_id', 'status', 'order_amount', 'updated_at')
@@ -568,23 +577,17 @@ def write_with_validation(
     rows: list[dict], dest_conn, run_id: str, attempt_id: str
 ) -> None:
     # The caller generates a new attempt_id UUID for every invocation/retry.
-    uuid_pattern = r'[0-9a-fA-F-]{36}'
-    if not re.fullmatch(uuid_pattern, run_id):
-        raise ValueError('run_id must be a UUID')
-    if not re.fullmatch(uuid_pattern, attempt_id):
-        raise ValueError('attempt_id must be a UUID')
-    # A distinct table per attempt prevents concurrent retries from dropping
-    # or overwriting one another's staging data.
-    staging_table = (
-        f'silver.orders_staging_{run_id.replace("-", "_")}_'
-        f'{attempt_id.replace("-", "_")}'
-    )
+    UUID(run_id)
+    attempt_hex = UUID(attempt_id).hex
+    # PostgreSQL identifiers are limited to 63 bytes by default. Keep the
+    # complete globally unique attempt ID within that limit.
+    staging_table = f'silver.orders_staging_{attempt_hex}'
     columns_sql = ', '.join(LOAD_COLUMNS)
 
     # Phase 1: stage one retryable input batch; production is not touched.
     with dest_conn:
         with dest_conn.cursor() as cur:
-            cur.execute(f'DROP TABLE IF EXISTS {staging_table}')
+            # CREATE fails on collision rather than dropping another attempt.
             cur.execute(f'CREATE TABLE {staging_table} (LIKE silver.orders INCLUDING DEFAULTS)')
             psycopg2.extras.execute_values(
                 cur,
@@ -639,7 +642,8 @@ ValueError: Staging has negative order amounts
 # production silver.orders: unchanged; the staging table is retained for inspection`}</Output>
         <Para>
           Generate a new <code>attempt_id</code> for every invocation and retain
-          it with the run record. This isolates concurrent retries; it does not
+          it with the run record. Restrict writes to the staging table while
+          validation and promotion run. This isolates concurrent retries; it does not
           replace a staging-table retention and cleanup policy. The upsert&rsquo;s
           comparison assumes <code>updated_at</code> is non-null and advances for
           every source change. If that is not a source guarantee, compare an
@@ -729,8 +733,10 @@ publish_manifest_or_table_commit(run_id)
           {
             check: 'Idempotent file writes — overwrite, not append',
             detail: 'Overwrite can make a partition repeatable only when retries use the same partition and input contract, and the writer/table format publishes the replacement safely. Plain multi-file object-store writes do not gain atomicity merely from overwrite mode.',
-            code: `df.write.mode('overwrite').partitionBy('order_date').parquet(path)
-# NOT mode('append') — append + rerun = duplicate data in the partition`,
+            code: `# Use only after verifying the writer's exact partition-overwrite mode.
+spark.conf.set('spark.sql.sources.partitionOverwriteMode', 'dynamic')
+day_rows.write.mode('overwrite').partitionBy('order_date').parquet(path)
+# Empty input, provider-specific behavior and multi-file publication need separate handling.`,
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -953,10 +959,11 @@ def test_double_run_preserves_business_state(self, test_db, test_dest):
     run_pipeline('2026-03-17', source_conn=test_db, dest_conn=test_dest)
     assert get_status(test_dest, 9284751) == 'placed'
 
+    # The source timestamp is inside the persisted run bounds for this fixture.
     with test_db.cursor() as cur:
         cur.execute(
-            "UPDATE orders SET status='delivered', updated_at=NOW() WHERE order_id=%s",
-            (9284751,),
+            "UPDATE orders SET status='delivered', updated_at=%s WHERE order_id=%s",
+            ('2026-03-17T05:55:00+00:00', 9284751),
         )
     test_db.commit()
     reset_checkpoint_to_before_run1()
@@ -1000,12 +1007,13 @@ def test_double_run_preserves_business_state(self, test_db, test_dest):
     assert len(set(results)) == 1, (
         f'Pipeline is NOT idempotent — 10 runs produced {len(set(results))} different business states')`}</CodeBox>
 
-        <Output>{`$ pytest tests/test_idempotency.py -v
+        <Output>{`# Illustrative output; provide the pipeline and fixtures before running these tests.
+$ pytest tests/test_idempotency.py -v
 test_double_run_preserves_business_state PASSED
 test_rerun_after_source_update_uses_latest_values PASSED
 test_pipeline_recovers_correctly_after_mid_run_failure PASSED
 test_ten_runs_same_result PASSED
-========================== 4 passed in 3.82s ===========================`}</Output>
+========================== 4 passed ===========================`}</Output>
       </section>
 
       <Divider />
@@ -1381,12 +1389,14 @@ print(f"last_attempt={last_attempt}")`}</WorkshopCode>
       <p>
         Official references: <a href="https://www.postgresql.org/docs/current/sql-insert.html">PostgreSQL INSERT and ON CONFLICT</a>,{' '}
         <a href="https://www.postgresql.org/docs/current/explicit-locking.html">PostgreSQL locking</a>,{' '}
+        <a href="https://www.postgresql.org/docs/current/sql-syntax-lexical.html">PostgreSQL identifier limits</a>,{' '}
         <a href="https://docs.snowflake.com/en/sql-reference/constraints-overview">Snowflake constraint enforcement</a>,{' '}
         <a href="https://docs.snowflake.com/en/sql-reference/sql/alter-table">Snowflake ALTER TABLE and SWAP WITH</a>,{' '}
         <a href="https://docs.stripe.com/api/idempotent_requests">Stripe idempotent requests</a>,{' '}
         <a href="https://kafka.apache.org/documentation/#producerconfigs_enable.idempotence">Kafka producer idempotence</a>,{' '}
         <a href="https://kafka.apache.org/documentation/#semantics">Kafka delivery semantics</a>,{' '}
         <a href="https://aws.amazon.com/s3/consistency/">Amazon S3 consistency</a>,{' '}
+        <a href="https://spark.apache.org/docs/latest/configuration.html">Spark overwrite configuration</a>,{' '}
         <a href="https://docs.delta.io/concurrency-control/">Delta Lake concurrency control</a>, and{' '}
         <a href="https://debezium.io/documentation/reference/stable/transformations/outbox-event-router.html">Debezium outbox event router</a>.
         Verify the version and deployment-specific behavior of each platform you use.

@@ -869,10 +869,43 @@ Snowflake testing distinction and corrected quick answer. The additional
 corrections also passed `npm run validate:de`, `npm run lint`, and
 `npm run build`; lint retained the same three unrelated warnings. The local
 production preview showed the checkpoint-recovery fix and corrected practice.
-Deployment of this additional batch is pending.
+Commit `1a4f4e9` was deployed successfully by Vercel; both corrections were
+verified on the official lesson page.
+
+## Lesson 29: Idempotency, Atomicity and Pipeline Restartability
+
+Source: [`idempotency-atomicity.tsx`](../../content/data-engineering/idempotency-atomicity.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Idempotency and business state | Substantive | Parts 01–02 and the workshop distinguish repeated business effects from changing attempt metadata and source versions. |
+| Atomic transaction boundaries | Substantive | Part 03 compares batch transactions, PostgreSQL staging/renames, Snowflake swaps and file publication. |
+| Restartability and checkpoints | Substantive | Part 04 covers output-before-checkpoint, fixed run bounds, composite cursors and mutable-source limits. |
+| Unique keys and version guards | Substantive | Parts 02 and 05 explain PostgreSQL arbiters, stale updates and provider-specific constraint semantics. |
+| Outbox and inbox patterns | Substantive | Part 06 commits business change and outbox intent together, then describes replay and transactional consumer deduplication. |
+| Sagas and external effects | Substantive | Part 06 and interview question 5 discuss durable steps, idempotency keys, ambiguous outcomes and compensation. |
+| Table and object-store publication | Substantive | Parts 03–04 compare single-object publication, manifests and supported table-format commits; the integrations are not executed. |
+
+Review fixed PostgreSQL staging names that could exceed the default 63-byte
+identifier limit and collide after truncation; staging creation now fails on a
+collision rather than dropping an existing table. It also corrected Spark's
+partition-overwrite assumptions, Stripe request encoding, the fixed-bound test
+fixture and an overbroad quick-answer claim about upserts. An offline mock ran
+the actual staging function with two IDs sharing a long prefix, checking
+distinct full names, length, create-first behavior, cleanup and invalid UUIDs;
+it did not execute PostgreSQL. Official PostgreSQL documentation confirms the
+default identifier limit; the linked PostgreSQL, Snowflake, Stripe, Kafka, S3,
+Delta, Debezium and Spark pages returned HTTP 200 on this check. HTTP status does
+not verify every claim or linked fragment. No Spark, Stripe, PostgreSQL, Kafka,
+Snowflake or object-store integration was run. The 70-minute label is an
+unmeasured estimate. `npm run validate:de` passed (56 workshops, 46 executable
+Python examples, 269 syntax blocks), `npm run lint` passed with three existing
+unrelated warnings, and `npm run build` passed its postbuild checks. The local
+production preview showed the corrected staging identifier, partition mode and
+quick answer. Deployment is pending.
 
 ## Next
 
-Review lesson 29 and continue sequentially. After these reviews, 28 lessons and 209
+Review lesson 30 and continue sequentially. After these reviews, 27 lessons and 202
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

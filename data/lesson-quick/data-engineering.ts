@@ -697,10 +697,10 @@ ON CONFLICT(day) DO UPDATE SET revenue = excluded.revenue;
 SELECT * FROM daily_revenue;`,
     },
     check: {
-      question: 'Which load is idempotent?',
-      options: ['INSERT every extracted row', 'INSERT … ON CONFLICT DO UPDATE on a unique key', 'Append with a new run ID', 'COPY into a table with no keys'],
+      question: 'Which load can preserve business state when the same input is replayed?',
+      options: ['INSERT every extracted row', 'Upsert the same values on an enforced unique key', 'Append with a new run ID', 'COPY into a table with no keys'],
       answer: 1,
-      explanation: 'An upsert on a unique key overwrites the same rows on re-runs instead of duplicating them.',
+      explanation: 'A deterministic same-value upsert with an enforced key can preserve business state. Updates that increment counters or accept stale versions need additional controls.',
     },
   },
 
