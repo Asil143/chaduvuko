@@ -378,7 +378,7 @@ THE RESULT: the design space broadened
   ─────────────────────────────────────────────────────────────────────────
   PostgreSQL     →    [Extract]                                Snowflake
   orders table        SELECT * FROM orders                     silver.orders
-                      WHERE updated_at > checkpoint
+                      WHERE updated_at > checkpoint  [illustrative only]
 
                       [Transform — all in pipeline code]
                       ├── Cast types (string → decimal)
@@ -390,8 +390,16 @@ THE RESULT: the design space broadened
                       └── Add ingested_at, pipeline_run_id
 
                       [Load]
-                      INSERT INTO silver.orders
-                      ON CONFLICT (order_id) DO UPDATE ...`}</CodeBox>
+                      MERGE INTO silver.orders ...    [Snowflake; schematic]`}</CodeBox>
+        <Para>
+          The extraction predicate is not a generally safe checkpoint: timestamp
+          ties, delayed commits, updates to old timestamps and hard deletes can
+          be missed. Use a source-supported ordered cursor or change log when
+          available; otherwise document overlap, deduplication and reconciliation
+          limits. The load is schematic: Snowflake uses <code>MERGE</code>, not
+          PostgreSQL&apos;s <code>ON CONFLICT</code>, and duplicate source keys
+          must be resolved before a deterministic merge.
+        </Para>
         <Output>{`IN THIS EXAMPLE, THE TARGET RECEIVES: typed, validated, deduplicated,
 enriched rows. Invalid rows are routed to a reject path before the target write.
 This is one ETL design, not a guarantee of every ETL system: a pipeline may also
@@ -511,13 +519,15 @@ operational model, data policy, and current product documentation.`}</CodeBox>
   ──────────────────────────────────────────────────────────────────────────────────
   PostgreSQL     →    [Extract]                          Snowflake
   orders table        SELECT * FROM orders               ├── raw.orders      (staging)
-                      WHERE updated_at > checkpoint      ├── silver.orders   (cleaned)
+                      WHERE updated_at > checkpoint     ├── silver.orders   (cleaned)
                                                          └── gold.daily_rev  (aggregated)
                       [Load — minimal transformation]
                       INSERT INTO raw.orders             ← approved input lands here
                       (preserve source values; add ingestion metadata)
 
                       ↓  (separate step, runs after load)
+  The timestamp predicate is illustrative, not a complete change-capture
+  contract; account for ties, commit order, deletes and reconciliation.
 
   dbt TRANSFORMS INSIDE THE WAREHOUSE:
   ├── silver/orders.sql:
@@ -676,7 +686,8 @@ HOW dbt FITS INTO ELT:
           Pick any Gold-layer model in a dbt project (yours, or the sample above) and
           trace its ref() chain back to a raw source table. That lineage — visible,
           version-controlled, and testable at every step — is the concrete thing ELT
-          gives you that a GUI-based ETL tool from Part 02 never could.
+          can provide when configured. GUI-based ETL platforms can also expose
+          lineage and support versioning and tests, depending on the product and setup.
         </TryThis>
       </section>
 
@@ -698,13 +709,13 @@ HOW dbt FITS INTO ELT:
             { dim: 'Where transform happens', etl: 'In a separate processing engine before the destination', elt: 'Inside the destination (warehouse/lake) after loading' },
             { dim: 'Raw data preserved?', etl: 'Depends on the pipeline; ETL can retain a separate source archive', elt: 'Often retained in a controlled landing layer, subject to policy and retention' },
             { dim: 'Reprocessing on bug fix', etl: 'Use retained inputs or re-extract if available', elt: 'Rebuild from retained inputs; a full refresh cannot recreate missing history' },
-            { dim: 'Transformation language', etl: 'Python, Java, Scala, SQL, GUI tools', elt: 'SQL (dbt) — occasionally Python for complex logic' },
-            { dim: 'Version control', etl: 'Varies — some GUI tools have poor git integration', elt: 'Native — dbt models are SQL files in git' },
+            { dim: 'Transformation language', etl: 'Python, Java, Scala, SQL, GUI tools', elt: 'SQL, Python and other destination-supported operations' },
+            { dim: 'Version control', etl: 'Depends on product and team workflow', elt: 'Depends on tooling and workflow; dbt files can be kept in git' },
             { dim: 'Testability', etl: 'Test coverage depends on the tools and workflow', elt: 'dbt supports built-in and custom tests; CI execution must be configured' },
             { dim: 'Compute location', etl: 'Separate ETL server/cluster', elt: 'Warehouse itself (Snowflake, BigQuery, Spark)' },
             { dim: 'Sensitive data controls', etl: 'Can filter or transform before a destination boundary', elt: 'Can use a restricted landing zone or minimize fields before loading' },
             { dim: 'Schema flexibility at load', etl: 'Depends on the destination and ETL implementation', elt: 'Can defer some modeling; the destination still has format and schema limits' },
-            { dim: 'Analyst access to logic', etl: 'Hard — transformation in Python/Java code', elt: 'Easy — transformation in SQL in the warehouse' },
+            { dim: 'Analyst access to logic', etl: 'Depends on language, access and team skills', elt: 'Depends on tooling, access and team skills' },
             { dim: 'Suitable for semi-structured', etl: 'Yes — Python handles JSON natively', elt: 'Yes (Snowflake VARIANT, BigQuery JSON) but SQL is awkward for deep nesting' },
             { dim: 'Cost model', etl: 'Separate processing, movement, and destination costs vary by design', elt: 'Landing, storage, compute, movement, and governance costs vary by design' },
             { dim: 'Example tools', etl: 'PySpark, Python, AWS Glue, Flink, and commercial ETL platforms', elt: 'dbt, managed or self-managed connectors, warehouses, and lakehouse engines' },
@@ -913,7 +924,7 @@ contract and define reconciliation.`}</CodeBox>
           },
           {
             wrong: '"The EL layer should do as much cleanup as possible to make dbt\'s job easier"',
-            right: 'Part 07\'s first anti-pattern — "transforming in the EL layer" — is specifically about this instinct going wrong. Any business logic applied in the loader means the raw table is no longer actually raw, which breaks the exact reprocessing guarantee that makes ELT valuable over ETL in the first place.',
+            right: 'Part 07 warns against undocumented business rules in the loader when the retained input no longer supports the promised replay. Required validation and security controls can still belong before loading; neither ELT nor ETL automatically guarantees reprocessing.',
           },
           {
             wrong: '"dbt is just SQL, so it doesn\'t need the rigor of software engineering practices"',
@@ -1011,14 +1022,15 @@ Step 9:  Reject rows with NULL order_id to error file
                                    add Python DLQ for load-time rejections
 
 Summary:
-  8 of 9 steps → ELT (dbt models)
-  1 of 9 steps → Pre-load sensitive-data decision; implementation depends on policy
-  This is an illustrative migration, not a universal count or rule. Some inputs
-  may use source-side minimization or a governed restricted landing zone instead.`}</CodeBox>
+  Keep extraction and load-time rejection handling in the ingestion path.
+  Evaluate analytical transformations for dbt and make the sensitive-data
+  decision at the approved boundary. These responsibilities can overlap;
+  this is an illustrative migration, not a universal count or rule.`}</CodeBox>
 
           <Para>
             <strong>Step 2 — Build the EL layer.</strong> Write a thin loader
-            that extracts from PostgreSQL with an incremental watermark, applies the
+            that extracts from PostgreSQL with a source-appropriate incremental
+            cursor and reconciliation plan, applies the
             approved field minimization or tokenization at the designated boundary,
             and loads only permitted fields to the appropriate Snowflake schema.
             Keep token maps or other re-identification material separately controlled.

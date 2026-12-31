@@ -754,11 +754,34 @@ The 60-minute label is an unmeasured estimate. Batch validation and deployment
 verification: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The first validation attempt timed
 out on the broker workshop; a rerun passed. The local production preview
-rendered the revised streaming definition and window explanation. Production
-deployment verification is pending.
+rendered the revised streaming definition and window explanation. Vercel
+reported success and the revised heading appeared on the official lesson page.
+
+## Lesson 25: ETL vs ELT — History, Difference, When to Use Each
+
+Source: [`etl-vs-elt.tsx`](../../content/data-engineering/etl-vs-elt.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| ETL and ELT fundamentals | Substantive | Parts 01–05 compare transformation placement, historical context and recovery rather than assuming either pattern is superior. |
+| Field-level transformation placement | Substantive | Part 06 and the workshop place validation, sensitive fields, timestamps and business rules at explicit boundaries. |
+| Governed landing and retention | Substantive | Parts 04, 07 and the workshop explain approved source fidelity, retention, access and replay limits. |
+| Hybrid architecture | Substantive | Part 06 presents governed pre-load processing alongside downstream models and contrasts push with pull. |
+| Dual-run migration validation | Substantive | Part 08 and the workshop compare aligned inputs, keyed outputs, updates, deletes, business segments and rollback. |
+
+Review: fixed a Snowflake diagram that used PostgreSQL-specific upsert syntax,
+qualified the timestamp cursor as an incomplete extraction strategy, and
+corrected conflicting claims about GUI lineage, version control and migration
+step counts. Six official reference links returned HTTP 200; the UK ICO link
+returned HTTP 403 to the link check and remains unverified. No Snowflake, dbt,
+connector or cloud integration was executed. The 50-minute label is an
+unmeasured estimate. `npm run validate:de`, `npm run lint`, and `npm run build`
+passed, with three existing unrelated lint warnings. The local production preview
+rendered the corrected merge, extraction warning and lineage comparison.
+Deployment verification is pending.
 
 ## Next
 
-Review lesson 25 and continue sequentially. After these reviews, 32 lessons and 230
+Review lesson 26 and continue sequentially. After these reviews, 31 lessons and 225
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
