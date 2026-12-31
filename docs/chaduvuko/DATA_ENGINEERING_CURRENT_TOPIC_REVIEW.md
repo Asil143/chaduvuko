@@ -1069,10 +1069,41 @@ AWS distribution documentation was checked; all 19 existing reference URLs
 returned HTTP 200. No Snowflake, Redshift or BigQuery integration was run, and
 the 60-minute reading time is unmeasured. `npm run validate:de`, `npm run lint`
 and `npm run build` passed; lint had the same three existing unrelated warnings.
-Deployment and live verification are pending.
+Commit `479afb1` subsequently received a successful Vercel status, and the
+official lesson showed the revised workload-isolation and practice-fixture text.
+
+## Lesson 35: Lakehouse Architecture
+
+Source: [`lakehouse-architecture.tsx`](../../content/data-engineering/lakehouse-architecture.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Why lakehouse emerged | Substantive | Parts 01–02 compare duplicated lake/warehouse paths, shared tables and remaining operational costs. |
+| Table formats | Substantive | Parts 02–05 compare Delta, Iceberg and Hudi, snapshots, version-dependent features and partition evolution. |
+| ACID on object storage | Substantive | Part 03 and the workshop explain metadata-based commit coordination, conflict checks, supported storage and limits of table transactions. |
+| Open vs closed lakehouses | Substantive | The portability section separates file and table formats, catalogs, compute, governance and operations instead of treating openness as one property. |
+| Future readiness and portability | Substantive | The portability checklist and workshop identify versioned reader/writer features, deletes, catalogs, permissions, retention and rollback to retest. |
+
+Review corrected the Iceberg partition-field syntax and overwrite caveat, the
+Delta restore example and an overbroad Iceberg conflict explanation. The CDF
+example now distinguishes changes to the Bronze table from upstream business
+events, uses source order, keeps delete tombstones, rejects ambiguous batches,
+and states its snapshot boundary and coordination assumptions. The migration
+scenario addresses daily freshness, independently recoverable dual writes,
+matching watermarks, compatibility and rollback of post-cutover writes.
+[Delta CDF](https://docs.delta.io/delta-change-data-feed/) and
+[Iceberg Spark DDL](https://iceberg.apache.org/docs/latest/spark-ddl/) were
+checked. The changed CDF snippet parsed as Python; a SQLite fixture exercised
+the extracted delete expression and analogous ordering and replay behavior,
+not Spark or Delta execution. The quick answer and simulation workshop were
+reviewed; the 60-minute reading time is unmeasured. No Spark, Delta, Iceberg,
+Databricks, Snowflake, Kafka or cloud integration was run.
+`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
+three unrelated warnings. A local production preview displayed the CDC and
+rollback guidance. Production deployment and live verification are pending.
 
 ## Next
 
-Review lesson 35 and continue sequentially. After these reviews, 22 lessons and 156
+Review lesson 36 and continue sequentially. After these reviews, 21 lessons and 151
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

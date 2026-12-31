@@ -610,7 +610,8 @@ DELTA RETENTION (defaults documented by Delta Lake; verify the deployed version)
 
 4. RECOVER FROM AN ACCIDENTAL DELETE:
    Someone ran DELETE FROM silver.orders WHERE store_id = 'ST001' by mistake.
-   RESTORE TABLE silver.orders TO VERSION AS OF (current_version - 1);
+   -- Inspect DESCRIBE HISTORY and select the intended retained version first:
+   RESTORE TABLE silver.orders TO VERSION AS OF 41;
    -- Creates a new table version based on an earlier retained snapshot.
    -- Confirm the target version and downstream effects before restoring.`}</CodeBox>
       </section>
@@ -675,7 +676,7 @@ by itself predict a proportional wall-clock speedup.`}</CodeBox>
         <SubTitle>Iceberg partition evolution — and how it differs from Delta layouts</SubTitle>
 
         <CodeBox label="A synthetic layout-change example; not a benchmark or migration estimate">{`EXAMPLE REQUIREMENT:
-  A table was created with PARTITION BY (order_date). Later, queries also
+  An Iceberg table was created with months(order_date). Later, queries also
   filter by store_id. Changing the physical partition columns of an existing
   partitioned Delta table is not the same metadata-only operation as evolving
   an Iceberg partition spec. A migration may require a new/rebuilt table or a
@@ -690,15 +691,16 @@ by itself predict a proportional wall-clock speedup.`}</CodeBox>
 ICEBERG PARTITION EVOLUTION (no data rewrite needed):
   ALTER TABLE silver.orders DROP PARTITION FIELD months(order_date);
   ALTER TABLE silver.orders ADD PARTITION FIELD days(order_date);
-  ALTER TABLE silver.orders ADD PARTITION FIELD identity(store_id);
+  ALTER TABLE silver.orders ADD PARTITION FIELD store_id; -- identity transform
   -- New data written with: partitioned by (day(order_date), store_id)
 
   Old data files retain their earlier spec; new files use the new spec.
-  manifests. Metadata records the spec associated with each file, and the
+  Metadata records the spec associated with each file, and the
   engine plans against the applicable layouts. Iceberg partition evolution
   is a metadata operation; it does not eagerly rewrite old files. Confirm
-  the engine's SQL syntax and verify pruning on both old and new data rather
-  than promising identical performance or no operational work.`}</CodeBox>
+  the engine's SQL extensions and verify pruning on old and new data.
+  Dynamic partition overwrite behavior changes with the active spec: review
+  and test overwrite jobs and metadata-table consumers before the change.`}</CodeBox>
 
         <SubSubTitle>Hidden partition transforms</SubSubTitle>
 
@@ -887,69 +889,77 @@ query = bronze_rows.writeStream.format("delta").outputMode("append") \\
 
         <SubSubTitle>Change Data Feed — merging only what changed</SubSubTitle>
 
-        <CodeBox label="Reading the delta since the last processed version, instead of a full scan">{`changes = spark.readStream.format("delta") \\
+        <CodeBox label="Reading appended CDC events and retaining source-order tombstones">{`changes = spark.readStream.format("delta") \\
     .option("readChangeFeed", "true") \\
-    .option("startingVersion", "latest") \\
+    .option("startingVersion", 42) \\
     .load("s3://freshcart-lake/bronze/orders")
-        # CDF also exposes _commit_version and _commit_timestamp.
-        # _change_type values include insert, update_preimage, update_postimage, and delete.
-        # Without an explicit start version, a stream first emits its current snapshot
-        # as inserts; choosing "latest" intentionally does not backfill older history.
+# Bronze is append-only event capture. CDF's _change_type describes changes
+# to the Bronze TABLE, not the upstream business operation in the event.
+# Each event must contain order_id, source_sequence and op ('c', 'u' or 'd').
+# Example only: Silver has been bootstrapped through Bronze version 41,
+# including retained delete sequences; CDF begins at version 42 (inclusive).
+# Choose and verify the actual boundary and ensure its history is still retained.
 
 def merge_to_silver(batch_df, batch_id):
     from delta.tables import DeltaTable
     from pyspark.sql.window import Window
     from pyspark.sql.functions import row_number
 
-            # Assume source_sequence is a monotonic per-order sequence supplied by
-            # the source contract. Keep the final supported change for each order.
-            latest = (
-                batch_df.filter(
-                    col("_change_type").isin("insert", "update_postimage", "delete")
-                )
-                .withColumn(
-                    "rn",
-                    row_number().over(
-                        Window.partitionBy("order_id").orderBy(
-                            col("_commit_version").desc(),
-                            col("source_sequence").desc(),
-                        )
-                    ),
-                )
-                .filter(col("rn") == 1)
-                .drop("rn")
-            )
+    # Unexpected Bronze table updates/deletes need a separate recovery
+    # path; do not silently interpret them as upstream order deletes.
+    if batch_df.filter(col("_change_type") != "insert").limit(1).count():
+        raise ValueError("Bronze is not append-only; reconcile before continuing")
+    invalid = batch_df.filter(
+        col("order_id").isNull() | col("source_sequence").isNull()
+        | col("op").isNull() | ~col("op").isin("c", "u", "d")
+    )
+    if invalid.limit(1).count():
+        raise ValueError("Invalid source event; quarantine before advancing")
+    ties = batch_df.groupBy("order_id", "source_sequence").count() \\
+        .filter(col("count") > 1)
+    if ties.limit(1).count():
+        raise ValueError("Duplicate source sequence; reconcile event identity")
 
-            target = DeltaTable.forPath(spark, "s3://freshcart-lake/silver/orders")
-            (
-                target.alias("target")
-                .merge(latest.alias("source"), "target.order_id = source.order_id")
-                .whenMatchedDelete(
-                    condition="source._change_type = 'delete' "
-                              "AND source.source_sequence > target.source_sequence"
+    # Resolve by the upstream sequence, not arrival/Delta commit order.
+    latest = (
+        batch_df.withColumn(
+            "rn",
+            row_number().over(
+                Window.partitionBy("order_id").orderBy(
+                    col("source_sequence").desc()
                 )
-                .whenMatchedUpdate(
-                    condition="source._change_type IN ('insert', 'update_postimage') "
-                              "AND source.source_sequence > target.source_sequence",
-                    set={
-                        "status": "source.status",
-                        "amount": "source.amount",
-                        "updated_at": "source.updated_at",
-                        "source_sequence": "source.source_sequence",
-                    }
-                )
-                .whenNotMatchedInsert(
-                    condition="source._change_type IN ('insert', 'update_postimage')",
-                    values={
-                        "order_id": "source.order_id",
-                        "status": "source.status",
-                        "amount": "source.amount",
-                        "updated_at": "source.updated_at",
-                        "source_sequence": "source.source_sequence",
-                    }
-                )
-                .execute()
-            )
+            ),
+        )
+        .filter(col("rn") == 1)
+        .drop("rn")
+    )
+
+    target = DeltaTable.forPath(spark, "s3://freshcart-lake/silver/orders")
+    (
+        target.alias("target")
+        .merge(latest.alias("source"), "target.order_id = source.order_id")
+        .whenMatchedUpdate(
+            condition="source.source_sequence > target.source_sequence",
+            set={
+                "status": "CASE WHEN source.op = 'd' THEN NULL ELSE source.status END",
+                "amount": "CASE WHEN source.op = 'd' THEN NULL ELSE source.amount END",
+                "updated_at": "source.updated_at",
+                "source_sequence": "source.source_sequence",
+                "is_deleted": "source.op = 'd'",
+            }
+        )
+        .whenNotMatchedInsert(
+            values={
+                "order_id": "source.order_id",
+                "status": "CASE WHEN source.op = 'd' THEN NULL ELSE source.status END",
+                "amount": "CASE WHEN source.op = 'd' THEN NULL ELSE source.amount END",
+                "updated_at": "source.updated_at",
+                "source_sequence": "source.source_sequence",
+                "is_deleted": "source.op = 'd'",
+            }
+        )
+        .execute()
+    )
 
 silver_stream = changes.writeStream.foreachBatch(merge_to_silver) \\
     .option("checkpointLocation", "s3://checkpoints/orders_silver") \\
@@ -964,12 +974,19 @@ VACUUM. Storage overhead and read cost vary, so measure them for the workload.`}
 
         <Para>
           <code>foreachBatch</code> replays and source ordering need explicit
-          treatment. The example assumes one row per <code>order_id</code> after
-          deterministic deduplication and a monotonic <code>source_sequence</code>.
-          If older events can arrive after a delete, retain a tombstone or
-          high-watermark so replay cannot recreate deleted state. The checkpoint,
-          CDF retention, initial snapshot choice, and delete handling are part of
-          the pipeline contract—not optional implementation details.
+          treatment. The example requires a non-null, strictly increasing per-order source
+          sequence, a target table with nullable status/amount and an
+          <code> is_deleted</code> flag, and one coordinated writer. Consumers
+          must exclude tombstones. A delete keeps the sequence even when its
+          order was absent, so a delayed older insert cannot recreate the row.
+          Retain that minimal state only as long as approved privacy and replay
+          policies permit; removing it requires another durable ordering policy.
+          This sample stops on malformed or tied events; production needs a
+          governed, idempotent quarantine and an explicit resolution process.
+          Equal sequences across batches are ignored as replay, so the upstream
+          contract must guarantee they identify the same immutable event; detect
+          conflicting duplicates before this merge. Validate the initial
+          snapshot/CDF boundary and retention before starting.
         </Para>
       </section>
 
@@ -1116,8 +1133,9 @@ VACUUM. Storage overhead and read cost vary, so measure them for the workload.`}
             FreshCart runs two separate systems: a Spark + S3 data lake (used by
             ML engineers) and a Snowflake warehouse (used by analysts). The daily
             ETL job that copies Silver tables from S3 to Snowflake costs $1,800/month
-            in Snowflake credits and takes 4 hours. Analysts see data that is 4 hours
-            stale. ML engineers and analysts have different versions of Silver — each
+            in Snowflake credits and takes 4 hours. A daily schedule can make data
+            older than the job duration; freshness depends on the source watermark
+            and completion time. ML engineers and analysts have different versions of Silver — each
             team has found discrepancies. The CTO asks you to propose a consolidation.
           </Para>
 
@@ -1125,7 +1143,7 @@ VACUUM. Storage overhead and read cost vary, so measure them for the workload.`}
 
           <CodeBox label="What exists today, and what the lakehouse replaces it with">{`          ILLUSTRATIVE CURRENT STATE:
   S3 (lake):    raw/bronze/silver/gold layers, ML team reads silver via Spark
-  Snowflake:    silver/gold tables (copy of lake silver, 4h stale),
+  Snowflake:    silver/gold tables (daily lake copy; freshness varies),
                 analyst team queries via Snowflake SQL
   ETL pipeline: copies silver from S3 to Snowflake daily (4h, $1,800/mo)
   Problem:      two copies, inconsistency, stale data, unnecessary cost
@@ -1134,7 +1152,7 @@ ILLUSTRATIVE TARGET STATE:
   S3 (Delta Lake): raw/bronze/silver/gold layers — shared authoritative tables
   Databricks SQL:  queries Silver/Gold Delta tables directly (replaces Snowflake)
   ML team:         reads same Delta tables via Spark (no change)
-  Analyst team:    queries via Databricks SQL (new tool, same SQL)
+  Analyst team:    queries via Databricks SQL (SQL and tool compatibility checked)
   ETL pipeline:    the specific lake-to-warehouse copy is removed after validation
 
 The shared table provides a common source of truth, not a guarantee that
@@ -1148,24 +1166,31 @@ freshness, and recovery still require explicit design.`}</CodeBox>
     spark.read.parquet("s3://freshcart-lake/silver/orders") \\
         .write.format("delta").save("s3://freshcart-lake/silver_delta/orders")
   - Validate: Delta and Parquet versions produce identical query results
+    at the same captured source boundary, including deletes and nulls
   - Set up Unity Catalog: register Delta tables in Unity Catalog
   - Create a Databricks SQL Warehouse for analysts
 
 PHASE 2 (Weeks 5-8): Dual-write period
-  - Silver pipeline writes to BOTH S3 Parquet AND Delta simultaneously
+  - Design independently recoverable writes to both formats. They are NOT
+    one atomic transaction: record source offsets, retries and reconciliation.
   - Analysts get Databricks SQL access to Delta tables, run queries in
     parallel against Snowflake (old) and Databricks SQL (new)
-  - Compare results: if Databricks SQL matches Snowflake → validation passed
-  - ML team switches to Delta tables: verify training pipelines unchanged`}</CodeBox>
+  - Compare row counts, keys, aggregates and sampled rows at matching
+    watermarks; test permissions, SQL dialect, dbt models and BI connectors.
+  - Test ML training and downstream contracts against pinned snapshots`}</CodeBox>
 
           <SubSubTitle>Migration phases 3-4 — cutover, then optimisation</SubSubTitle>
 
           <CodeBox label="Decommissioning the old system and tuning the new one">{`PHASE 3 (Weeks 9-12): Cutover
-  - Stop writing to S3 Parquet (keep Delta as sole format)
-  - Stop running the ETL copy to Snowflake
-  - Decommission Snowflake warehouse (or retain for special use cases)
-  - Migrate all dbt models to run against Delta tables (dbt Databricks adapter)
-  - Redirect all analyst tools (Metabase) to the Databricks SQL endpoint
+  - Before switching, agree on reconciliation thresholds, owners, rollback
+    window, target freshness and a tested cutover watermark. Complete and
+    validate dbt model and BI connector migration before redirecting users.
+  - Pause or coordinate writers; reconcile at that boundary, switch readers
+    and writers, then monitor freshness, quality, permissions and costs.
+  - Keep the old path recoverable during the rollback window. Reconcile or
+    replay writes made after cutover into it before switching back; merely
+    pointing readers at a stale warehouse is not a safe rollback.
+  - Retire the copy and old warehouse only after sign-off and retention review
 
 PHASE 4 (Week 13+): Optimise
   - Add CLUSTER BY on Delta tables for analyst query patterns
@@ -1183,7 +1208,7 @@ Modeled net run-rate difference:           -$4,200/month (-$50,400/year)
 Excluded until measured: migration and dual-run costs, engineering/support time,
 incremental lake storage and maintenance, network/egress, contract minimums,
 and any retained warehouse workload. This is not a guaranteed saving.
-Freshness target:                          4 hours → 15 minutes (if achieved)
+Freshness target:                          measure baseline → 15 minutes (if achieved)
 Data consistency:                          common governed table, not instant
                                            cross-query snapshot synchronization
 Pipeline operations:                       copy pipeline removed; table upkeep
@@ -1331,7 +1356,7 @@ I would recommend a time-boxed pilot with acceptance criteria, a rollback path, 
           },
           {
             error: `Iceberg commit fails: CommitFailedException — cannot commit because the base metadata has changed — after a long-running Spark job`,
-            cause: 'An Iceberg MERGE or overwrite operation reads the table metadata at job start, runs for 45 minutes, and attempts to commit. During those 45 minutes, another writer committed a new snapshot, advancing the table metadata version. When the long job tries to commit, it finds the metadata version has changed — its commit references the old snapshot as base, which is now stale. Iceberg\'s optimistic concurrency rejects the commit.',
+            cause: 'Another writer may advance table metadata while a MERGE or overwrite is running. The stale metadata pointer prevents an unconditional commit, but an engine may refresh metadata, validate the operation and retry when safe. A changed snapshot alone does not mean every operation must fail; inspect the exception and the specific operation, engine and retry policy.',
             fix: 'Inspect the full exception and the engine/runtime retry policy before retrying; do not assume every Iceberg engine retries every failed commit automatically. A retry must revalidate the latest snapshot and the intended operation, and should be bounded with backoff. Reduce unnecessary overlap, keep operations appropriately sized, and select a documented isolation level only after checking its semantics for the operation and engine version. Validate output correctness after retries.',
           },
           {
