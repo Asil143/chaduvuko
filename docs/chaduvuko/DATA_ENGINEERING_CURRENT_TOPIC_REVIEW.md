@@ -1129,11 +1129,44 @@ Cassandra [CDC](https://cassandra.apache.org/doc/latest/cassandra/managing/opera
 documentation were checked. No database or cloud integration was run and
 the 60-minute reading time is unmeasured. `npm run validate:de`, `npm run lint`,
 and `npm run build` passed; lint retained three unrelated warnings. The local
-production preview showed the added handoff guidance. Production deployment and
-live verification are pending.
+production preview showed the added handoff guidance. Commit `36b690f` was
+deployed successfully by Vercel; the official page showed the snapshot and
+change example, count-reconciliation caveat and missing-history warning.
+
+## Lesson 37: Data Modelling
+
+Source: [`data-modelling.tsx`](../../content/data-engineering/data-modelling.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Dimensional modelling | Substantive | Parts 01–02 introduce analytic grain and dimensions; the workshop checks join fan-out and ratio aggregation. |
+| Facts & dimensions | Substantive | Parts 03–04 cover transaction, periodic and accumulating facts, factless patterns, dimensions and version keys. |
+| Star schema | Substantive | Part 05 models dimension joins and discusses grain, historical attribution and performance trade-offs. |
+| Snowflake schema | Substantive | Part 05 contrasts normalized dimension hierarchies with star schemas using governance and workload considerations. |
+| Grain definition | Substantive | Part 02 compares order, line-item and delivery-event grains; Part 06 and the workshop address cross-fact joins. |
+| Junk dimensions | Substantive | Part 06 models combinations of compatible flags and discusses cardinality and unknown values. |
+
+Review fixed the exclusive end of an SCD2 version to meet the next version,
+corrected the date join in the modeled metrics SQL and column names in the
+wide-table example, and distinguished the row-count fan-out ratio from the
+weighted inflation of a sum. It also clarified snapshot tracked columns and
+the need to detect unmatched or overlapping dimension versions and re-resolve
+facts after late dimension corrections. The quick answer, workshop and sources
+were reviewed. [Kimball's Type 2 guidance](https://www.kimballgroup.com/2008/09/slowly-changing-dimensions-part-2/)
+and [dbt snapshots](https://docs.getdbt.com/docs/build/snapshots) were checked.
+The actual modeled metrics SQL and half-open boundary example were exercised
+with SQLite fixtures; no dbt or warehouse integration was run. The 65-minute
+reading time is unmeasured.
+
+`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
+three unrelated warnings. The first build's postbuild validation timed out in
+an unrelated error-handling workshop; standalone validation and a full build
+passed on retry. The local production preview showed the corrected boundary
+and snapshot/dimension-match guidance. Production deployment and live
+verification are pending.
 
 ## Next
 
-Review lesson 37 and continue sequentially. After these reviews, 20 lessons and 145
+Review lesson 38 and continue sequentially. After these reviews, 19 lessons and 139
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

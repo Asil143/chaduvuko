@@ -86,7 +86,7 @@ export default function DataModellingModule() {
           Gold layer means analysts write complex SQL for simple questions, BI tools
           are slow, metrics disagree across reports, and the platform accrues
           technical debt that compounds every quarter. A well-modelled Gold layer
-          means analysts answer new questions with familiar patterns, dashboards
+          means analysts answer new questions with familiar patterns, and the model
           can support responsive dashboards when the workload, engine, storage
           layout, and caching permit it. A shared metric definition helps teams
           produce consistent results for the same data snapshot and time basis;
@@ -412,7 +412,7 @@ DEGENERATE DIMENSIONS:
 REASON 1: SCD Type 2 — each historical version needs a unique key
   Customer 4201938 moved from Seattle to Austin on 2026-02-01.
   dim_customer has two rows:
-    customer_sk=1, city='Seattle', valid_from=2024-01-15, valid_to=2026-01-31
+    customer_sk=1, city='Seattle', valid_from=2024-01-15, valid_to=2026-02-01
     customer_sk=2, city='Austin',  valid_from=2026-02-01, valid_to=NULL
 
   Fact table stores customer_sk at load time:
@@ -688,7 +688,7 @@ SELECT store_region, customer_tier, SUM(order_amount) AS revenue
 FROM gold.fct_orders_wide
 WHERE order_date = '2026-03-17'
 GROUP BY 1, 2;
--- This query needs four named columns plus the filter column. A columnar
+-- This query needs three selected columns plus the filter column. A columnar
 -- engine may prune unrelated columns, but layout and bytes read are engine-specific.`}</CodeBox>
 
         <SubSubTitle>When each pattern wins</SubSubTitle>
@@ -711,8 +711,8 @@ WHEN STAR SCHEMA WINS:
 SELECT
     f.*,
     c.tier AS customer_tier, c.city AS customer_city, c.region AS customer_region,
-    s.store_name, s.store_region,
-    p.payment_method
+    s.store_name, s.region AS store_region,
+    p.payment_method_name AS payment_method
 FROM gold.fct_orders f
 JOIN gold.dim_customer       c ON f.customer_sk       = c.customer_sk
 JOIN gold.dim_store          s ON f.store_sk          = s.store_sk
@@ -768,7 +768,11 @@ WHERE is_current = TRUE
           the business-effective time an event needs for historical reporting.
           The source filter also assumes <code>is_current</code> identifies the
           current source row and does not hide records needed for the deletion
-          policy.
+          policy. This check strategy watches only the listed columns: changes
+          to <code>customer_name</code> or <code>email_hashed</code> alone do
+          not create a new version. Include an attribute in the tracked set when
+          its changes must be historized, and define the privacy and retention
+          policy for any sensitive history.
         </Para>
 
         <SubSubTitle>Building dim_customer from the snapshot</SubSubTitle>
@@ -887,6 +891,15 @@ LEFT JOIN {{ ref('dim_payment_method') }} p ON o.payment_method = p.payment_meth
           <code>CURRENT_TIMESTAMP()</code> expressions also need adapter-specific
           syntax and timezone behavior verified before copying this SQL.
         </Para>
+        <Para>
+          The inner joins above can silently omit an order when a date, store,
+          or effective customer version is missing; overlapping customer versions
+          can duplicate it. Before publishing, check that each input order has
+          exactly one intended match, quarantine or fail on unresolved keys, and
+          reconcile counts and amounts at the same source boundary. Late
+          dimension corrections may also require affected facts to be re-resolved
+          even when their order timestamps did not change.
+        </Para>
       </section>
 
       <Divider />
@@ -899,7 +912,7 @@ LEFT JOIN {{ ref('dim_payment_method') }} p ON o.payment_method = p.payment_meth
         {[
           {
             wrong: '"The grain is a documentation detail — you can add columns first and formalize it later"',
-            right: 'Part 02 is explicit that grain has to come first precisely because every later column choice depends on it — adding product_id to an order-grain table silently multiplies rows per order, and this lesson\'s Error Library shows exactly what that does: SUM(order_amount) balloons to roughly 59× its correct value without any error being raised.',
+            right: 'Part 02 explains why grain comes first: repeating an order-grain amount for multiple products can multiply rows and inflate SUM(order_amount). The Error Library illustrates about 59 joined rows per distinct order on average; the revenue multiplier depends on the amounts and duplication per order.',
           },
           {
             wrong: '"Snowflaking a dimension (normalizing dim_store into dim_store → dim_city → dim_region) is the more correct, professional design"',
@@ -907,7 +920,7 @@ LEFT JOIN {{ ref('dim_payment_method') }} p ON o.payment_method = p.payment_meth
           },
           {
             wrong: '"Joining a fact table to a dimension on the natural key (customer_id) is basically equivalent to joining on the surrogate key (customer_sk)"',
-            right: 'Part 04\'s Reason 1 and this lesson\'s Error Library both show this is where point-in-time accuracy dies — the natural-key join matches every historical SCD2 version simultaneously, causing exactly the same COUNT(order_id) fan-out bug this lesson\'s Error Library opens with — a roughly 59× inflation there, not a mere tripling.',
+            right: 'Part 04 and the Error Library show that a natural-key-only join can match several SCD2 versions and multiply facts. The illustrated row-count ratio is roughly 59×, but the inflation of a sum depends on which orders are duplicated and by how much. Use a version key or a validated effective-time range.',
           },
           {
             wrong: '"Storing a pre-computed ratio like cancellation_rate in the fact table is fine as long as it\'s accurate when written"',
@@ -1001,7 +1014,7 @@ status-as-of time, refunds, or recognition policy — that ambiguity is the prob
     SUM(CASE WHEN f.status = 'cancelled' THEN f.order_amount ELSE 0 END)
         AS cancelled_order_value
 FROM fct_orders f
-JOIN dim_date d USING (order_date_sk)
+JOIN dim_date d ON f.order_date_sk = d.date_sk
 GROUP BY 1, 2, 3;
 
 -- These measures are grouped by order date and use status at query time.
@@ -1098,7 +1111,7 @@ A hybrid is one possible design: keep a canonical model with explicit grain and 
         {[
           {
             q: 'Adding a column to a fact table without checking whether it\'s actually true at the declared grain',
-            a: 'Part 02\'s grain examples show exactly how this happens — product_id looks harmless to add to an order-grain table, but it silently forces multiple rows per order, and this lesson\'s Error Library documents the direct consequence: a revenue dashboard showing 59x the correct value with no error anywhere in the pipeline.',
+            a: 'Part 02 shows how repeating order amounts for multiple products changes the effective grain and can inflate a sum without a SQL error. The Error Library illustrates a roughly 59× row-count ratio; it does not prove that the revenue sum has exactly the same multiplier.',
           },
           {
             q: 'Joining a fact table to an SCD Type 2 dimension on the natural key instead of the surrogate key',
@@ -1133,8 +1146,8 @@ A hybrid is one possible design: keep a canonical model with explicit grain and 
 
         {[
           {
-            error: `Revenue dashboard shows 59× expected value — COUNT(order_id) returns 2,847,291 but COUNT(DISTINCT order_id) returns 48,234 on the same fact table`,
-            cause: 'The fct_orders dbt model joins to a dimension table that has multiple rows per natural key — most likely dim_customer or dim_payment_method with SCD Type 2 rows — and the join uses the natural key without filtering to is_current = TRUE. Each fact row now matches multiple dimension rows (one per historical version), creating fan-out. Roughly 59 historical dimension-row versions being matched per natural key means each order is counted about 59 times over, inflating total revenue by the same factor.',
+            error: `Revenue dashboard is inflated — COUNT(order_id) returns 2,847,291 but COUNT(DISTINCT order_id) returns 48,234 in the joined result`,
+            cause: 'One possible cause is a join to a dimension with multiple rows per natural key, such as an SCD Type 2 customer dimension, without a version key or effective-time condition. The ratio is about 59 joined rows per distinct order on average, not proof that every order has 59 matches or that the revenue sum is inflated by exactly 59 times. Investigate the actual join cardinalities, order amounts, missing keys and source duplicates before deciding the cause.',
             fix: 'For the standard star-schema pattern, resolve and store the correct dimension-version key on the fact at load time. A natural-key join can also be valid when paired with a unique, half-open effective-time range; joining on the natural key alone is not enough. Use `o.event_time >= c.valid_from AND (c.valid_to IS NULL OR o.event_time < c.valid_to)` with compatible timestamp types. For this order-grain example, test the declared row key (such as order_sk) for uniqueness and test the dimension-version lookup for exactly one match. COUNT(DISTINCT order_id) = COUNT(*) is only an appropriate assertion when the declared fact grain is one row per order.',
           },
           {
