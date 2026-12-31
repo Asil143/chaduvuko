@@ -667,10 +667,38 @@ Spark, Delta and Kafka references returned HTTP 200. No external database,
 object store, broker, Spark, Delta or scheduler integration was exercised.
 The local production preview rendered the rejection-log and task atomicity
 guidance, as well as batch trigger and rejection-policy guidance. The 65- and
-55-minute labels are unmeasured estimates. Deployment verification is pending.
+55-minute labels are unmeasured estimates. Vercel reported success and the
+official lesson pages showed the updated rejection-log and batch-trigger text.
+
+## Lesson 22: Streaming Data — What It Is and How It Works
+
+Source: [`streaming-data.tsx`](../../content/data-engineering/streaming-data.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Events & streams | Substantive | Parts 01–02 distinguish bounded scopes, potentially unbounded input, events and correction policies; sources may stop. |
+| Producers & consumers | Substantive | Part 04 covers Kafka producers, partitioned topics, consumer groups and independent positions. |
+| Offsets, retention and compaction | Substantive | Part 05 and rebuild workshop cover committed positions, offset distance, retention, compaction and archive coverage. |
+| Consumer groups and rebalances | Substantive | Part 06 discusses assignments and rebalance protocols; fencing and duplicate handling need the actual client and sink contract. |
+| Kafka ISR/acks and transactions | Substantive | Parts 04 and 07 and the acknowledgment exercise distinguish in-sync replicas, `acks=all`, minimum ISR and transaction boundaries. |
+| External sink idempotency | Substantive | Part 07 and restart exercise cover atomic database claims and effects, replay and separately handled external side effects. |
+| Watermarks and late data | Substantive | Part 08 and state-retention workshop contrast clocks, late corrections and engine-specific watermark and output policies. |
+| Event-driven architecture | Substantive | Parts 03 and 10 compare request/event communication and notification, state-transfer and event-sourcing patterns. |
+
+Review: qualified claims about bounded streams, immutable events, latency and
+event-driven coupling; corrected the global-order heading and quiz; and
+identified the payment and retailer scenarios as illustrative rather than
+unverified company architectures. Practical replay, durability, ordering and
+recovery caveats remain. Seven linked official references returned HTTP 200,
+which does not verify external integrations. `npm run validate:de`, `npm run
+lint` and `npm run build` passed; lint reported three existing unrelated
+warnings. The local production preview rendered the revised stream definition,
+retailer scenario, quiz and ordering heading. No Kafka, Flink, Spark or external
+sink integration was exercised; the 55-minute label is an unmeasured estimate.
+Deployment verification for this lesson is pending.
 
 ## Next
 
-Review lesson 22 and continue sequentially. After these reviews, 35 lessons and 252
+Review lesson 23 and continue sequentially. After these reviews, 34 lessons and 244
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

@@ -193,16 +193,16 @@ export default function StreamingDataModule() {
         <Para>
           In batch processing, data has a boundary. There is a start and an end to
           the dataset. You read it, process it, write results, and you are done.
-          The dataset is finite. In streaming, the dataset is infinite. There is no
-          end. Events keep arriving as long as the system is alive. You process an
-          unbounded sequence of events, and your system must produce results
-          continuously — not after all the data has arrived, because it never all
-          arrives.
+          The dataset is finite. Streaming often models input as unbounded: no
+          known final boundary is required for processing to start. A source may
+          still stop, or a stream may be read over a bounded range. Results can
+          be emitted incrementally, including on micro-batch or window triggers;
+          they need not wait for a hypothetical final event.
         </Para>
 
         <HighlightBox>
           <Para>
-            <strong>For this lesson:</strong> a stream is an unbounded sequence of records.
+            <strong>For this lesson:</strong> we focus on potentially unbounded streams.
             We use a durable partitioned log as the source example. It adds partition append
             order and replay over retained history. Other streaming sources can provide
             different ordering, retention and replay capabilities.
@@ -228,12 +228,12 @@ export default function StreamingDataModule() {
         <Table
           headers={['', 'Batch', 'Streaming']}
           rows={[
-            { '0': 'Data shape', '1': 'Bounded — has a start and end', '2': 'Unbounded — never ends' },
-            { '0': 'When results appear', '1': 'After the full dataset is processed', '2': 'Continuously, as events arrive' },
-            { '0': 'Latency', '1': 'Minutes to hours', '2': 'Milliseconds to seconds' },
+            { '0': 'Data shape', '1': 'Bounded — has a defined scope', '2': 'Often unbounded — no known final boundary' },
+            { '0': 'When results appear', '1': 'On completion or in intermediate output', '2': 'Incrementally, depending on triggers' },
+            { '0': 'Latency', '1': 'Depends on trigger and workload', '2': 'Depends on trigger and workload' },
             { '0': 'State', '1': 'May use snapshots or checkpoints', '2': 'May be stateless or retain state across events' },
             { '0': 'Failure recovery', '1': 'Rerun or resume from a checkpoint', '2': 'Restore state and resume retained source positions' },
-            { '0': 'Data model', '1': 'Tables — rows and columns, point-in-time snapshot', '2': 'Events — facts that something happened, immutable' },
+            { '0': 'Data model', '1': 'Often files or table snapshots', '2': 'Often events or change records; contracts vary' },
             { '0': 'Real-world example', '1': 'Daily revenue report (illustrative)', '2': 'Live delivery location updates (illustrative)' },
           ]}
         />
@@ -248,17 +248,17 @@ export default function StreamingDataModule() {
 
         <Para>
           The word "event" is overloaded in software. In streaming, an event has a
-          precise meaning: an immutable record of something that happened, at a
-          specific point in time, in the real world. Not something that might happen.
-          Not a request for something to happen. Something that already happened and
-          cannot be undone.
+          useful meaning: a record reporting that something happened at a
+          particular time. This differs from a command requesting an action.
+          Some systems retain events immutably; others update or delete records
+          according to their storage, correction and privacy policies.
         </Para>
 
         <Para>
-          Stripe processes a payment. That payment happened. The event record of
-          it cannot be changed — you can't go back and say "actually, the amount
-          was $500 not $499." If there was an error, a new corrective event is
-          produced. The original event stays.
+          In an illustrative payment system, a payment event reports an amount.
+          An append-oriented audit design can add a corrective event instead of
+          overwriting the original. This is a design choice, not a claim about a
+          specific provider; retention and deletion policies still apply.
         </Para>
 
         <SubTitle>The anatomy of a well-designed event</SubTitle>
@@ -371,10 +371,10 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          The critical property: <strong>A is blocked until B responds.</strong>
-          A is also tightly coupled to B — A needs to know B's address, B's
-          API contract, and B needs to be running right now. If B is down,
-          A's request fails. If B is slow, A is slow.
+          The caller needs a response before using the result, though an async
+          client need not block a thread while waiting. A depends on B's API
+          contract and availability; timeouts, retries and intermediaries affect
+          the observed failure and latency.
         </Para>
 
         <SubTitle>Event-driven (asynchronous)</SubTitle>
@@ -389,12 +389,12 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          The critical property: <strong>A and B are completely decoupled in
-          time.</strong> B can be down for 6 hours while retained events accumulate.
+          The producer and consumer can be decoupled in
+          time. B can be down for 6 hours while retained events accumulate.
           Recovery depends on retention, capacity, offsets and replay-safe effects.
-          B never knew A was the source. A never knew B existed. New services
-          can start consuming from the same event log with zero changes to the
-          producer.
+          They still share contracts, infrastructure and governance. New services
+          can often consume existing events without changing the producer, provided
+          the schema, access and retention meet their needs.
         </Para>
 
         <HighlightBox>
@@ -415,11 +415,11 @@ export default function StreamingDataModule() {
         <Table
           headers={['', 'Request-driven', 'Event-driven']}
           rows={[
-            { '0': 'Coupling', '1': 'Tight — caller must know callee', '2': 'Loose — producer knows nothing about consumers' },
-            { '0': 'Timing', '1': 'Synchronous — caller blocks waiting for response', '2': 'Asynchronous — producer continues immediately' },
-            { '0': 'Failure impact', '1': 'If B is down, A\'s request fails immediately', '2': 'If B is down, events queue up and B processes on recovery' },
-            { '0': 'Fan-out', '1': 'A must explicitly call every service that needs the data', '2': 'Any service can subscribe to the same event with zero changes to producer' },
-            { '0': 'Audit trail', '1': 'No inherent history — you must build logging separately', '2': 'The event log is the audit trail — replay to reconstruct any state' },
+            { '0': 'Coupling', '1': 'Caller depends on API and availability', '2': 'Temporal decoupling; shared event contracts remain' },
+            { '0': 'Timing', '1': 'Caller needs a response; a thread need not block', '2': 'Consumer work proceeds separately after publication' },
+            { '0': 'Failure impact', '1': 'Timeouts, retries and failures affect caller', '2': 'Recovery depends on retention, offsets and capacity' },
+            { '0': 'Fan-out', '1': 'Requires explicit calls or an intermediary', '2': 'Authorized groups can independently consume retained events' },
+            { '0': 'Audit trail', '1': 'Requires separately designed history', '2': 'Replay and audit require sufficient retention and compatible history' },
             { '0': 'Use when', '1': 'You need a real-time response — "does this user exist?", "what is the current balance?"', '2': 'You need to notify multiple systems, process work asynchronously, or build a reliable audit trail' },
           ]}
         />
@@ -609,19 +609,20 @@ export default function StreamingDataModule() {
           A consumer reads events from a topic. Reading from a streaming log
           is non-destructive — the event stays in the log after being read.
           This is fundamentally different from a traditional queue, where
-          consuming a message removes it. Because the log is immutable and
-          retained, multiple completely independent consumers can read the
+          acknowledged messages are typically removed. While records remain
+          retained, multiple independent consumer groups can read the
           same events at different speeds, at different times, and from
           different points in history.
+          Consumers within one group share partition assignments; they do not
+          each independently receive every record.
         </Para>
 
         <Para>
-          Venmo's fraud detection service reads from the <code>payments</code>
-          topic in real time. Venmo's daily reconciliation job also reads
-          from the same <code>payments</code> topic, but in a batch at midnight.
-          Venmo's ML feature store reads from it to build training datasets.
-          These three consumers are completely independent — each maintains its
-          own position in the log and processes at its own pace.
+          In an illustrative payments platform, fraud detection reads a <code>payments</code>
+          topic in real time. A daily reconciliation job also reads
+          from it, while a feature pipeline builds training datasets.
+          Separate consumer groups maintain their own positions and can process
+          at different paces, subject to retention and available capacity.
         </Para>
       </section>
 
@@ -704,9 +705,9 @@ export default function StreamingDataModule() {
         </Para>
 
         <Para>
-          Shopify builds a new real-time recommendation service in March 2026.
-          They want to seed it with 90 days of event history. They point the
-          consumer to a retained position from January 1st, if available.
+          An illustrative retailer builds a new recommendation service.
+          It wants to seed it with 90 days of event history. The team finds
+          an appropriate retained position for each partition, if available.
           The replay needs compatible schemas, relevant historical reference
           data, capacity and a safe destination; unavailable events need an archive.
         </Para>
@@ -971,8 +972,8 @@ def process_order(conn, event):
         </Para>
 
         <Para>
-          In practice, most production systems use <strong>at-least-once delivery
-          with idempotent consumers</strong>. This is effectively exactly-once
+          One common design uses <strong>at-least-once delivery
+          with idempotent consumers</strong>. This can yield exactly-once
           effects for a defined operation when the deduplication claim and
           effect are atomic and retained for the replay horizon. It does not
           automatically coordinate every external system or guarantee completeness.
@@ -1077,7 +1078,7 @@ def process_order(conn, event):
         <SubTitle>The late data problem</SubTitle>
 
         <Para>
-          Mobile apps buffer events when offline. A Shopify customer in a
+          In this illustrative scenario, a mobile app buffers events while offline. A customer in a
           low-connectivity area places an order at 11:58 PM. The app can't
           reach the network. The order is stored locally. At 12:03 AM the
           connection recovers and the app sends the event. The event has an
@@ -1125,7 +1126,7 @@ def process_order(conn, event):
       {/* ── Part 09 — Ordering ───────────────────────────────────────── */}
       <section style={{ marginBottom: 64 }}>
         <SectionTag text="// Part 09 — Ordering" />
-        <SectionTitle>Ordering Guarantees — Why Global Order Is Impossible and What You Can Have Instead</SectionTitle>
+        <SectionTitle>Ordering Guarantees — Partition Scope and Global Coordination</SectionTitle>
 
         <Para>
           "Are events processed in order?" is one of the first questions asked
@@ -1147,7 +1148,9 @@ def process_order(conn, event):
           which consumer is faster, which network hop was slower, and which
           partition had more lag. If your processing requires knowing that
           "order placed" always comes before "order shipped" for the same
-          order, you must ensure both events go to the same partition.
+          order, one approach routes both events to the same partition and
+          enforces producer and consumer effect order; other designs coordinate
+          sequencing separately.
         </Para>
 
         <Para>
@@ -1330,7 +1333,7 @@ event = {
         {[
           {
             wrong: '"Streaming is just batch processing run more frequently — every second instead of every hour"',
-            right: 'Part 01 opens with exactly this misconception and refutes it directly: batch has a bounded dataset with a start and end, streaming has an unbounded dataset that never ends. This is a difference in data model and processing model, not just frequency.',
+            right: 'Batch processes a defined bounded scope; streaming can process potentially unbounded input incrementally. Sources may stop and bounded streams exist. State, triggers and recovery matter alongside frequency.',
           },
           {
             wrong: '"If events are processed in order within a partition, my whole pipeline processes events in order"',
@@ -1422,11 +1425,11 @@ event = {
         {[
           {
             q: 'Q1. Explain the difference between batch and streaming processing beyond just "how often it runs."',
-            a: `Batch processes a bounded dataset — it has a defined start and end, you read all of it, process it, write results, and the job is done. Streaming processes an unbounded dataset — events keep arriving indefinitely, and the system must produce results continuously, not after "all the data" has arrived, because it never fully arrives, per Part 01.
+            a: `Batch processes a bounded dataset with a defined scope. Streaming can incrementally process input without a known final boundary; sources can still stop and some streams are bounded. Output timing depends on the configured triggers.
 
 Both models can be stateful or stateless. A batch can use checkpoints and bounded snapshots; a stream can restore state and resume retained positions. Recovery also depends on the sink and replay policy.
 
-The data model differs too — batch typically works with tables (point-in-time snapshots), while streaming works with events (immutable facts that something happened). Someone who says "streaming is just batch running every second" hasn't internalized that the entire processing model — not just the frequency — is different.`,
+Batch often uses files or snapshots; streams often carry events or change records. Either model can use different representations and correction policies. The processing and recovery contracts matter beyond frequency.`,
           },
           {
             q: 'Q2. What is a partition key, and how would you choose one for a new topic?',
@@ -1485,7 +1488,7 @@ Watermarks, output triggers and allowed-lateness/state-retention policies are en
         {[
           {
             q: 'Treating streaming as "batch but faster" and carrying batch assumptions (bounded data, stateless runs) into a streaming design',
-            a: 'Part 01 and this lesson\'s Misconceptions section both open with this exact error. A pipeline designed assuming the dataset eventually "ends" will handle state, checkpointing, and failure recovery incorrectly — those all depend on the dataset being genuinely unbounded.',
+            a: 'Part 01 distinguishes a bounded batch scope from potentially unbounded input. Assuming a final boundary where none is promised can produce incorrect state, checkpointing and recovery designs; bounded streaming sources are also possible.',
           },
           {
             q: 'Choosing a partition key by convenience (whatever field is handy) instead of checking cardinality and distribution',
@@ -1653,8 +1656,8 @@ Sink: upsert window key + output version, not blind append of every update`}</Wo
       </DEWorkshop>
 
       <KeyTakeaways items={[
-        'A stream is an unbounded sequence of records. A durable partitioned log adds scoped ordering and retention-bounded replay; not every streaming source offers those capabilities.',
-        'Streaming is not fast batch. Batch has bounded datasets; streaming has unbounded datasets. The processing model, state management, and failure recovery are fundamentally different.',
+        'A stream can be potentially unbounded. A durable partitioned log adds scoped ordering and retention-bounded replay; not every streaming source offers those capabilities.',
+        'Streaming is not merely fast batch. Batch has a bounded scope; streaming can process potentially unbounded input. Compare triggers, state management, and failure recovery.',
         'Events can record facts immutably and express corrections as new events. Retention and compaction limit what is available for replay and audit.',
         'A partition supplies append order and assignment parallelism. Stable routing and ordered producer and consumer behavior are needed for per-entity effects; a payload field alone does not set the Kafka record key.',
         'Offsets identify positions within a partition. Replay is bounded by available history. Offset-distance lag does not necessarily equal visible record count or end-to-end event age.',

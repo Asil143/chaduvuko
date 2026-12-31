@@ -1173,7 +1173,7 @@ WHERE customer_id = 20;`,
   },
 
   [`${E}/streaming-data`]: {
-    answer: 'A stream is an unbounded sequence of records. A durable partitioned log adds partition append order and replay within retention or compaction, while consumers track independent positions. Ordering, delivery and replay guarantees depend on the source, configuration and sink.',
+    answer: 'A stream can process a sequence of records without a known final boundary; sources can also stop or provide bounded ranges. A durable partitioned log adds partition append order and replay within retention or compaction, while consumer groups track independent positions. Ordering, delivery and replay depend on the source, configuration and sink.',
     points: [
       'Broker append order is partition-scoped; consumer completion and business-event order need separate handling.',
       'Retention/compaction and checkpoints bound replay; external sinks need idempotency or reconciliation.',
@@ -1196,10 +1196,10 @@ print("analytics", poll("analytics", 1))
 print("offsets  ", offsets)`,
     },
     check: {
-      question: 'How is a mistake in an event stream corrected?',
+      question: 'In an append-oriented audit design, how can a mistake be corrected without overwriting the original retained event?',
       options: ['Edit the event in place', 'Append a new correcting event', 'Delete the partition', 'Restart the producer'],
       answer: 1,
-      explanation: 'Events are immutable, which is what makes replay and audit possible; fixes are new events.',
+      explanation: 'A correction event can preserve an audit trail while the original remains retained. Other designs and retention or deletion policies may behave differently.',
     },
   },
 
