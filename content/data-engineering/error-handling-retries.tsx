@@ -174,7 +174,7 @@ export default function ErrorHandlingRetriesModule() {
       title="Error Handling, Retries, and Dead Letter Queues"
       description="Context-aware error classification, bounded retries, circuit breakers, DLQ recovery, and visible pipeline outcomes."
       section="Data Engineering — Lesson 30"
-      readTime="70 min"
+      readTime="80 min"
     >
 
       {/* ── Part 01 — The Error Handling Gap ─────────────────────────── */}
@@ -296,6 +296,10 @@ class TransientDependencyError(Exception):
     """An adapter has identified a plausibly transient dependency failure."""
 
 
+class PermanentDependencyError(Exception):
+    """A dependency failure that needs configuration or operator action."""
+
+
 class ErrorClassification:
     RETRY_TRANSACTION = 'retry_transaction'
     RETRY_BACKOFF = 'retry_backoff'
@@ -340,6 +344,9 @@ def classify_error(exc: Exception, response=None) -> tuple[str, str]:
 
     if isinstance(exc, TransientDependencyError):
         return ErrorClassification.RETRY_BACKOFF, 'Dependency adapter classified a transient failure'
+
+    if isinstance(exc, (requests.exceptions.SSLError, PermanentDependencyError)):
+        return ErrorClassification.PERMANENT_FAILURE, 'Dependency trust or configuration failure; investigate'
 
     if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
         return ErrorClassification.RETRY_BACKOFF, f'Potential transport failure: {type(exc).__name__}; writes may have an ambiguous outcome'
@@ -477,12 +484,15 @@ def fetch_charge_page(created_gte: int, created_lte: int, starting_after: Option
     params = {'created[gte]': created_gte, 'created[lte]': created_lte, 'limit': 100}
     if starting_after:
         params['starting_after'] = starting_after
-    response = requests.get(
-        'https://api.stripe.com/v1/charges',
-        params=params,
-        auth=HTTPBasicAuth(STRIPE_SECRET_KEY, ''),
-        timeout=(5, 20),
-    )
+    try:
+        response = requests.get(
+            'https://api.stripe.com/v1/charges',
+            params=params,
+            auth=HTTPBasicAuth(STRIPE_SECRET_KEY, ''),
+            timeout=(5, 20),
+        )
+    except requests.exceptions.SSLError as exc:
+        raise PermanentDependencyError('TLS failure; review trust configuration') from exc
     if response.status_code == 429:
         delay_s = parse_retry_after(response.headers.get('Retry-After'))
         if delay_s is None:
@@ -574,7 +584,7 @@ def parse_retry_after(value: Optional[str]) -> Optional[Union[float, int]]:
                 url, params=params, auth=auth,
                 timeout=(min(5.0, remaining_s / 2), min(20.0, remaining_s / 2)),
             )
-        except requests.SSLError:
+        except requests.exceptions.SSLError:
             # Certificate/trust configuration failures are not transient by default.
             raise
         except (requests.Timeout, requests.ConnectionError):
@@ -717,6 +727,8 @@ class CircuitState(Enum):
 class CircuitBreaker:
     def __init__(self, name: str, failure_threshold: int = 5, success_threshold: int = 2,
                  window_s: float = 60.0, cooldown_s: float = 30.0):
+        if failure_threshold < 1 or success_threshold < 1 or window_s <= 0 or cooldown_s <= 0:
+            raise ValueError('thresholds, window and cooldown must be positive')
         self.name, self.failure_threshold, self.success_threshold = name, failure_threshold, success_threshold
         self.window_s, self.cooldown_s = window_s, cooldown_s
         self._state = CircuitState.CLOSED
@@ -724,6 +736,7 @@ class CircuitBreaker:
         self._half_open_success = 0
         self._half_open_probe_in_flight = False   # enforces ONE probe at a time in HALF_OPEN
         self._opened_at: Optional[float] = None
+        self._generation = 0
         self._lock = threading.Lock()
 
     @property
@@ -737,15 +750,16 @@ class CircuitBreaker:
         if self._state == CircuitState.OPEN:
             if self._opened_at is not None and time.monotonic() - self._opened_at >= self.cooldown_s:
                 self._state, self._half_open_success = CircuitState.HALF_OPEN, 0
+                self._generation += 1
                 self._half_open_probe_in_flight = False
                 log.info('Circuit %s: OPEN → HALF_OPEN (cooldown elapsed)', self.name)
 
     # Continue the same CircuitBreaker class.
     def call(self, func, *args, **kwargs):
-        self._acquire()   # raises CircuitOpenError if OPEN, or if HALF_OPEN with a probe already in flight
+        token = self._acquire()   # identifies the state generation that admitted this call
         try:
             result = func(*args, **kwargs)
-            self._on_success()
+            self._on_success(token)
             return result
         except Exception as exc:
             classification, _ = classify_error(exc)
@@ -753,17 +767,17 @@ class CircuitBreaker:
                 ErrorClassification.RETRY_BACKOFF,
                 ErrorClassification.HONOR_RETRY_AFTER,
             ):
-                self._on_failure()
+                self._on_failure(token)
             else:
-                self._on_non_health_error()
+                self._on_non_health_error(token)
             raise
 
-    def _on_non_health_error(self) -> None:
+    def _on_non_health_error(self, token: int) -> None:
         with self._lock:
-            if self._state == CircuitState.HALF_OPEN:
+            if token == self._generation and self._state == CircuitState.HALF_OPEN:
                 self._half_open_probe_in_flight = False
 
-    def _acquire(self) -> None:
+    def _acquire(self) -> int:
         """Gate every call: OPEN rejects everything, HALF_OPEN allows exactly one probe at a time."""
         with self._lock:
             self._maybe_transition_to_half_open()
@@ -775,35 +789,51 @@ class CircuitBreaker:
                     # rejected exactly like OPEN until that probe's result is known
                     raise CircuitOpenError(f'Circuit breaker {self.name} is HALF_OPEN — probe already in flight')
                 self._half_open_probe_in_flight = True   # this call becomes THE probe
+            return self._generation
 
-    def _on_success(self) -> None:
+    def _on_success(self, token: int) -> None:
         with self._lock:
+            if token != self._generation:
+                return  # a call admitted in an earlier state cannot complete a new probe
             if self._state == CircuitState.HALF_OPEN:
                 self._half_open_success += 1
                 self._half_open_probe_in_flight = False   # frees the next call to become a probe
                 if self._half_open_success >= self.success_threshold:
                     self._state, self._failure_times = CircuitState.CLOSED, []
+                    self._generation += 1
                     log.info('Circuit %s: HALF_OPEN → CLOSED (service recovered)', self.name)
             elif self._state == CircuitState.CLOSED:
                 now = time.monotonic()
                 self._failure_times = [t for t in self._failure_times if now - t < self.window_s]
 
-    def _on_failure(self) -> None:
+    def _on_failure(self, token: int) -> None:
         with self._lock:
+            if token != self._generation:
+                return
             now = time.monotonic()
             if self._state == CircuitState.HALF_OPEN:
                 self._state, self._opened_at = CircuitState.OPEN, now
+                self._generation += 1
                 self._half_open_probe_in_flight = False
                 log.warning('Circuit %s: HALF_OPEN → OPEN (probe failed)', self.name)
                 return
             self._failure_times = [t for t in self._failure_times if now - t < self.window_s] + [now]
             if len(self._failure_times) >= self.failure_threshold:
                 self._state, self._opened_at = CircuitState.OPEN, now
+                self._generation += 1
                 log.error('Circuit %s: CLOSED → OPEN (%d failures in %.0fs window)',
                           self.name, len(self._failure_times), self.window_s)
 
 class CircuitOpenError(Exception):
     pass`}</CodeBox>
+
+        <Para>
+          Each admission carries a state-generation token. A slow call admitted
+          before the breaker opened cannot count as a half-open probe or release
+          a newer probe&rsquo;s permit when it finally finishes. This example is
+          process-local; use appropriate concurrency tests and cancellation
+          handling for the runtime that hosts it.
+        </Para>
 
         <Output>{`ERROR Circuit stripe_api: CLOSED → OPEN (5 failures in 60s window)
 # calls during the cooldown raise CircuitOpenError immediately — no network call is made
@@ -924,17 +954,19 @@ class DLQWriter:
         """, (self.pipeline_name, self.run_id, error_type, sanitized_error[:500],
               Json(raw_record), source_key, self.contract_version))
         self._count += 1
-        log.warning('DLQ record persisted: pipeline=%s type=%s total=%d',
+        log.warning('DLQ record staged in transaction: pipeline=%s type=%s attempted=%d',
                     self.pipeline_name, error_type, self._count)
 
     @property
     def count(self) -> int:
+        # Attempted inserts, not committed rows; discard this writer after rollback.
         return self._count`}</CodeBox>
 
-        <Output>{`WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=1
-WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=2
+        <Output>{`WARNING DLQ record staged in transaction: pipeline=vendor_reconciliation type=invalid_delivery_fee attempted=1
+WARNING DLQ record staged in transaction: pipeline=vendor_reconciliation type=invalid_delivery_fee attempted=2
 ...
-WARNING DLQ record persisted: pipeline=vendor_reconciliation type=invalid_delivery_fee total=5400`}</Output>
+WARNING DLQ record staged in transaction: pipeline=vendor_reconciliation type=invalid_delivery_fee attempted=5400
+# Report committed counts only after the caller's transaction commits.`}</Output>
 
         <SubSubTitle>Monitoring queries</SubSubTitle>
 
@@ -1152,22 +1184,40 @@ INFO DLQ replay complete: {'selected': 100, 'would_reprocess': 0, 'reprocessed':
           record for a required store failed. A 3% aggregate alone is not enough
           to publish: the critical store&rsquo;s completeness contract failed. Track
           accepted, rejected, and expected counts by critical cohort, and make
-          the publication decision explicit.
+          the publication decision explicit. Expected totals must come from a
+          trustworthy source manifest or reconciliation, not from counting only
+          the records that arrived. Counts alone cannot prove the correct keys
+          arrived; reconcile identities where the contract requires it.
         </Para>
 
         <CodeBox label="quality_gate.py — block publication when a required cohort is incomplete">{`def publication_decision(summary: dict, policy: dict) -> tuple[str, list[str]]:
     violations = []
-    total = summary['accepted'] + summary['rejected']
+    accepted, rejected = summary['accepted'], summary['rejected']
+    if any(type(n) is not int or n < 0 for n in (accepted, rejected)):
+        raise ValueError('accepted and rejected counts must be non-negative integers')
+    expected_total = summary.get('expected_total')
+    if expected_total is not None and (type(expected_total) is not int or expected_total < 0):
+        raise ValueError('expected_total must be a non-negative integer or None')
+    total = accepted + rejected
+    if expected_total is None:
+        violations.append('source expected-count evidence is missing')
+    elif total != expected_total:
+        violations.append(f'observed {total}/{expected_total} expected records')
     aggregate_rate = summary['rejected'] / total if total else 0.0
     if aggregate_rate > policy['max_aggregate_reject_rate']:
         violations.append('aggregate reject-rate threshold exceeded')
 
     for cohort_id in policy['required_cohorts']:
         cohort = summary['by_cohort'].get(cohort_id)
-        if cohort is None or cohort['expected'] == 0:
+        if cohort is None:
             violations.append(f'{cohort_id}: required cohort missing or has no expected-count evidence')
             continue
-        if cohort['accepted'] < cohort['expected']:
+        if any(type(cohort[key]) is not int or cohort[key] < 0 for key in ('accepted', 'expected')):
+            raise ValueError(f'{cohort_id}: invalid count')
+        if cohort['expected'] == 0:
+            violations.append(f'{cohort_id}: no positive expected count')
+            continue
+        if cohort['accepted'] != cohort['expected']:
             violations.append(f'{cohort_id}: accepted {cohort["accepted"]}/{cohort["expected"]}')
 
     if violations:
@@ -1178,7 +1228,7 @@ INFO DLQ replay complete: {'selected': 100, 'would_reprocess': 0, 'reprocessed':
 
 
 summary = {
-    'accepted': 970, 'rejected': 30,
+    'accepted': 970, 'rejected': 30, 'expected_total': 1000,
     'by_cohort': {
         'store-17': {'accepted': 0, 'expected': 30},
         'other-stores': {'accepted': 970, 'expected': 970},
@@ -1466,7 +1516,7 @@ INFO  on_failure_callback emitted a sanitized alert with run link and safe count
           <CodeBox label="Monday morning — verify the source contract before applying a repair">{`-- Review counts and contract versions without exposing raw records in a broad query:
 SELECT error_type, contract_version, COUNT(*)
 FROM pipeline.dead_letter_queue
-WHERE run_id = 'def456' AND status = 'pending'
+WHERE run_id = 'def45600-0000-4000-8000-000000000001' AND status = 'pending'
 GROUP BY 1, 2;
 
 # Vendor's written contract confirms "N/A" means no delivery fee only for a
@@ -1474,16 +1524,19 @@ GROUP BY 1, 2;
 # type; rows outside it remain quarantined and are not coerced:
 SELECT raw_record ->> 'record_type' AS record_type, COUNT(*)
 FROM pipeline.dead_letter_queue
-WHERE run_id = 'def456' AND status = 'pending'
+WHERE run_id = 'def45600-0000-4000-8000-000000000001' AND status = 'pending'
 GROUP BY 1;
 # record_type=COD  5400
+# Illustrative CLI: implement a wrapper around reprocess_dlq_records first.
 # Version the parser rule, run a bounded dry run, inspect cohorts, then redrive:
 $ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --dry-run
 $ python dlq_reprocess.py --pipeline vendor_reconciliation --error-type validation --apply`}</CodeBox>
 
-          <Output>{`Dry run across 54 batches: selected=5400 would_reprocess=5400 still_invalid=0
-Apply across 54 bounded transactions: reprocessed=5400 still_invalid=0
-Silver publication reconciled; original run remains PUBLISHED_WITH_REJECTIONS with a linked correction run`}</Output>
+          <Output>{`Illustrative first dry-run batch: selected=100 would_reprocess=100 still_invalid=0
+Illustrative first apply batch:   selected=100 reprocessed=100 still_invalid=0
+# The function above handles one batch; it does not implement a CLI or scan all 5,400.
+# A full dry run needs a stable paging cursor because dry-run rows remain pending.
+# After approved bounded redrive, reconcile counts and link the correction run.`}</Output>
 
           <Para>
             The initial run is explicitly partial, not a full success. The

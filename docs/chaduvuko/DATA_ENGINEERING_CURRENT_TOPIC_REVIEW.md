@@ -902,10 +902,46 @@ unmeasured estimate. `npm run validate:de` passed (56 workshops, 46 executable
 Python examples, 269 syntax blocks), `npm run lint` passed with three existing
 unrelated warnings, and `npm run build` passed its postbuild checks. The local
 production preview showed the corrected staging identifier, partition mode and
-quick answer. Deployment is pending.
+quick answer. Commit `de60abf` was deployed successfully by Vercel; the
+official lesson page displayed the identifier-limit and corrected quick-answer
+guidance.
+
+## Lesson 30: Error Handling, Retries and Dead Letter Queues
+
+Source: [`error-handling-retries.tsx`](../../content/data-engineering/error-handling-retries.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Context-aware error classification | Substantive | Part 02 considers operation semantics, endpoint contracts, SQLSTATE and explicit row-contract errors. |
+| Retry budgets and deadlines | Substantive | Part 03 and the workshop bound attempts and waits, while distinguishing per-call timeouts from a strict deadline. |
+| Exponential backoff and jitter | Substantive | Part 03 implements capped full, equal and decorrelated jitter with per-operation state. |
+| HTTP Retry-After | Substantive | Part 03 parses delay-seconds and HTTP dates and refuses to retry before the server's requested delay. |
+| Idempotent replay | Substantive | Parts 03 and 05 explain ambiguous writes, stable keys, transactional replay and reconciliation. |
+| PostgreSQL transaction retries | Substantive | Parts 02–03 retry the full transaction for serialization failure and deadlock, with bounded attempts. |
+| Circuit breakers | Substantive | Part 04 implements process-local closed/open/half-open behavior and bounded probes. |
+| DLQ privacy and redrive | Substantive | Part 05 covers governed records, retention, bounded dry runs, row locking and atomic replay/status updates. |
+| Cohort-aware quality gates | Substantive | Part 06 checks source totals and required cohorts before reporting publication status. |
+| Airflow 3.4.1 callbacks and deadlines | Substantive | Part 07 distinguishes retry/failure callbacks, per-attempt timeout and experimental deadline alerts. |
+
+Review fixed stale in-flight calls incorrectly completing a newer half-open
+circuit probe, TLS exception classification, a missing-source-count success
+case, misleading pre-commit DLQ counts, and a dry-run example that implied
+54 batches were scanned by a one-batch function. It also corrected example
+UUIDs and aligned the displayed reading-time estimate with the catalog.
+An offline concurrency test exercised the actual breaker with an old call
+finishing while a new probe was in flight; an offline gate test covered
+complete, missing totals, excess cohort and invalid counts. These tests used
+Python 3.9 with postponed annotations and mocks, not real services. The ten
+official links returned HTTP 200; their availability alone does not establish
+all service claims. No Airflow, PostgreSQL, Stripe or managed queue integration
+was run. The 80-minute reading time is unmeasured. Batch validation and
+deployment: `npm run validate:de`, `npm run lint`, and `npm run build` passed;
+lint had the same three existing unrelated warnings. The local production
+preview showed the generation token, source-count gate and transaction-aware DLQ
+logging. Deployment is pending.
 
 ## Next
 
-Review lesson 30 and continue sequentially. After these reviews, 27 lessons and 202
+Review lesson 31 and continue sequentially. After these reviews, 26 lessons and 192
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
