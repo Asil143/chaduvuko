@@ -778,10 +778,34 @@ connector or cloud integration was executed. The 50-minute label is an
 unmeasured estimate. `npm run validate:de`, `npm run lint`, and `npm run build`
 passed, with three existing unrelated lint warnings. The local production preview
 rendered the corrected merge, extraction warning and lineage comparison.
-Deployment verification is pending.
+Vercel reported success and the extraction warning appeared on the official page.
+
+## Lesson 26: Data Ingestion Patterns — Full Load, Incremental, CDC
+
+Source: [`ingestion-patterns.tsx`](../../content/data-engineering/ingestion-patterns.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Full load | Substantive | Part 02 compares transactional reload, staged publication, source impact and PostgreSQL dependency/locking limits. |
+| Incremental load | Substantive | Part 03 covers overlap extraction, idempotent writes and checkpoint sequencing; bounded overlap cannot guarantee arbitrary late arrivals. |
+| Watermark patterns | Substantive | Part 03 and the workshop discuss cursor ties, commit visibility, hard deletes and a deterministic bounded pagination fixture. |
+| CDC overview | Substantive | Part 04 covers PostgreSQL logical decoding, connector configuration, snapshot coordination, replica identity and slot monitoring. |
+| Choosing the right pattern | Substantive | Parts 05–06 and the workshop compare source constraints, delete needs, recovery, cost and measurable freshness. |
+
+Review: fixed the extraction log to report the actual overlap bound, corrected
+an impossible incident timeline, qualified latency claims, aligned the example
+JSON converter configuration with the consumer's expected payload, and linked
+the actual Debezium tombstone documentation. An offline mock exercised the
+actual extraction function's query parameters and log output. Nine official
+references returned HTTP 200; no Debezium, Kafka, PostgreSQL source, cloud or
+destination integration was executed. The 65-minute label is an unmeasured
+estimate. `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The local production preview
+rendered the corrected bound, converter configuration, incident time and
+reference. Deployment verification is pending.
 
 ## Next
 
-Review lesson 26 and continue sequentially. After these reviews, 31 lessons and 225
+Review lesson 27 and continue sequentially. After these reviews, 30 lessons and 220
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

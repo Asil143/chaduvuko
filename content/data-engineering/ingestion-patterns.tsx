@@ -513,15 +513,16 @@ log = logging.getLogger('incremental_ingestion')
 
 def extract_changed_orders(conn, since: datetime, until: datetime) -> pd.DataFrame:
     """Tune overlap to measured source lateness; make sink writes idempotent."""
+    lower_bound = since - timedelta(minutes=30)
     df = pd.read_sql("""
         SELECT order_id, customer_id, store_id, order_amount, status, created_at, updated_at
         FROM orders
         WHERE updated_at >= %s AND updated_at < %s
         ORDER BY updated_at ASC, order_id ASC
-    """, conn, params=(since - timedelta(minutes=30), until))
+    """, conn, params=(lower_bound, until))
     log.info(
         'Extracted %d rows (overlap from %s to %s)',
-        len(df), since.isoformat(), until.isoformat(),
+        len(df), lower_bound.isoformat(), until.isoformat(),
     )
     return df
 
@@ -576,7 +577,7 @@ def run_incremental(source_conn, dest_conn, initial_watermark: datetime) -> dict
     return {'rows_processed': written, 'new_watermark': until.isoformat()}`}</CodeBox>
 
         <Output>{`INFO Loaded watermark: 2026-03-17T05:45:00+00:00
-INFO Extracted 1,842 rows (overlap from 2026-03-17T05:45:00+00:00 to 2026-03-17T06:00:00+00:00)
+INFO Extracted 1,842 rows (overlap from 2026-03-17T05:15:00+00:00 to 2026-03-17T06:00:00+00:00)
         >>> run_incremental(
         ...     source_conn, dest_conn,
         ...     initial_watermark=datetime.fromisoformat('2026-01-01T00:00:00+00:00'),
@@ -670,7 +671,8 @@ UPDATE orders SET status = 'delivered' WHERE order_id = 9284751;
 -- {LSN: 0/1A3F2B8, op: UPDATE, table: orders,
 --  old: {order_id: 9284751}, new: {..., status: 'delivered'}}
 
--- Debezium decodes the WAL and publishes to Kafka topic 'prod.public.orders':
+-- Illustrative JSON without schema envelopes; a full before image requires
+-- suitable replica identity and connector configuration:
 {
   "before": {"order_id": 9284751, "status": "confirmed"},
   "after":  {"order_id": 9284751, "status": "delivered"},
@@ -719,7 +721,9 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO debezium_user;
 
 SELECT pg_create_logical_replication_slot('debezium_slot', 'pgoutput');`}</CodeBox>
 
-        <CodeBox label="Step 4 — the Debezium connector config">{`// POST http://kafka-connect:8083/connectors
+        <CodeBox label="Step 4 — the Debezium connector config">{`        // Schematic POST to http://kafka-connect:8083/connectors; provide database.user,
+        // database.password via an approved secret mechanism and network settings.
+        // Configure and test the Connect JSON converters and schema settings shown.
 {
   "name": "freshcart-orders-cdc",
   "config": {
@@ -730,7 +734,11 @@ SELECT pg_create_logical_replication_slot('debezium_slot', 'pgoutput');`}</CodeB
     "plugin.name": "pgoutput",
     "slot.name": "debezium_slot",
     "snapshot.mode": "initial",
-    "topic.prefix": "freshcart.cdc"
+    "topic.prefix": "freshcart.cdc",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false"
   }
 }
 // creates Kafka topics: freshcart.cdc.public.{orders,customers,payments}`}</CodeBox>
@@ -766,7 +774,7 @@ while True:
         commit_after_processing(msg)
         continue
 
-    # This example assumes JSON key/value converters; other converters need
+    # This example assumes unwrapped JSON key/value converters; other converters need
     # their matching deserializers and schema/configuration.
     event = json.loads(msg.value())
     if event['op'] in ('c', 'u', 'r'):
@@ -857,7 +865,7 @@ synchronous request/response mechanism.`}</Output>
             { dim: 'What is read', full: 'A full result or consistent snapshot', incremental: 'Rows matching a source change signal and checkpoint', cdc: 'Committed changes exposed by the configured log/connector' },
             { dim: 'Captures hard deletes', full: 'Reflected in a completed snapshot; not as individual delete events', incremental: 'Not from a query of surviving rows alone', cdc: 'Can emit deletes when source, publication, identity, and connector support them' },
             { dim: 'Source load', full: 'Potentially scans the full result; measure source impact', incremental: 'Depends on indexes, query plan, change volume, and pagination', cdc: 'Reads/retains log data; overhead and retention depend on source and lag' },
-            { dim: 'Latency', full: 'Bounded by schedule and publish time', incremental: 'Bounded by poll interval, query, and processing time', cdc: 'Asynchronous; measure end-to-end latency for the configured pipeline' },
+            { dim: 'Latency', full: 'Depends on schedule, processing, failures and publish', incremental: 'Depends on polling, query, processing and failures', cdc: 'Asynchronous; measure end-to-end latency for the configured pipeline' },
             { dim: 'Before image available', full: 'Not as an individual event by default', incremental: 'Not from a current-row query alone', cdc: 'Depends on replica identity and connector configuration' },
             { dim: 'Complexity', full: 'Low', incremental: 'Medium', cdc: 'High' },
             { dim: 'Requires source config', full: 'Usually low; snapshot/permissions still matter', incremental: 'Watermark, cursor, query, and permissions', cdc: 'Logical decoding/slot or source-specific CDC configuration' },
@@ -1005,9 +1013,9 @@ TOTAL INFRASTRUCTURE:
           </Para>
 
           <CodeBox label="Diagnosis — confirming the gap and finding the checkpoint">{`SELECT order_id, status, updated_at FROM production.orders WHERE order_id = 9284751;
--- {status: 'cancelled', updated_at: '2026-03-17 14:32:00'}
+-- {status: 'cancelled', updated_at: '2026-03-17 13:32:00'}
 SELECT order_id, status, updated_at FROM silver.orders WHERE order_id = 9284751;
--- {status: 'placed', updated_at: '2026-03-17 08:14:00'}   ← 6-hour gap
+-- {status: 'placed', updated_at: '2026-03-17 08:14:00'}   ← 5h 18m older
 
 -- checkpoint file: {"watermark": "2026-03-17T08:00:00+00:00"} — hasn't moved in 6 hours
 
@@ -1267,7 +1275,8 @@ print(f"above_upper={above_upper}")`}</WorkshopCode>
           <li><a href="https://www.postgresql.org/docs/current/logical-replication.html">PostgreSQL: Logical Replication</a> — publications, replica identity, and row-change behavior.</li>
           <li><a href="https://www.postgresql.org/docs/current/view-pg-replication-slots.html">PostgreSQL: pg_replication_slots</a> — slot progress, WAL status, and safe WAL headroom.</li>
           <li><a href="https://debezium.io/documentation/reference/stable/connectors/postgresql.html">Debezium: PostgreSQL Connector</a> — snapshots, logical decoding, connector configuration, and recovery behavior.</li>
-          <li><a href="https://debezium.io/documentation/reference/stable/transformations/applying-transformations-selectively.html">Debezium: Tombstones and selective transformations</a> — delete tombstone records and their Kafka compaction role.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/transformations/event-flattening.html">Debezium: Event flattening and tombstones</a> — delete and tombstone handling when configuring the flattening transformation.</li>
+          <li><a href="https://debezium.io/documentation/reference/stable/transformations/applying-transformations-selectively.html">Debezium: Selective transformations</a> — applying transformations selectively to records.</li>
           <li><a href="https://debezium.io/documentation/reference/stable/configuration/topic-routing.html">Debezium: Topic Routing</a> — how emitted events are routed to Kafka topics.</li>
           <li><a href="https://docs.confluent.io/platform/current/clients/confluent-kafka-python/html/index.html">Confluent Kafka Python client</a> — synchronous commit return values and per-partition errors.</li>
           <li><a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html">Confluent Schema Registry: Schema Evolution and Compatibility</a> — compatibility modes and their configured scope.</li>
