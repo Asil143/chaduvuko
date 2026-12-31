@@ -833,7 +833,26 @@ an unrelated Python example. Two retries timed out on other examples; a third
 retry passed, followed by a passing Data Engineering validation. A subsequent
 full `npm run build` passed all postbuild checks. The local
 production preview showed the corrected decoding explanation, health check and
-lag guidance. Deployment verification is pending.
+lag guidance. Commit `0b28896` was pushed to main; Vercel reported success,
+and the official lesson page displayed the corrected decoding explanation and
+missing-connector check.
+
+## Lesson 28: review in progress
+
+Source: [`batch-pipeline-from-scratch.tsx`](../../content/data-engineering/batch-pipeline-from-scratch.tsx).
+This lesson is not yet fully reviewed or dispositioned. Corrections in progress
+include deterministic validation, rejection of malformed identifiers and
+timezone-naive timestamps, honest separation of local SQL behavior from
+Snowflake integration tests, and clarification that quarantine writes must
+complete before checkpoint advancement. The actual validation snippet passed
+focused valid, invalid, deterministic, and unknown-payment cases with
+postponed annotations under local Python 3.9; the integration snippets require
+Python 3.10 or later. No Snowflake, PostgreSQL, or Airflow integration was run.
+Continue checking the remaining examples, tests, references, prerequisite order,
+and advertised topics before recording dispositions.
+`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint reported
+three existing unrelated warnings. The local production preview displayed the
+timestamp rejection, Snowflake testing distinction and corrected quick answer.
 
 ## Next
 

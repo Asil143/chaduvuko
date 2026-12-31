@@ -666,9 +666,9 @@ with open("checkpoint.json") as f:
     },
     check: {
       question: 'When should a batch pipeline save its checkpoint?',
-      options: ['Before extracting', 'Right after extracting', 'After the destination write succeeds', 'Only on failure'],
+      options: ['Before extracting', 'Right after extracting', 'After destination writes and required quarantine writes succeed', 'Only on failure'],
       answer: 2,
-      explanation: 'Saving earlier means a failed write is skipped forever on the next run: silent data loss.',
+      explanation: 'Advancing before either required write succeeds can skip data. Quarantined rows still need a separate replay process, and timestamp overlap has limits.',
     },
   },
 

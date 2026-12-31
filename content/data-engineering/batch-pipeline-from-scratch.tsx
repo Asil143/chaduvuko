@@ -143,7 +143,8 @@ export default function BatchPipelineFromScratchModule() {
           loading, structured observability, tests, and Airflow scheduling. The local
           SQLite lab runs without cloud services; the PostgreSQL, Snowflake, and
           Airflow sections are integration patterns that need environment-specific
-          dependencies, configuration, and staging validation. Cron is an alternative
+          dependencies, configuration, and staging validation. The integration
+          snippets use Python 3.10 or later. Cron is an alternative
           scheduler, not a second implementation in this lesson.
         </Para>
 
@@ -533,7 +534,7 @@ def get_source_now(conn) -> datetime:
 
 
 def get_source_connection():
-    """Read-only connection with a query timeout — never touches the primary.
+    """Read-only connection with a query timeout.
 
     autocommit is deliberately OFF. extract_changed_rows() below opens a
     NAMED (server-side) cursor, and psycopg2 named cursors are transaction-
@@ -686,24 +687,35 @@ def validate_row(raw: dict) -> ValidationResult:
     updated_at = raw.get('updated_at')
     if not created_at or not updated_at:
         return ValidationResult(False, None, f'missing_timestamp for order {raw["order_id"]}')
-    if hasattr(updated_at, 'tzinfo') and hasattr(created_at, 'tzinfo'):
-        if updated_at < created_at:
+    for field in ('created_at', 'updated_at', 'delivered_at', 'cancelled_at'):
+        value = raw.get(field)
+        if value is not None and (
+            not isinstance(value, datetime) or value.utcoffset() is None
+        ):
             return ValidationResult(False, None,
-                f'updated_at before created_at for order {raw["order_id"]}')
+                f'invalid_timezone_aware_timestamp: {field} for order {raw["order_id"]}')
+    if updated_at < created_at:
+        return ValidationResult(False, None,
+            f'updated_at before created_at for order {raw["order_id"]}')
+
+    try:
+        order_id = int(raw['order_id'])
+        customer_id = int(raw['customer_id'])
+    except (ValueError, TypeError, OverflowError):
+        return ValidationResult(False, None, 'invalid_order_or_customer_id')
 
     payment_method = raw.get('payment_method')
     if payment_method is not None:
         norm_method = str(payment_method).lower().strip()
         if norm_method not in VALID_PAYMENT_METHODS:
-            # Non-fatal: log but accept the row (new payment methods get added)
-            log.warning('Unknown payment_method %r for order %s', payment_method, raw['order_id'])
+            # Non-fatal: accept the row with an explicit unknown marker.
             norm_method = 'unknown'
     else:
         norm_method = None
 
     clean = {
-        'order_id':            int(raw['order_id']),
-        'customer_id':         int(raw['customer_id']),
+        'order_id':            order_id,
+        'customer_id':         customer_id,
         'store_id':            str(raw.get('store_id') or ''),
         'restaurant_id':       raw.get('restaurant_id'),
         # Money stays Decimal all the way to storage — converting to float
@@ -723,7 +735,6 @@ def validate_row(raw: dict) -> ValidationResult:
         'cancelled_at':        raw.get('cancelled_at'),
         'cancellation_reason': raw.get('cancellation_reason'),
         'promo_code':          raw.get('promo_code'),
-        'ingested_at':         datetime.now(timezone.utc),
     }
     return ValidationResult(True, clean, None)`}</CodeBox>
 
@@ -777,7 +788,7 @@ def validate_batch(raw_rows: list[dict], dlq: DLQWriter) -> list[dict]:
     for raw in raw_rows:
         result = validate_row(raw)
         if result.is_valid:
-            valid_rows.append(result.row)
+            valid_rows.append({**result.row, 'ingested_at': datetime.now(timezone.utc)})
         else:
             rejected_rows.append((raw, result.error))
 
@@ -862,9 +873,10 @@ def validate_batch(raw_rows: list[dict], dlq: DLQWriter) -> list[dict]:
 def transform_batch(rows: list[dict]) -> list[dict]:
     return [enrich_order(row) for row in rows]`}</CodeBox>
 
-        <Output>{`>>> enrich_order({'order_amount': 380.0, 'delivery_fee': 40.0, 'discount_amount': 20.0,
+        <Output>{`>>> from decimal import Decimal
+>>> enrich_order({'order_amount': Decimal('380.00'), 'delivery_fee': Decimal('40.00'), 'discount_amount': Decimal('20.00'),
 ...               'status': 'delivered', 'created_at': ..., 'delivered_at': ..., ...})
-{'total_value': 400.0, 'order_tier': 'economy', 'delivery_minutes': 55.0,
+{'total_value': Decimal('400.00'), 'order_tier': 'economy', 'delivery_minutes': 55.0,
  'cancellation_type': None, 'has_promo': False, ...}`}</Output>
 
         <CodeBox label="pipeline/transform.py — schema projection for the destination">{`DEST_COLUMNS = [
@@ -1290,9 +1302,8 @@ if __name__ == '__main__':
           Pure functions are a gift to testing. Because <code>validate_row</code> and{' '}
           <code>enrich_order</code> take data in and return data out with no side
           effects, they can be tested exhaustively with zero mocking and zero
-          infrastructure. The full suite in this pipeline covers every validation
-          rule and every transformation branch — shown below is a representative
-          slice from each category.
+          infrastructure. The representative cases below cover selected rules and
+          branches; add tests for the remaining rules and deployment-specific behavior.
         </Para>
 
         <CodeBox label="tests/test_validate.py — representative cases">{`import pytest
@@ -1373,7 +1384,14 @@ def test_updated_before_created_fails():
     created = datetime(2026, 8, 20, 14, 0, 0, tzinfo=timezone.utc)
     updated = datetime(2026, 8, 20, 13, 0, 0, tzinfo=timezone.utc)  # earlier!
     result  = validate_row(valid_order(created_at=created, updated_at=updated))
-    assert 'updated_at before created_at' in result.error`}</CodeBox>
+    assert 'updated_at before created_at' in result.error
+
+def test_invalid_identifier_is_rejected():
+    assert validate_row(valid_order(order_id='not-an-id')).error == 'invalid_order_or_customer_id'
+
+def test_naive_timestamp_is_rejected():
+    result = validate_row(valid_order(updated_at=datetime(2026, 8, 20)))
+    assert 'invalid_timezone_aware_timestamp' in result.error`}</CodeBox>
 
         <CodeBox label="tests/test_transform.py — representative cases">{`from datetime import datetime, timezone
 from pipeline.transform import enrich_order
@@ -1406,7 +1424,8 @@ def test_system_cancellation_classified():
 def test_promo_flag_true_when_code_present():
     assert enrich_order(base_row(promo_code='SAVE10'))['has_promo'] is True`}</CodeBox>
 
-        <Output>{`$ pytest tests/ -v
+        <Output>{`# Illustrative output; the snippets above are a selection, not a complete suite.
+$ pytest tests/ -v
 tests/test_validate.py::test_valid_order_passes PASSED
 tests/test_validate.py::test_status_is_lowercased_and_trimmed PASSED
 tests/test_validate.py::test_missing_order_id_fails PASSED
@@ -1415,7 +1434,7 @@ tests/test_validate.py::test_unknown_status_fails PASSED
 tests/test_transform.py::test_total_value_computed_correctly PASSED
 tests/test_transform.py::test_premium_order_tier PASSED
 tests/test_transform.py::test_system_cancellation_classified PASSED
-========================== 21 passed in 0.09s ===========================`}</Output>
+... additional tests and timing depend on your completed test suite ...`}</Output>
       </section>
 
       <Divider />
@@ -1565,7 +1584,7 @@ Total duration: 12.9s (DAG deadline: 8 min — not breached)`}</Output>
           },
           {
             wrong: '"Once the pipeline passes all its unit tests, it\'s production ready"',
-            right: 'Part 10\'s unit tests prove the pure functions (validate_row, enrich_order) behave correctly in isolation — they say nothing about the source database timing out, the Snowflake warehouse being suspended, or the Airflow scheduler triggering a second concurrent run. Those are exactly the three real first-week issues in this lesson\'s Real World section, and none of them would have been caught by a unit test.',
+            right: 'Part 10\'s unit tests exercise selected cases of the pure functions (validate_row, enrich_order) in isolation — they say nothing about the source database timing out, the Snowflake warehouse being suspended, or another launcher triggering a concurrent run. The first-week scenarios are illustrative; tests against the relevant integrations and failure modes are still needed.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -1736,7 +1755,7 @@ If the checkpoint is saved before the destination write, and the write then fail
 
 If the checkpoint is saved after the destination write, and the checkpoint save fails or the process is killed between the write and the save, the next run starts from the previous checkpoint — before the data that was just written. It re-extracts and re-processes those rows. Because the destination uses upsert semantics (a MERGE — Snowflake's equivalent of Postgres's ON CONFLICT DO UPDATE), re-processing rows that already exist updates them to the same values — no duplicates, no corruption. This is exactly the idempotency principle: safe to rerun.
 
-The only safe invariant is: the checkpoint must only advance to a watermark when data up to that watermark has been durably written to the destination. Any other ordering risks permanent data loss.
+In this design, advance only after each extracted row has either been durably merged or recorded in the quarantine. Quarantined rows still need a separate recovery path; bounded timestamp overlap also cannot guarantee capture of every source change.
 
 This also means the checkpoint file must be written atomically — using write-then-rename rather than direct file write. If the process is killed mid-write to the checkpoint file, write-then-rename ensures the old checkpoint file is untouched (the rename never happened), not a partially-written corrupt file.`,
           },
@@ -1744,7 +1763,7 @@ This also means the checkpoint file must be written atomically — using write-t
             q: 'Q3. How do you prevent a batch pipeline from harming the production source database?',
             a: `There are four concrete measures I apply.
 
-First, connect to a read replica rather than the production primary. A full table scan on a 500-million-row orders table fills PostgreSQL's buffer pool with pages from the scan, evicting the hot pages the application is actively using. This degrades application response times for 30–60 minutes after the scan. A read replica has its own buffer pool — analytical scans on the replica do not affect the primary at all.
+First, consider a read replica rather than the production primary. A large scan can put pressure on cache and I/O; impact varies with the workload. A replica has its own buffer pool, but shares upstream infrastructure and can lag or be cancelled during recovery conflicts. Monitor both systems, enforce source limits, and validate the endpoint and read-only role.
 
 Second, use a statement timeout on the extraction query. A query that is supposed to take 2 minutes but runs 45 minutes due to a database anomaly holds a connection and a lock. Adding options="-c statement_timeout=300000" to the connection string kills any query that exceeds 5 minutes, ensuring the pipeline fails fast rather than holding resources indefinitely.
 
@@ -1774,7 +1793,7 @@ The most valuable tests are unit tests on pure functions. The transformation mod
 
 For the extraction and loading modules, I use test databases. For PostgreSQL extraction tests: spin up a PostgreSQL container using pytest-docker or testcontainers, insert known test rows, and verify the extract module returns exactly the rows it should. For Snowflake loading tests: use the Snowflake trial account or mock the write_pandas call with unittest.mock.patch.
 
-The most pragmatic approach for the loading test is to test the SQL logic in isolation — run the MERGE SQL against a local SQLite or PostgreSQL test database with a small fixture. The SQL is the business logic; testing whether write_pandas successfully calls Snowflake is an integration concern that can be verified in a staging environment.
+Test the intended merge behavior with a small local fixture using the local database's supported SQL. SQLite's ON CONFLICT and PostgreSQL's SQL are not a substitute for Snowflake MERGE: verify the actual Snowflake statement, staging types, write_pandas, permissions and transaction behavior in a non-production Snowflake environment.
 
 The checkpoint module tests verify atomic write-then-rename behaviour and corrupt file handling — these use tempfile and are trivially fast with no external dependencies.
 
@@ -1813,7 +1832,7 @@ The overall philosophy: write pure functions wherever possible (transformation, 
           },
           {
             q: 'Assuming a MERGE\'s WHEN MATCHED clause is automatically idempotent',
-            a: 'A MERGE that updates on every match regardless of timestamps will happily overwrite a newer row with an older one if a delayed batch is replayed. Part 07\'s ON condition includes target.updated_at < source.updated_at specifically so an out-of-order replay can never regress data — check every MERGE you write for this same guard.',
+            a: 'A MERGE that updates on every match regardless of timestamps can overwrite a newer row with an older one. Part 07 puts target.updated_at < source.updated_at in WHEN MATCHED, not ON: putting it in ON could turn an existing older-source match into an insert. This guard depends on reliable source versions and target-key uniqueness.',
           },
           {
             q: 'Writing unit tests only for the happy path and skipping the edge cases',
@@ -2009,7 +2028,7 @@ with TemporaryDirectory() as directory:
         'Extract with server-side cursors (PostgreSQL named cursors). The full result set is never loaded into memory — rows stream in batches of BATCH_SIZE. Total client memory is O(BATCH_SIZE) regardless of how many rows changed. An overlap window handles only lateness within a measured bound; use CDC or reconciliation when the source can backdate or expose updates later than that bound.',
         'Keep row validation and transformation as pure functions, and put DLQ file I/O in a batch adapter. A DLQ write failure must stop the run before checkpoint advancement. Alert when rejected rows exceed 5% of all extracted rows, including when every row is rejected.',
         'Use the staging-table MERGE pattern for Snowflake loads. Write rows to a per-run staging table via write_pandas, reject duplicate source keys, and MERGE into the destination. Do not add an arbitrary target-side partition date to the ON condition: it can turn an existing match into a duplicate insert. Tune only after inspecting query profiles and measuring the warehouse metering history.',
-        'Write structured JSON logs from the start — not print statements. Structured logs are queryable by log aggregators (Datadog, CloudWatch, Loki). Include run_id, pipeline_name, environment, and row counts in every log line. Write a run record to a monitoring table on every run.',
+        'Structured JSON logs can be queried by log aggregators (Datadog, CloudWatch, Loki). Add run_id and relevant metrics to the formatter and verify the monitoring write and alert path; the illustrated formatter does not yet include every extra field and a failed monitoring write is logged.',
         'Set max_active_runs=1 to limit concurrent runs of that Airflow DAG; it does not coordinate separate DAGs or CLI processes. Set a hard execution_timeout and a separate freshness deadline alert. In Airflow 3, SLA callbacks were removed; Deadline Alerts are experimental in 3.4.1, so verify version and callback deployment requirements.',
         'The Airflow DAG is a thin wrapper — all pipeline logic lives in the pipeline package. The DAG calls one function and pushes XCom metrics. This means the pipeline can be tested, run, and debugged independently of Airflow — python -m pipeline.main --date 2026-08-20.',
         'The three common first-week issues: (1) unexpected rejections from unknown statuses — inspect the DLQ and decide whether the source filter or accepted domain should change; (2) slow recovery after outages — monitor consecutive failures and size backfill deadlines separately; (3) higher warehouse cost — compare query profiles with warehouse compute metering, then optimize without changing MERGE match semantics.',
