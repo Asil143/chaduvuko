@@ -975,10 +975,46 @@ reading time is an unmeasured estimate.
 
 `npm run validate:de` passed after an initial unrelated Python example timed
 out; `npm run lint` passed with three existing unrelated warnings. `npm run
-build` passed. Production deployment and live verification are pending.
+build` passed. Commit `75a7796` was deployed successfully by Vercel; the
+official lesson page displayed the missing-quality-result check and the
+clarified illustrative backfill policy review.
+
+## Lesson 32: Data Lake Architecture
+
+Source: [`data-lake-architecture.tsx`](../../content/data-engineering/data-lake-architecture.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Data lake architecture | Substantive | Parts 01–03 compare lake design choices with warehouses; Part 09 illustrates a fictional deployment. |
+| Zone contracts | Substantive | Part 04 defines example landing, Bronze, Silver and Gold contracts and explains that names do not enforce them. |
+| Object storage | Substantive | Part 05 covers S3 keys, consistency, requests, multipart upload, lifecycle and provider differences. |
+| Data governance | Substantive | Parts 04 and 07 address ownership, lineage, quality, classification and effective access. |
+| Lakehouse formats | Substantive | Part 08 compares Delta, Iceberg and Hudi metadata, snapshots, maintenance and compatibility. |
+| Lifecycle and cost | Substantive | Parts 05–06 and the fictional design consider storage classes, retention, recovery and full workload costs. |
+
+Review corrected the description of Avro versus columnar formats, invalid
+Snowflake grant examples and misleading Azure ACL examples, overbroad access
+and schema-on-read claims, and the fictional CDC-to-Kafka flow. The manifest
+workshop now calls out immutable/versioned files and the need to coordinate or
+conditionally update a publication pointer. The Delta example's timestamp and
+encoded statistics were corrected; the displayed illustrative actions were
+parsed locally as JSON, but not executed by a Delta engine. Official
+[Snowflake grants](https://docs.snowflake.com/en/sql-reference/sql/grant-privilege)
+and [Azure access evaluation](https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-access-control-model)
+were checked, and the thirteen existing provider-reference URLs returned HTTP
+200. Link availability does not validate every claim. No cloud, Snowflake,
+Spark or table-format integration was run. The 55-minute reading time is an
+unmeasured estimate. The workshop checks passed (56 workshops and 46 executable
+examples), but the standard `npm run validate:de` syntax subprocess stalled
+twice and was stopped. An equivalent asynchronous check parsed the same 269
+Python snippets successfully. `npm run lint` passed with three existing
+unrelated warnings; `npx next build` and the catalog, SEO, lesson-date and
+quick-results postbuild checks passed separately. The first SEO check ran
+while the build was replacing `.next` and failed; it passed after the build.
+Production deployment and live verification are pending.
 
 ## Next
 
-Review lesson 32 and continue sequentially. After these reviews, 25 lessons and 180
+Review lesson 33 and continue sequentially. After these reviews, 24 lessons and 174
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

@@ -340,7 +340,8 @@ or proof that one architecture is always cheaper.`}</CodeBox>
           Compute: managed or self-managed Spark and SQL services
             - Compute can scale independently, but idle, startup, and data-read costs
               depend on the chosen service and workload
-  Format:  Parquet, Avro, ORC (columnar, compressed, splittable)
+  Format:  Parquet and ORC are columnar; Avro uses row-oriented records.
+           Compression and split behavior depend on the format and codec.
           Plain object storage does not provide a multi-object table transaction.
           Catalogs, file formats, permissions, and pipeline checks can still enforce
           schemas or governance; those properties are not absent by definition.`}</CodeBox>
@@ -474,12 +475,12 @@ s3://freshcart-data-lake/
         └── date=2026-03-17/`}</CodeBox>
 
         <Para>
-          The prefixes above are not just naming convention — each one is a
-          contract. A pipeline reading from <code>bronze/</code> can assume the
-          data has already been format-converted and partitioned; a pipeline
-          reading from <code>landing/</code> must assume nothing has been
-          validated at all. The rules below define exactly what that contract
-          guarantees at each zone.
+          In this example, the prefixes communicate intended contracts; a path
+          name alone does not enforce them. Before relying on Bronze conversion
+          or partitioning, verify the dataset's published contract and checks.
+          Landing may still have intake validation, classification and controls
+          even where the captured payload is preserved as received. The rules
+          below describe this example's intended zone contracts.
         </Para>
 
         <SubSubTitle>Landing and Bronze — what belongs there, and the rules that keep them trustworthy</SubSubTitle>
@@ -530,7 +531,7 @@ ZONE 4 — GOLD (Business-Ready Aggregates)
 # Landing zone: write by ingestion pipelines only, read by bronze conversion
 # Bronze zone: write by format conversion, read by silver pipelines and data scientists
 # Silver zone: write by transformation pipelines, read by analysts and BI tools
-# Gold zone:   write by aggregation pipelines, read by everyone
+# Gold zone:   write by aggregation pipelines, read by approved consumers
 
 # AWS IAM role structure:
 # role/pipeline-ingestion: s3:PutObject on landing/*
@@ -550,24 +551,28 @@ ZONE 4 — GOLD (Business-Ready Aggregates)
 # policy details; test the effective permissions in the deployed account.`}</CodeBox>
 
         <SubSubTitle>The same principle on Azure and in the warehouse layer</SubSubTitle>
-        <CodeBox label="Cross-platform access control — ADLS and Snowflake">{`# Azure ADLS Gen2 equivalent:
-# Use POSIX-style ACLs on container directories:
-# landing/: execute for pipeline-bronze service principal only
-# bronze/:  read for data-scientists, execute for pipeline-silver
-# silver/:  read for analysts, BI service principals
-# gold/:    read for all authenticated users in the tenant
-
-# Snowflake (for Silver and Gold served via warehouse):
-# GRANT SELECT ON SCHEMA silver TO ROLE analyst;
-# GRANT SELECT ON SCHEMA gold   TO ROLE analyst;
-# REVOKE SELECT ON SCHEMA silver.customers_raw FROM ROLE analyst;
-# (raw PII tables blocked even within Silver)`}</CodeBox>
+        <CodeBox label="Cross-platform access control — ADLS and Snowflake">{`# Azure ADLS Gen2, for identities authorized through Entra ID:
+# Restrict role assignments and their conditions to the required scope.
+# Use ACLs for finer-grained directory and file access where appropriate:
+# traversal needs execute on ancestors; directory listing needs read + execute;
+# reading a file needs read on the file. Verify inherited/default ACLs.
+# An ACL cannot revoke access already granted by an applicable RBAC assignment.
+# Shared Key and account/service SAS use different authorization paths: their
+# requests do not enforce Entra RBAC or ACLs. Restrict those credentials too.
+#
+# Snowflake example: grant only the approved table, not all schema tables.
+# GRANT USAGE ON DATABASE analytics TO ROLE analyst;
+# GRANT USAGE ON SCHEMA analytics.silver TO ROLE analyst;
+# GRANT SELECT ON TABLE analytics.silver.orders TO ROLE analyst;
+# Grant warehouse usage separately when required. Do not grant the raw table;
+# review inherited roles, ownership and other effective grants as well.
+# Test with representative identities and sensitive and non-sensitive objects.`}</CodeBox>
 
         <TryThis>
           Sketch the four zones for a dataset you work with, even loosely. For each
           zone, write down who should be able to read it and who should be able to
-          write to it. If you find analysts with any access to a landing or raw
-          bronze path, that's the exact gap this Part warns against.
+          write to it. Investigate every raw-data grant against its approved
+          purpose and classification; job title alone does not establish access.
         </TryThis>
       </section>
 
@@ -963,10 +968,11 @@ OBJECT STORAGE PERFORMANCE IS A MEASUREMENT, NOT A FIXED RATIO:
       ├── part-00001.parquet           ← written in commit 41
       └── part-00002.parquet           ← written in commit 42
 
-TRANSACTION LOG ENTRY (00000000000000000042.json):
+ILLUSTRATIVE ACTIONS from commit 42 (formatted for teaching, not a literal
+JSON-lines log file; the real log encodes each action on a separate line):
   {
     "commitInfo": {
-      "timestamp": 1710706472847,
+      "timestamp": 1773759272000,
       "operation": "MERGE",
       "operationParameters": {"predicate": "target.order_id = source.order_id"}
     }
@@ -976,14 +982,13 @@ TRANSACTION LOG ENTRY (00000000000000000042.json):
       "path": "date=2026-03-17/part-00002.parquet",
       "partitionValues": {"date": "2026-03-17"},
       "size": 52428800,
-      "stats": {"numRecords": 50000, "minValues": {"order_id": 9200000},
-                "maxValues": {"order_id": 9250000}}
+      "stats": "{\\"numRecords\\":50000,\\"minValues\\":{\\"order_id\\":9200000},\\"maxValues\\":{\\"order_id\\":9250000}}"
     }
   }
   {
     "remove": {
       "path": "date=2026-03-17/part-00001.parquet",
-      "deletionTimestamp": 1710706472000
+      "deletionTimestamp": 1773759272000
     }
   }`}</CodeBox>
 
@@ -1192,8 +1197,8 @@ DECISION 8: Governance baseline (phase 1)
   Access audit: CloudTrail → Athena table → weekly access report
 
 RESULTING ARCHITECTURE:
-  Sources → Kafka → Debezium → Kafka topics
-          → Lambda (API polling) → s3://freshcart-data-lake-prod/landing/
+  PostgreSQL → Debezium → Kafka topics → configured sink → landing/
+  Vendor APIs → Lambda polling → s3://freshcart-data-lake-prod/landing/
 
   landing/ → Spark (Databricks) → s3://freshcart-data-lake-prod/bronze/
            (format conversion, minimal typing, Hive partitioning)
@@ -1232,9 +1237,9 @@ In practice, a platform may use a lake, a warehouse, a lakehouse, or several tog
           },
           {
             q: 'Q2. What is schema-on-read and what are its advantages and risks?',
-            a: `Schema-on-read means the structure of data — column names, data types, nullable constraints — is applied when the data is queried, not when it is stored. The data is written to storage in its native format (a JSON file, a CSV file, a Parquet file with its own embedded schema) and the query engine imposes the expected schema at query time.
+            a: `Schema-on-read means a consumer applies an interpretation — such as column names and data types — when the data is queried. Files may also contain schema metadata, and intake or publication checks can apply earlier. A query engine's interpretation does not necessarily enforce every nullable or business constraint.
 
-The advantages are three. First, write speed: data lands in the lake immediately without waiting for schema definition, table creation, or ETL transformation. A new event type from the application can be in the landing zone within minutes of being shipped, not days after a schema change workflow. Second, flexibility: raw data is preserved exactly as it arrived. If the source schema changes, the raw data still exists and can be reprocessed with the new understanding. In a warehouse, schema changes require careful ALTER TABLE operations and may make old data incompatible. Third, multiple interpretations: the same raw data can be queried with different schemas by different consumers — one team flattens nested JSON one way, another team flattens it differently.
+Potential advantages are three. First, a landing process may capture an approved source payload before all downstream models are ready; actual delivery time still depends on source access, validation and operations. Second, flexibility: when the contract permits preserving the original payload, it may be reprocessed with a new understanding while the required source and history remain available. Warehouse schema changes also vary by product and change. Third, multiple interpretations: the same raw data can be queried with different schemas by different consumers — one team flattens nested JSON one way, another team flattens it differently.
 
 The risks are also three. First, quality degradation: without schema enforcement at write time, bad data enters the lake silently. A field that should be a decimal arrives as a string and passes through to the Bronze zone without error. Second, discoverability failure: schema-on-read requires someone to know what schema to apply. Undocumented data in a lake is effectively unusable. Third, query-time errors: type mismatches that would have been caught at write time surface at query time, often in the middle of analyst work.
 
@@ -1305,7 +1310,7 @@ There is no generally future-proof format choice. Run a compatibility and recove
           },
           {
             q: 'Giving analysts read access to the bronze or landing zone because "they need the raw data sometimes"',
-            a: 'Part 04\'s access control section and Part 07\'s governance pillars both flag this as the most common PII exposure path — landing and bronze retain data exactly as received, including unmasked emails and phone numbers. If analysts need raw-ish data, that need belongs in Silver after PII masking, not a landing/bronze grant.',
+            a: 'Landing and Bronze may contain personal or confidential data, depending on their actual contracts. Review classification and the approved purpose, grant only the needed datasets and fields, and test effective permissions. Masking alone does not guarantee anonymity; a justified raw-data grant requires appropriate controls regardless of the user’s job title.',
           },
           {
             q: 'Treating Delta Lake\'s ACID guarantees as eliminating the need to think about concurrent writers',
@@ -1403,17 +1408,20 @@ There is no generally future-proof format choice. Run a compatibility and recove
 3. Validate schema, row counts, business keys and expected source coverage.
 4. Write manifest-R17.json naming exact object versions, validated counts and
    checksums produced with a documented algorithm (do not assume ETag is MD5).
-5. Publish the validated manifest or commit a transactional table snapshot.
+5. Publish the validated manifest through a single-writer or supported
+   conditional/version-checked pointer update; alternatively commit a table
+   snapshot using a compatible transactional table protocol.
 6. Readers resolve the published version; they do not guess from file listings.
 7. Retire older versions according to the approved retention/recovery policy.`}</WorkshopCode>
         <p>S3 provides strong consistency for its documented object operations. That does not turn a sequence of writes to several objects into one database transaction. Likewise, renaming a prefix may be implemented as copy/delete rather than a filesystem atomic rename. Use the storage and table protocol you actually deploy.</p>
+        <p>Make the manifest and referenced files immutable or version-addressable for the retention period, and validate their availability before publishing. Coordinate competing publishers: an unconditional pointer overwrite can allow an older or incomplete run to replace a newer one. A conditional update must detect a changed pointer, then re-read and apply the product's ordering and replay policy rather than blindly overwriting it.</p>
         <h3>Practice: recover two different failures</h3>
         <p>The writer crashes after two files, before the manifest. On a different run it crashes after publishing the manifest but before sending a notification. Explain what readers see and how recovery works.</p>
         <WorkshopAnswer>
           <p>Before publication, readers continue using the previous complete version; unreferenced staged files can be investigated and cleaned later. After publication, the dataset is committed even if notification failed. Retry the notification with the same version ID, and let consumers deduplicate it. Do not create another business dataset solely because the acknowledgement was lost.</p>
           <p>Assessment: define the owner, classification, allowed readers, retention, deletion propagation and restore test for every zone. A folder name is not an access-control policy.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel">S3 consistency model</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html">S3 performance guidance</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html">S3 multipart limits</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html">S3 object integrity checks</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html">S3 storage classes</a>, <a href="https://aws.amazon.com/s3/pricing/">S3 pricing</a>, <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-namespace">Azure hierarchical namespace</a>, <a href="https://cloud.google.com/storage/docs/consistency">Cloud Storage consistency</a>, <a href="https://docs.delta.io/concurrency-control/">Delta concurrency</a>, <a href="https://docs.delta.io/delta-utility/">Delta retention and VACUUM</a>, <a href="https://docs.delta.io/versioning/">Delta compatibility</a>, <a href="https://iceberg.apache.org/docs/latest/evolution/">Iceberg evolution</a>, and <a href="https://hudi.apache.org/docs/table_types/">Hudi table types</a>. Provider and project documentation may change; verify the selected versions and deployment.</p>
+        <p>References: <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html#ConsistencyModel">S3 consistency model</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html">S3 performance guidance</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html">S3 multipart limits</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html">S3 object integrity checks</a>, <a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/storage-class-intro.html">S3 storage classes</a>, <a href="https://aws.amazon.com/s3/pricing/">S3 pricing</a>, <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-namespace">Azure hierarchical namespace</a>, <a href="https://learn.microsoft.com/en-us/azure/storage/blobs/data-lake-storage-access-control-model">Azure access evaluation</a>, <a href="https://docs.snowflake.com/en/sql-reference/sql/grant-privilege">Snowflake grants</a>, <a href="https://avro.apache.org/docs/1.12.0/specification/">Avro specification</a>, <a href="https://cloud.google.com/storage/docs/consistency">Cloud Storage consistency</a>, <a href="https://docs.delta.io/concurrency-control/">Delta concurrency</a>, <a href="https://docs.delta.io/delta-utility/">Delta retention and VACUUM</a>, <a href="https://docs.delta.io/versioning/">Delta compatibility</a>, <a href="https://iceberg.apache.org/docs/latest/evolution/">Iceberg evolution</a>, and <a href="https://hudi.apache.org/docs/table_types/">Hudi table types</a>. Provider and project documentation may change; verify the selected versions and deployment.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
