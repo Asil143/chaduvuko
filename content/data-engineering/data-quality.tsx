@@ -97,7 +97,6 @@ export default function DataQualityModule() {
           quality program combines prevention, detection, communication, and
           recovery; monitoring alone cannot establish that data is correct.
         </Para>
-
         <Para>
           A practical approach places checks where they can make a useful
           decision: preserve received evidence, validate schema and row
@@ -426,10 +425,15 @@ FROM stats;`}</CodeBox>
 
         <SubSubTitle>Z-score anomaly on a numeric metric</SubSubTitle>
 
-        <CodeBox label="detect_metric_anomaly() — flagging values far from the historical mean">{`import statistics
+        <CodeBox label="detect_metric_anomaly() — flagging values far from the historical mean">{`import math
+import statistics
 
 def detect_metric_anomaly(metric_name: str, today_value: float,
                            historical_values: list[float], z_threshold: float = 3.0) -> dict:
+    if not math.isfinite(today_value) or not math.isfinite(z_threshold) or z_threshold <= 0:
+        raise ValueError('Metric and positive threshold must be finite')
+    if any(not math.isfinite(value) for value in historical_values):
+        raise ValueError('Historical metric values must be finite')
     if len(historical_values) < 7:
         return {'status': 'insufficient_history', 'z_score': None}
     mean, stdev = statistics.mean(historical_values), statistics.stdev(historical_values)
@@ -776,16 +780,22 @@ def validate_against_contract(df, contract_path: str) -> list[ContractViolation]
         ):
             breaking.append(f"Field '{name}' maximum decreased; existing values may be invalid")
 
-        old_allowed = set(old_spec.get('allowed_values', []))
-        new_allowed = set(new_spec.get('allowed_values', []))
-        removed = sorted(old_allowed - new_allowed)
-        added = sorted(new_allowed - old_allowed)
-        if removed:
-            breaking.append(f"Field '{name}': allowed values {removed} removed")
-        if added and consumer_enum_policy == 'strict':
-            breaking.append(
-                f"Field '{name}': new values {added} may break strict consumers"
-            )
+        old_values = old_spec.get('allowed_values')
+        new_values = new_spec.get('allowed_values')
+        if old_values is None and new_values is not None:
+            breaking.append(f"Field '{name}': new allowed-values restriction")
+        elif old_values is not None and new_values is None:
+            if consumer_enum_policy == 'strict':
+                breaking.append(f"Field '{name}': values no longer restricted")
+        elif old_values is not None and new_values is not None:
+            removed = sorted(set(old_values) - set(new_values))
+            added = sorted(set(new_values) - set(old_values))
+            if removed:
+                breaking.append(f"Field '{name}': allowed values {removed} removed")
+            if added and consumer_enum_policy == 'strict':
+                breaking.append(
+                    f"Field '{name}': new values {added} may break strict consumers"
+                )
 
     return breaking`}</CodeBox>
         <Para>
@@ -794,6 +804,11 @@ def validate_against_contract(df, contract_path: str) -> list[ContractViolation]
           addition may be compatible for extensible consumers, but is not
           universally safe: inspect downstream switches, tests, and published
           contracts before classifying it as additive.
+        </Para>
+        <Para>
+          Removing an enum restriction permits previously unsupported values;
+          adding one can reject existing data. The detector flags those changes
+          separately. Check real consumers and historical records before release.
         </Para>
 
         <Output>{`$ python validate_contract_backwards_compatible.py --old v2.2.0.yml --new v2.3.0.yml
@@ -940,7 +955,24 @@ quality_report = PythonOperator(task_id='quality_report', python_callable=post_p
                                  trigger_rule='all_done')   # runs whether upstream passed or failed
 
 (extract_orders >> bronze_quality >> dbt_staging >> dbt_silver
- >> silver_quality_gate >> dbt_gold >> quality_report)`}</CodeBox>
+ >> silver_quality_gate >> dbt_gold >> quality_report)
+
+def fail_dag():
+    raise RuntimeError('A required pipeline task failed')
+
+failure_watcher = PythonOperator(
+    task_id='failure_watcher', python_callable=fail_dag, trigger_rule='one_failed'
+)
+[extract_orders, bronze_quality, dbt_staging, dbt_silver,
+ silver_quality_gate, dbt_gold] >> failure_watcher`}</CodeBox>
+        <Para>
+          A successful <code>all_done</code> report must not be the only leaf:
+          otherwise it can make the DAG run appear successful despite an upstream
+          failure. The separate failing leaf preserves failure status for failed
+          required tasks. Define and test how manually skipped tasks, missing
+          checks, and reporting failures affect the run in the deployed Airflow
+          version; this illustration does not implement those policies.
+        </Para>
 
         <Output>{`Graph view — freshcart_morning_pipeline
 extract_orders → bronze_quality → dbt_staging → dbt_silver → silver_quality_gate
@@ -985,7 +1017,8 @@ Slack: "Pipeline quality: 97.1% checks passed. 3 failures."`}</Output>
 -- Partial/stale publication requires a named scope and consumer notification.`}</CodeBox>
 
         <SubSubTitle>Decision function — conservative, deterministic and auditable</SubSubTitle>
-        <CodeBox label="Python — derive one decision from check outcomes">{`from dataclasses import dataclass
+        <CodeBox label="Python — derive one decision from check outcomes">{`from __future__ import annotations
+from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CheckOutcome:
@@ -993,13 +1026,23 @@ class CheckOutcome:
     severity: str
     status: str
 
-def publication_decision(outcomes: list[CheckOutcome],
+def publication_decision(outcomes: list[CheckOutcome], required_checks: set[str],
                          approved_exception: str | None = None) -> str:
+    if not required_checks:
+        raise ValueError('At least one required check must be specified')
+    names = [o.name for o in outcomes]
+    if len(names) != len(set(names)) or not required_checks.issubset(names):
+        raise ValueError('Missing or duplicate check outcomes')
+    if any(o.severity not in {'error', 'warn', 'info'}
+           or o.status not in {'pass', 'fail', 'warn', 'runtime_error'}
+           or (o.severity == 'error' and o.status == 'warn')
+           for o in outcomes):
+        raise ValueError('Unknown or inconsistent check outcome')
     runtime_errors = [o for o in outcomes if o.status == 'runtime_error']
     critical = [o for o in outcomes
                 if o.status == 'fail' and o.severity == 'error']
     warnings = [o for o in outcomes
-                if o.status in {'fail', 'warn'} and o.severity == 'warn']
+                if o.status in {'fail', 'warn'} and o.severity in {'warn', 'info'}]
     if runtime_errors:
         return 'held'
     if critical and approved_exception:
@@ -1014,11 +1057,14 @@ checks = [
     CheckOutcome('source_freshness', 'error', 'fail'),
     CheckOutcome('silver_unique_key', 'warn', 'warn'),
 ]
-print(publication_decision(checks, approved_exception=None))
-print(publication_decision(checks, approved_exception='PRIV-2026-044'))`}</CodeBox>
+required = {'source_freshness', 'silver_unique_key'}
+print(publication_decision(checks, required, approved_exception=None))
+print(publication_decision(checks, required, approved_exception='PRIV-2026-044'))`}</CodeBox>
 
         <Para>
-          The function is illustrative. In a real pipeline, runtime errors and
+          The function requires a named set of expected checks and rejects missing,
+          duplicate, or unknown outcomes instead of treating them as a pass. It is
+          illustrative. In a real pipeline, runtime errors and
           source-freshness failures may carry different publication semantics,
           an exception may cover only a named interval, and partial publication
           requires consumer-visible scope. The decision must not be inferred from
@@ -1303,7 +1349,7 @@ The practical setup depends on the product: select dbt tests for documented inva
 
 The first step is to quantify the impact. How wrong is the metric, for how many days, and what decisions may have been made on wrong data? This determines urgency and whether stakeholders need to be notified immediately. Query the monitoring table to see when the quality checks for the affected Gold model last passed versus failed.
 
-The second step is layer isolation. Query the Gold table and the Silver table with the same filter for the affected period. If Gold matches Silver: the Gold transformation logic is correct and the problem is in Silver or earlier. If Gold differs from Silver: there is a Gold transformation bug. This immediately halves the search space.
+The second step is layer isolation. Reconcile Gold and Silver using the intended grain, filters, currency and period. A match narrows the investigation but does not prove that the shared logic or business definition is correct. A difference may be an expected transformation, late data, a filter mismatch, or a defect; investigate the lineage and contract before assigning a cause.
 
 The third step is tracing through the layers. If Silver has the problem: reconcile Bronze and Silver by the same source window and business key. A count difference can mean expected filtering, late data, duplicates, or rejected records; compare source manifests, transformation predicates, quarantine reason codes, and run metadata before deciding which. Matching row counts do not prove matching contents.
 
@@ -1366,7 +1412,7 @@ The fifth step is fixing and reprocessing. Fix the root cause in code, then repr
           {
             error: `dbt test passes for months then suddenly fails on unique(order_id) with 47,293 duplicate rows — no code changed`,
             cause: 'The source system had a silent bug that caused order_id to be reassigned when orders were cancelled and re-placed. The same order_id was used for two different orders. The dbt unique test only runs after data is loaded — the duplicates were in Silver before anyone noticed. The test caught them, but after 47,293 duplicate rows already existed.',
-            fix: 'Immediate: deduplicate Silver using ROW_NUMBER keeping the latest version per order_id. Long term: add an idempotency check in the Bronze pipeline that detects when the same primary key appears with different created_at timestamps (indicating key reuse). Add a uniqueness test to Bronze staging as well as Silver — catching key reuse at the earliest possible layer. File a bug report with the source team: primary key reuse is a source system bug that violates the data contract.',
+            fix: 'Preserve the original rows and hold or quarantine the affected keys. Reconcile with the source team to distinguish legitimate versions, duplicate delivery, and two distinct orders sharing an identifier; blindly keeping the latest row can discard a real order. After agreeing on a stable identity and repair policy, rebuild and reconcile the affected interval. Monitor for conflicting identity evidence and test uniqueness at the documented grain. Report confirmed key reuse to the source owner.',
           },
           {
             error: `dbt source freshness check reports 13 hours old — but the Bronze load completed 2 hours ago`,
@@ -1490,6 +1536,9 @@ print(f"publish={publish}")`}</WorkshopCode>
           <li>
             Runtime details: Python <a href="https://docs.python.org/3/library/statistics.html#statistics.stdev">sample standard deviation</a> and PostgreSQL{' '}
             <a href="https://www.postgresql.org/docs/current/functions-srf.html">set-returning functions</a>.
+          </li>
+          <li>
+            Airflow: <a href="https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html">DAG run status and leaf tasks</a>.
           </li>
         </ul>
       </section>

@@ -1036,10 +1036,10 @@ WHERE order_status IS NULL
    OR order_status NOT IN ('Delivered', 'Processing', 'Cancelled', 'Returned');`,
     },
     check: {
-      question: 'Which dbt test checks that every orders.customer_id exists in customers?',
+      question: 'Which dbt test checks that non-null orders.customer_id values exist in customers?',
       options: ['unique', 'not_null', 'accepted_values', 'relationships'],
       answer: 3,
-      explanation: 'relationships verifies referential integrity between a column and another model\'s key.',
+      explanation: 'relationships checks non-null values against another model\'s key. Add not_null separately if customer_id is required.',
     },
   },
 

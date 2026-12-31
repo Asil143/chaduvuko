@@ -1236,10 +1236,48 @@ No PostgreSQL, dbt, AutomateDV or warehouse integration was run; the 60-minute
 reading time is unmeasured. `npm run validate:de`, `npm run lint`, and
 `npm run build` passed; lint retained three unrelated warnings. The local
 production preview showed the added checks, PIT date and staging caveat.
-Production deployment and live verification are pending.
+Commit `6c7c4dc` was deployed successfully by Vercel; the official page showed
+the revised AutomateDV same-stage caveat.
+
+## Lesson 40: Data Quality
+
+Source: [`data-quality.tsx`](../../content/data-engineering/data-quality.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Six quality dimensions | Substantive | Part 01 defines each dimension and actionable examples; interview prep contrasts accuracy and validity. |
+| Grain-aware uniqueness | Substantive | Parts 01–02, the quick answer and workshop tie keys and duplicate checks to the declared grain. |
+| dbt generic and custom tests | Substantive | Part 02 demonstrates generic, package, singular and custom tests, including NULL and selection limitations. |
+| Source freshness | Substantive | Parts 02–03 and the error library distinguish freshness configuration, timestamps, cadence and publication policy. |
+| Anomaly baselines and seasonality | Substantive | Part 03 illustrates calendar windows, weekday history, missing data and a z-score, with baseline limitations. |
+| GX Core and Soda checks | Substantive | Part 04 shows version-scoped validation and explicit failure handling; neither platform was run. |
+| Data contracts and enum policy | Substantive | Part 05 models field checks, compatibility and strict versus extensible consumers; the validator implements only its listed checks. |
+| Independent reconciliation | Substantive | Part 08 compares source and Gold keys and amounts; the workshop compares a separate cohort manifest. |
+| Publication decision ledger | Substantive | Part 08 records decision evidence and demonstrates a conservative decision function, not a production approval service. |
+| Monitoring, gates and recovery | Substantive | Parts 06–08 cover results, orchestration, held or partial decisions, incident evidence and repair; the workshop exercises publication policy. |
+
+Review fixed the anomaly example's handling of non-finite inputs, the compatibility
+detector's treatment of adding or removing an enum restriction, and the decision
+function's missing, duplicate and invalid check outcomes. The Airflow example
+now retains a failing leaf so an `all_done` reporting task does not mask upstream
+failure. The incident guidance no longer treats a layer comparison as proof of
+root cause or blindly discards rows when source keys are reused. The quick
+answer now distinguishes dbt `relationships` from `not_null`. The workshop,
+references and advertised topics were reviewed.
+
+The [Airflow DAG-run documentation](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html)
+describes the `all_done` leaf-task caveat, and Python's
+[finite-number documentation](https://docs.python.org/3/library/math.html#math.isfinite)
+was checked. `python3 scripts/test-de-data-quality.py` exercises the extracted
+lesson functions with deterministic local edge cases; it does not exercise dbt,
+Airflow, GX, Soda, PostgreSQL, or any cloud integration. The 75-minute estimate
+is unmeasured. `npm run validate:de`, `npm run lint`, and `npm run build`
+passed; lint retained three unrelated warnings. The local production preview
+showed the revised failure, enum, recovery and quick-answer text. Production
+deployment and live verification are pending.
 
 ## Next
 
-Review lesson 40 and continue sequentially. After these reviews, 17 lessons and 121
+Review lesson 41 and continue sequentially. After these reviews, 16 lessons and 111
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
