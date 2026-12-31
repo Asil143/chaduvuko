@@ -1040,11 +1040,39 @@ ingestion. The nine existing official reference URLs returned HTTP 200; dbt's
 incremental-model and snapshot documentation was checked. No Spark, dbt,
 Delta, cloud or streaming integration was run. The 65-minute reading time is
 unmeasured. `npm run validate:de`, `npm run lint`, and `npm run build` passed;
-lint had the same three existing unrelated warnings. Deployment and live
-verification are pending.
+lint had the same three existing unrelated warnings. Commit `051e0c5` was
+deployed successfully by Vercel; the official page displayed the checkpoint
+warning and batch-recovery illustration.
+
+## Lesson 34: Data Warehouse Concepts
+
+Source: [`warehouse-concepts.tsx`](../../content/data-engineering/warehouse-concepts.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Columnar projection and measured I/O | Substantive | Part 02 estimates logical payload and distinguishes it from measured reads and runtime. |
+| Compression and Parquet encodings | Substantive | Part 02 compares run-length, dictionary, delta and bit-packing examples and their limits. |
+| Snowflake micro-partitions | Substantive | Part 03 explains metadata ranges, pruning and actual profile measurements. |
+| Persisted results vs warehouse cache | Substantive | Part 04 and the workshop distinguish result reuse, warehouse cache and optimizer metadata. |
+| Clustering trade-offs | Substantive | Part 03 compares observed pruning gains against maintenance and storage cost. |
+| Warehouse credits and scaling | Substantive | Part 05 covers Gen1 credit rates, scaling, suspension and separately measured billing. |
+| BigQuery pricing models | Substantive | Part 06 and the error library distinguish on-demand bytes from capacity pricing. |
+| Redshift AUTO distribution | Substantive | Part 06 compares AUTO and explicit distribution with plan and skew evidence. |
+| Query plans and workload diagnostics | Substantive | Part 07 and the workshop separate scan, join, queue and spill evidence. |
+
+Review fixed SQL comment syntax and placeholder columns in the warehouse and
+Redshift examples, clarified that isolation and co-location are workload
+hypotheses, and added account/charge warnings for warehouse creation. The
+quick example now identifies its USD-only practice fixture and avoids calling
+unqualified order value revenue. Official Snowflake warehouse-creation and
+AWS distribution documentation was checked; all 19 existing reference URLs
+returned HTTP 200. No Snowflake, Redshift or BigQuery integration was run, and
+the 60-minute reading time is unmeasured. `npm run validate:de`, `npm run lint`
+and `npm run build` passed; lint had the same three existing unrelated warnings.
+Deployment and live verification are pending.
 
 ## Next
 
-Review lesson 34 and continue sequentially. After these reviews, 23 lessons and 165
+Review lesson 35 and continue sequentially. After these reviews, 22 lessons and 156
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

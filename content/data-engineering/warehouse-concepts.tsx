@@ -804,14 +804,12 @@ WAREHOUSE SIZING DECISION PROCESS:
         <SubTitle>Warehouse isolation — separating workloads</SubTitle>
 
         <SubSubTitle>One warehouse for everything vs dedicated warehouses per workload</SubSubTitle>
-        <CodeBox label="Anti-pattern vs correct pattern — dedicated warehouses">{`# ANTI-PATTERN: one warehouse for everything
-# All users, all pipelines, all dashboards share one COMPUTE_WH
-# dbt job runs 30-minute transformation → blocks analyst queries for 30 min
-# Analyst runs expensive ad-hoc query → slows down dashboard for 5 min
-# Result: unpredictable performance, no cost attribution, no isolation
-
-# CORRECT PATTERN: dedicated warehouses per workload type,
-# each with independent sizing, auto-suspend, and scaling policy
+        <CodeBox label="One possible workload-isolation design — test the cost and account support">{`-- Shared warehouses can create contention when workload demand exceeds capacity.
+-- Dedicated warehouses can isolate workload compute and improve attribution,
+-- but may increase running and idle usage. Measure rather than assume either
+-- shared or separate warehouses are always better.
+-- Examples require privileges and incur charges; test in an approved account.
+-- Multi-cluster availability depends on the Snowflake edition and configuration.
 
 CREATE WAREHOUSE dbt_pipeline_wh
     WAREHOUSE_SIZE = 'MEDIUM'
@@ -900,25 +898,24 @@ chargeback with the applicable metering/billing view and contract.`}</Output>
         <SubTitle>Redshift distribution and sort design — guided by workload evidence</SubTitle>
 
         <SubSubTitle>Matching distribution keys so joins don't move data across the network</SubSubTitle>
-        <CodeBox label="Distribution styles and a join-key hypothesis">{`# DISTRIBUTION STYLES:
-# AUTO: Redshift's default when no distribution style is specified; the
-#       service can choose and change a style based on table characteristics.
-# EVEN: distributes rows across slices without using a key value.
-# KEY:  distributes rows using a column's values; matching values can be
-#       co-located when the participating tables have compatible design.
-# ALL:  copies a table to each node, increasing storage and write/load work.
+        <CodeBox label="Distribution styles and a join-key hypothesis">{`-- DISTRIBUTION STYLES:
+-- AUTO: Redshift's default when no distribution style is specified; the
+--       service can choose and change a style based on table characteristics.
+-- EVEN: distributes rows across slices without using a key value.
+-- KEY:  distributes rows using a column's values; matching values can be
+--       co-located when the participating tables have compatible design.
+-- ALL:  copies a table to each node, increasing storage and write/load work.
 
-# Choosing KEY is a workload hypothesis, not a rule that every joined pair
-# must share a key. Evaluate join frequency, table sizes, distribution skew,
-# filters, and the redistribution shown by representative query plans.
+-- Choosing KEY is a workload hypothesis, not a rule that every joined pair
+-- must share a key. Evaluate join frequency, table sizes, distribution skew,
+-- filters, and the redistribution shown by representative query plans.
 
 -- Illustrative design for tables frequently joined on order_id:
 CREATE TABLE silver.orders (
     order_id    BIGINT      NOT NULL,
     customer_id BIGINT,
     order_date  DATE,
-    amount      DECIMAL(10,2),
-    ...
+    amount      DECIMAL(10,2)
 ) DISTKEY(order_id) SORTKEY(order_date);
 -- Consider order_id only if the join workload and value distribution support it.
 -- A sort key can help supported range/filter workloads; verify the plan and scan.
@@ -926,39 +923,38 @@ CREATE TABLE silver.orders (
 CREATE TABLE silver.order_items (
     order_id    BIGINT,
     product_id  BIGINT,
-    quantity    INTEGER,
-    ...
-) DISTKEY(order_id);  -- same DISTKEY as orders → join without data movement
+    quantity    INTEGER
+) DISTKEY(order_id);  -- compatible keys can avoid redistribution for this join
 
-# If distribution is not compatible for a join, the plan can show data
-# redistribution or broadcast. The cost depends on input sizes, network work,
-# skew, and other operators; no fixed slowdown multiplier applies.`}</CodeBox>
+-- If distribution is not compatible for a join, the plan can show data
+-- redistribution or broadcast. The cost depends on input sizes, network work,
+-- skew, and other operators; no fixed slowdown multiplier applies.`}</CodeBox>
 
         <SubSubTitle>Reading distribution, choosing sort design, and understanding maintenance</SubSubTitle>
-        <CodeBox label="Plan signals, sort design, and automated maintenance">{`# DISTRIBUTION SIGNALS IN REDSHIFT EXPLAIN:
-# DS_DIST_NONE: the join does not require redistribution of those inputs.
-# DS_BCAST_INNER: an inner input is broadcast to nodes.
-# DS_DIST_BOTH: both inputs are redistributed.
-# These are plan clues, not a universal ranking. Check input rows/bytes,
-# skew, filters, and runtime evidence before changing table design.
+        <CodeBox label="Plan signals, sort design, and automated maintenance">{`-- DISTRIBUTION SIGNALS IN REDSHIFT EXPLAIN:
+-- DS_DIST_NONE: the join does not require redistribution of those inputs.
+-- DS_BCAST_INNER: an inner input is broadcast to nodes.
+-- DS_DIST_BOTH: both inputs are redistributed.
+-- These are plan clues, not a universal ranking. Check input rows/bytes,
+-- skew, filters, and runtime evidence before changing table design.
 
-# SORT DESIGN:
-# SORTKEY AUTO lets Redshift's automatic table optimization choose where
-# supported. An explicit compound key is order-sensitive; its leading
-# columns matter for common filter patterns. Interleaved keys have different
-# trade-offs and should be selected only after checking current AWS guidance.
-# Match the sort design to observed queries, data changes, and maintenance.
+-- SORT DESIGN:
+-- SORTKEY AUTO lets Redshift's automatic table optimization choose where
+-- supported. An explicit compound key is order-sensitive; its leading
+-- columns matter for common filter patterns. Interleaved keys have different
+-- trade-offs and should be selected only after checking current AWS guidance.
+-- Match the sort design to observed queries, data changes, and maintenance.
 
-# ANALYZE:
-# Automatic analyze is enabled by default and updates statistics in the
-# background; COPY into an empty table also analyzes it. Check table stats
-# and the workload before running an explicit ANALYZE after a large change.
+-- ANALYZE:
+-- Automatic analyze is enabled by default and updates statistics in the
+-- background; COPY into an empty table also analyzes it. Check table stats
+-- and the workload before running an explicit ANALYZE after a large change.
 
-# VACUUM:
-# Redshift automatically sorts data and runs VACUUM DELETE in the background.
-# Manual VACUUM can still be appropriate when automatic maintenance has not
-# met the workload's needs; inspect maintenance status and query evidence.
-# Both commands have workload/locking/performance considerations.
+-- VACUUM:
+-- Redshift automatically sorts data and runs VACUUM DELETE in the background.
+-- Manual VACUUM can still be appropriate when automatic maintenance has not
+-- met the workload's needs; inspect maintenance status and query evidence.
+-- Both commands have workload/locking/performance considerations.
 ANALYZE silver.orders;   -- example only when an explicit stats refresh is warranted
 VACUUM silver.orders;    -- example only when measured maintenance is needed`}</CodeBox>
       </section>

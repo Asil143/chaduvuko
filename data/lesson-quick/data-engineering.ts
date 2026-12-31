@@ -839,10 +839,13 @@ LIMIT 4;
     example: {
       label: 'An analytic query that touches only two columns',
       lang: 'sql',
-      code: `SELECT payment_method, ROUND(SUM(total_amount), 2) AS revenue
+      code: `-- FreshCart's practice fixture uses USD; one row represents one order.
+SELECT payment_method, ROUND(SUM(total_amount), 2) AS order_value
 FROM orders
 GROUP BY payment_method
-ORDER BY revenue DESC;`,
+ORDER BY order_value DESC;
+-- For multiple currencies, group separately. Define statuses, refunds, discounts
+-- and tax before calling this revenue.`,
     },
     check: {
       question: 'Why does columnar storage compress well?',

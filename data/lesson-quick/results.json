@@ -867,7 +867,7 @@
   "kind": "table",
   "columns": [
    "payment_method",
-   "revenue"
+   "order_value"
   ],
   "rows": [
    [
