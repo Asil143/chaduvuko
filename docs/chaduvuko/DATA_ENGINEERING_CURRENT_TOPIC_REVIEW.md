@@ -802,10 +802,41 @@ destination integration was executed. The 65-minute label is an unmeasured
 estimate. `npm run validate:de`, `npm run lint`, and `npm run build` passed,
 with three existing unrelated lint warnings. The local production preview
 rendered the corrected bound, converter configuration, incident time and
-reference. Deployment verification is pending.
+reference. Vercel reported deployment successful; the official lesson page
+showed the corrected overlap label and extraction log.
+
+## Lesson 27: Change Data Capture — How It Works Under the Hood
+
+Source: [`change-data-capture.tsx`](../../content/data-engineering/change-data-capture.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Log-based CDC | Substantive | Parts 02–03 explain PostgreSQL logical decoding, connector state, snapshot coordination and source limits. |
+| Trigger-based CDC | Substantive | CDC alternatives section shows a PostgreSQL audit trigger and explains transactional capture, write overhead and retention. |
+| Query-based CDC | Substantive | CDC alternatives section covers overlap and cursor constraints, hard deletes and the difference from a log. |
+| Transaction logs | Substantive | Part 02 covers WAL, LSN, logical slots, replica identity and recovery boundaries. |
+| Production gotchas | Substantive | Parts 06–10 and the workshop cover ordering, schema evolution, retention, recovery, deletion markers and external sink effects. |
+
+Review: corrected where PostgreSQL logical decoding runs, aligned illustrative
+timestamps, checked per-partition consumer commit results, and corrected the
+replication-lag runbook so downstream lag is not mistaken for slot lag. The
+health check now surfaces HTTP errors, missing connectors and null restart
+positions. An offline mock exercised those actual health-check failure paths.
+Thirteen linked references returned HTTP 200; EUR-Lex returned HTTP 202 to the
+link check, so its body was not verified by that check. No broker, connector,
+registry, Delta, cloud or legal-compliance integration was tested. Batch
+validation: `npm run validate:de` passed (56 workshops, 46 executable Python
+examples and 268 syntax-checked Python blocks); `npm run lint` passed with three
+existing unrelated warnings. The build generated its pages and passed catalog,
+SEO and lesson-date checks, but its quick-results postbuild check timed out on
+an unrelated Python example. Two retries timed out on other examples; a third
+retry passed, followed by a passing Data Engineering validation. A subsequent
+full `npm run build` passed all postbuild checks. The local
+production preview showed the corrected decoding explanation, health check and
+lag guidance. Deployment verification is pending.
 
 ## Next
 
-Review lesson 27 and continue sequentially. After these reviews, 30 lessons and 220
+Review lesson 28 and continue sequentially. After these reviews, 29 lessons and 215
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

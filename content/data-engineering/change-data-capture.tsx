@@ -301,24 +301,24 @@ the table's replica identity and output-plugin behavior. A missing old image
 does not mean the update did not occur; it means the configured source
 information does not provide every previous column value.`}</CodeBox>
 
-        <CodeBox label="How logical decoding turns that into a Debezium event">{`1. Debezium reads binary WAL records via the replication protocol
-2. Applies the 'pgoutput' logical replication plugin (built into PostgreSQL)
-3. pgoutput translates OIDs to table names, type-decodes raw bytes
+        <CodeBox label="How logical decoding turns that into a Debezium event">{`1. PostgreSQL reads WAL and performs logical decoding on the server
+2. PostgreSQL's 'pgoutput' plugin produces logical replication messages
+3. Debezium receives and interprets those messages via the replication protocol
 4. Debezium wraps the decoded event in an envelope, published to Kafka:
 
 {
   "payload": {
     "before": {"order_id": 9284751, "status": "confirmed", "delivered_at": null},
     "after":  {"order_id": 9284751, "status": "delivered",
-               "delivered_at": 1710706472000000},  -- microseconds since epoch
+               "delivered_at": 1773778472000000},  -- microseconds since epoch
     "source": {
       "connector": "postgresql", "name": "freshcart", "db": "freshcart_prod",
-      "ts_ms": 1710706472847, "snapshot": "false",
+      "ts_ms": 1773778472847, "snapshot": "false",
       "sequence": "[...]",  -- connector/version-specific source coordinates
       "table": "orders", "txId": 847291, "lsn": "connector-specific position"
     },
     "op": "u",             -- u=update, c=create, d=delete, r=read/snapshot
-    "ts_ms": 1710706472901  -- when Debezium processed this event
+    "ts_ms": 1773778472901  -- illustrative Debezium processing time
   }
   }
 
@@ -375,8 +375,8 @@ KAFKA CONNECT:
 
 DEBEZIUM POSTGRESQL CONNECTOR:
   - Connects to PostgreSQL as a logical replication client
-  - Reads WAL events via streaming replication protocol
-  - Decodes binary WAL records using the pgoutput plugin
+  - Receives logical messages via the streaming replication protocol
+  - PostgreSQL's pgoutput plugin decodes WAL on the server
   - Publishes one Kafka message per database row change
   - Kafka message key: normally the row key, subject to connector and
     transformation configuration; Kafka uses the serialized key for routing
@@ -593,7 +593,7 @@ def process_event(msg) -> None:
         handle_tombstone(key)
         return
 
-    context.field = MessageField.VALUE
+    context = SerializationContext(msg.topic(), MessageField.VALUE)
     event = value_deserializer(msg.value(), context)
     op = event.get('__op') or event.get('op')
     if op in ('c', 'r', 'u'):
@@ -612,7 +612,9 @@ def process_event(msg) -> None:
             raise RuntimeError(f'Kafka consumer error: {msg.error()}')
 
         process_event(msg)
-        consumer.commit(message=msg, asynchronous=False)
+        committed = consumer.commit(message=msg, asynchronous=False)
+        if any(partition.error is not None for partition in committed):
+            raise RuntimeError('Kafka offset commit failed')
         # This commit is still not atomic with the external sink write.
 
 except SerializationError as e:
@@ -658,7 +660,8 @@ finally:
 FAILURE MODES:
   A) DB write succeeds, process crashes before Kafka publish
      → downstream services never notified — inconsistency
-  B) Kafka publish succeeds, DB write fails (rolled back)
+  B) If the order is reversed or publication occurs before DB commit:
+     Kafka publish succeeds, DB write fails (rolled back)
      → downstream services fulfill an order that was never paid for
 
 KAFKA TRANSACTIONS AND XA:
@@ -1038,10 +1041,11 @@ COMPACTION SCHEDULE:
         <SectionTitle>Operating CDC in Production — The Full Runbook</SectionTitle>
 
         <Para>
-          CDC is the most operationally demanding ingestion pattern. Query-based
-          pipelines are stateless — a failure just means the next run processes
-          more rows. CDC has persistent state (replication slots, Kafka offsets,
-          consumer group positions) that must be monitored and managed. A CDC
+          CDC introduces persistent state (replication slots, connector offsets,
+          consumer group positions) that must be monitored and managed. Query-based
+          pipelines can also have checkpoints, stateful sinks, late-data gaps and
+          recovery requirements; relative operational complexity depends on the
+          source and design. A CDC
           deployment without a monitoring and runbook plan is a production incident
           waiting to happen.
         </Para>
@@ -1111,7 +1115,8 @@ committed = futures[group_id].result()
 
         <CodeBox label="Combining slot lag and connector state into one alert list">{`import psycopg2, requests
 
-def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
+def check_cdc_health(pg_conn_str: str, kafka_connect_url: str,
+                     expected_connectors: set[str]) -> list[str]:
     """Check CDC health, return list of alert messages."""
     alerts = []
 
@@ -1121,19 +1126,25 @@ def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
                 SELECT slot_name, active,
                        pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) / 1024 / 1024
                 FROM pg_replication_slots
-                WHERE slot_type = 'logical' AND restart_lsn IS NOT NULL
+                WHERE slot_type = 'logical'
             """)
             for slot_name, active, retained_distance_mb in cur.fetchall():
                 # Example policy only: use configured thresholds based on
                 # measured WAL growth and available recovery headroom.
-                if retained_distance_mb is not None and retained_distance_mb > 1024:
+                if retained_distance_mb is None:
+                    alerts.append(f'WARNING: Slot {slot_name} has no restart position')
+                elif retained_distance_mb > 1024:
                     alerts.append(
                         f'WARNING: Slot {slot_name} retained-WAL distance = '
                         f'{retained_distance_mb:.0f} MB (active={active})'
                     )
 
     resp = requests.get(f'{kafka_connect_url}/connectors?expand=status', timeout=10)
-    for name, info in resp.json().items():
+    resp.raise_for_status()
+    statuses = resp.json()
+    for name in sorted(expected_connectors - statuses.keys()):
+        alerts.append(f'CRITICAL: Expected connector {name} is missing')
+    for name, info in statuses.items():
         state = info['status']['connector']['state']
         if state != 'RUNNING':
             alerts.append(f'CRITICAL: Connector {name} state = {state}')
@@ -1141,7 +1152,9 @@ def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
             if task['state'] != 'RUNNING':
                 alerts.append(f'CRITICAL: Connector {name} task {task["id"]} = {task["state"]}')
 
-    return alerts`}</CodeBox>
+    return alerts
+# The expected set must come from the deployment inventory; an empty set
+# cannot reveal a connector that disappeared from the Connect REST API.`}</CodeBox>
 
         <SubSubTitle>Recovery runbook — connector failures and slot lag</SubSubTitle>
 
@@ -1157,10 +1170,12 @@ def check_cdc_health(pg_conn_str: str, kafka_connect_url: str) -> list[str]:
 
 FAILURE 2: Replication slot lag growing (consumer slow)
   Risk: if lag grows indefinitely, source disk fills.
-  Recovery: (1) identify the bottleneck — consumer or broker slow? Check
-  kafka-consumer-groups.sh --describe. (2) if consumer slow: scale up the
-  consumer group. (3) if Kafka is the bottleneck: increase topic partitions.
-  (4) If source disk is at imminent risk, involve the database incident lead.
+  Recovery: (1) inspect connector tasks, slot progress, producer errors,
+  broker capacity and source WAL generation. A downstream consumer group's
+  lag is a different boundary and does not by itself explain slot lag.
+  (2) Address the measured bottleneck; extra consumers or partitions may not
+  help the source connector and can remap keys. (3) If source disk is at
+  imminent risk, involve the database incident lead.
   Dropping a slot may release retained WAL, but loses the connector's safe
   resume point and can create a data gap. Do not use a generic GB/time trigger:
   first assess free disk, WAL growth, archives, connector recovery, and
