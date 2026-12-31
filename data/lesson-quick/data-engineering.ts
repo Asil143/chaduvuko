@@ -1204,7 +1204,7 @@ print("offsets  ", offsets)`,
   },
 
   [`${E}/stream-processing-spark-flink`]: {
-    answer: 'A stream processor incrementally computes results over unbounded input. Event-time windows use the time carried by each event; watermarks let the engine advance event-time state, but do not prove later arrivals are impossible. Spark and Flink expose different lateness, execution, recovery and sink contracts.',
+    answer: 'A stream processor incrementally computes results over potentially unbounded or bounded input. Event-time windows use the time carried by each event; watermarks let the engine advance event-time state, but do not prove later arrivals are impossible. Spark and Flink expose different lateness, execution, recovery and sink contracts.',
     points: [
       'Spark Structured Streaming defaults to micro-batch; its separate Continuous Processing mode has restricted support and at-least-once guarantees.',
       'Flink DataStream window allowed lateness defaults to zero; configure late firings or a side output when the product needs them.',

@@ -729,10 +729,36 @@ availability was not verified. `npm run validate:de`, `npm run lint`, and
 first build's unrelated `what-is-data` example timed out during postbuild, but
 validation and the full build passed on retry. The local production preview
 rendered the corrected lease and inbox checks. The 70-minute label is an
-unmeasured estimate; deployment verification is pending.
+unmeasured estimate. Vercel reported success and the corrected missing-account
+rollback guidance appeared on the official lesson page.
+
+## Lesson 24: Stream Processing — Spark Structured Streaming and Flink
+
+Source: [`stream-processing-spark-flink.tsx`](../../content/data-engineering/stream-processing-spark-flink.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Event time | Substantive | Part 02 contrasts event, ingestion and processing clocks and explains time alignment. |
+| Windows and watermarks | Substantive | Parts 02–03 and the offline workshop cover tumbling, sliding and session windows, state and watermark progress. |
+| Allowed lateness and corrections | Substantive | Part 03 compares Spark thresholds with Flink DataStream allowed lateness and side outputs; the workshop considers output versions. |
+| Spark micro-batch and continuous mode | Substantive | Part 04 compares default micro-batch with restricted at-least-once continuous processing. |
+| Apache Flink | Substantive | Parts 02–05 show a Flink SQL window shape, event-time progress, idle inputs and checkpoint configuration; no Flink cluster was exercised. |
+| Checkpointing and sink guarantees | Substantive | Part 05 and the restart exercise distinguish source progress, state, sink commit and replay-safe output. |
+
+Review: clarified that streaming inputs can be bounded and transformations
+stateless, that sliding windows need not overlap, and that calendar alignment
+requires explicit timezone and daylight-saving rules. The guided exercise is a
+local arithmetic model, not an engine execution. Six linked official references
+returned HTTP 200; no Spark, Flink, Kafka or Delta integration was exercised.
+The 60-minute label is an unmeasured estimate. Batch validation and deployment
+verification: `npm run validate:de`, `npm run lint`, and `npm run build` passed,
+with three existing unrelated lint warnings. The first validation attempt timed
+out on the broker workshop; a rerun passed. The local production preview
+rendered the revised streaming definition and window explanation. Production
+deployment verification is pending.
 
 ## Next
 
-Review lesson 24 and continue sequentially. After these reviews, 33 lessons and 236
+Review lesson 25 and continue sequentially. After these reviews, 32 lessons and 230
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

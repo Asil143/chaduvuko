@@ -21,8 +21,8 @@ export default function StreamProcessingModule() {
     <LearnLayout title="Stream Processing — Spark Structured Streaming and Flink" description="Learn event time, windows, state, watermarks, checkpoints, and how Spark Structured Streaming and Flink approach continuous processing." section="Data Engineering — Lesson 24" readTime="60 min">
       <section style={{ marginBottom: 56 }}>
         <SectionTag text="// Part 01 — From Events to Continuous Results" />
-        <SectionTitle>A Streaming Engine Is a Stateful Computation over an Unbounded Input</SectionTitle>
-        <Para>Prerequisites: understand the difference between batch and streaming, know what a broker topic and partition are, and be comfortable reading Python or SQL. A stream processor consumes events continuously, updates intermediate state, and emits results without waiting for a file or table snapshot to be complete. Its job is not simply to read faster; it must define what time means, how much history to remember, what to do with late data, and how to recover state after failure.</Para>
+        <SectionTitle>Streaming Computes Incrementally over Potentially Unbounded Input</SectionTitle>
+        <Para>Prerequisites: understand the difference between batch and streaming, know what a broker topic and partition are, and be comfortable reading Python or SQL. A stream processor can consume events incrementally and emit results without waiting for a final input boundary. Input can also be bounded or stop, and a simple transformation can be stateless. Stateful queries must define what time means, how much history to remember, what to do with late data, and how to recover after failure.</Para>
         <Para>Imagine a delivery platform measuring orders placed in each five-minute interval. An order event may be produced at 12:04, delayed by a mobile network, and reach the processor at 12:09. The processor must decide whether to place the event in the 12:00 window, drop it, or revise an earlier result. These are product semantics as much as technical settings: they affect dashboards, fraud decisions, and financial reconciliation.</Para>
         <Callout label="Objective" type="info">By the end, you should be able to describe event time vs processing time, choose a window and lateness policy, sketch a stateful stream, and explain the recovery and output guarantees a production design needs.</Callout>
       </section>
@@ -31,7 +31,7 @@ export default function StreamProcessingModule() {
         <SectionTag text="// Part 02 — Event Time, Processing Time, and Windows" />
         <SectionTitle>Choose the Clock That Matches the Question</SectionTitle>
         <Para>Processing time is when an engine handles an event. Event time is when the event occurred in the source domain, usually carried in the record. Ingestion time marks when the platform accepted it. If events arrive out of order or are delayed, a processing-time window answers “what arrived now?” while an event-time window answers “what happened then?” Neither is universally correct. Operational alerting may care about arrival delay; business reporting usually cares about occurrence time.</Para>
-        <Para>A tumbling window divides the timeline into adjacent, non-overlapping intervals. A sliding window overlaps intervals and can update more frequently than its width. A session window groups activity separated by less than a configured inactivity gap. Window boundaries need a defined timezone and alignment; use UTC instants in event records and convert for display. A fixed five-minute window is not the same thing as “five calendar minutes in the user's local timezone.”</Para>
+        <Para>A tumbling window divides the timeline into adjacent, non-overlapping intervals. A sliding window can overlap intervals when its slide is shorter than its width. A session window groups activity separated by less than a configured inactivity gap. Window boundaries need a defined timezone and alignment; use UTC instants in event records and convert for display. Calendar-aligned reporting in a local timezone needs explicit daylight-saving and boundary rules rather than assuming UTC and local labels are interchangeable.</Para>
         <Table headers={['Window', 'Example use', 'Consideration']} rows={[
           ['Tumbling', 'One result per fixed interval; simple totals and hourly reporting.', 'Late data revises or misses a completed interval.'],
           ['Sliding', 'Rolling view such as activity over the most recent interval.', 'Overlap increases work and can make aggregate interpretation confusing.'],
@@ -158,7 +158,7 @@ print(f"windows={windows}")`}</WorkshopCode>
       <section style={{ marginBottom: 48 }}>
         <SectionTag text="// Part 08 — Key Takeaways" />
         <KeyTakeaways items={[
-          'A streaming query is a continuous computation over an unbounded input, often with retained state.',
+          'A streaming query computes incrementally over potentially unbounded or bounded input; state depends on the operations.',
           'Event time answers when the business event happened; processing time answers when the engine handled it.',
           'Watermarks can help bound state under supported operations and modes; they do not prove that no later record can arrive.',
           'Spark Structured Streaming and Flink differ in execution model and operational trade-offs; test the actual query and connectors.',
