@@ -137,7 +137,7 @@ if blocked:
           },
           {
             mistake: "Reusing a deleted Protobuf field number or name where JSON is serialized.",
-            fix: "Reserve deleted numeric field numbers and, where relevant, names. Test old binary and ProtoJSON readers and consumers before the reuse prohibition is retired.",
+            fix: "Keep deleted numeric field numbers and, where relevant, names reserved. Test old binary and ProtoJSON readers and retained messages; reusing a reserved identifier risks reinterpreting historical data.",
           },
           {
             mistake: "Rewriting a table backfill and rerunning it without checkpoints or retry evidence.",
@@ -150,7 +150,7 @@ if blocked:
           </div>
         ))}
         <CodeBox language="text">{`Avro missing-default error
-Cause: the reader requires a field that the old writer omits and no reader default or compatible union is supplied.
+Cause: the reader requires a field that the old writer omits and no reader default is supplied. A nullable union alone does not provide a default.
 Fix: add a semantics-appropriate default, test archived writer fixtures, and publish the new reader before the producer if using backward compatibility.
 
 Protobuf renamed JSON field
@@ -243,11 +243,19 @@ Registry policies:
   subject settings and format-specific edge cases vary. Test the actual
   registry, serializer, deserializer and consumer versions you deploy.`}</CodeBox>
         <Para>These are examples of distinct format mechanics, not a complete compatibility matrix. For example, a registry's JSON Schema compatibility result depends on its configured policy and content model; do not infer registry behavior from the JSON Schema specification alone. Read the serializer and registry's exact rules and run the old/new reader-writer matrix in CI.</Para>
+        <Para>Avro field aliases can help a new reader recognize an older writer's field name. For example, the old writer below records <code>amount_paise</code>; the new reader names that same, still-INR-paise field <code>amount_minor</code> and lists the old name as an alias. A reader implementation may use aliases during schema resolution: verify that the deployed implementation actually does so. The alias does not change units, preserve an old reader against a renamed new writer, or replace a missing-field default.</Para>
+        <CodeBox language="json — old writer schema">{`{"type":"record","name":"Payment","fields":[
+  {"name":"amount_paise","type":"long"}
+]}`}</CodeBox>
+        <CodeBox language="json — new reader schema, same record name and unit">{`{"type":"record","name":"Payment","fields":[
+  {"name":"amount_minor","aliases":["amount_paise"],"type":"long"}
+]}`}</CodeBox>
+        <Para>Test the old-writer/new-reader pair using actual Avro-encoded records, then separately test the reverse direction and any archived schemas. If the meaning changes from paise to rupees, use a distinct migration and exact conversion rather than relying on an alias to translate values.</Para>
         <Para>For an end-to-end rollout, name the deployed reader and writer versions, the retained writer versions, the serialization format, and the compatibility result for every pair. A registry check against a new schema and the immediately previous schema is not enough when an old worker or replay job can still emit or consume a much earlier version.</Para>
         <Table rows={[
           ['Old producer / old consumer', 'Baseline', 'Normal until all new deploys are accepted.'],
           ['Old producer / new consumer', 'Backward reader-writer direction', 'Deploy/test the new consumer before requiring new producer output.'],
-          ['New producer / old consumer', 'Forward reader-writer direction', 'Deploy/test the old consumer first or keep output compatible.'],
+          ['New producer / old consumer', 'Forward reader-writer direction', 'Test the deployed old consumer against new output, or upgrade it before producer rollout.'],
           ['New producer / new consumer', 'New baseline pair', 'Validate new fields, defaults, delivery, duplicates and loss of old semantics.'],
           ['Old retained event / new consumer', 'Replay and history', 'Test actual archived writers, not just the latest fixture.'],
           ['New event / old external consumer', 'External/indirect reader', 'Document unknown-field and JSON/Proto behavior; do not rely on registry ownership alone.'],
@@ -288,17 +296,21 @@ ALTER TABLE analytics.payment_events
         -- Use an exact decimal conversion; do not route currency through binary float.
 UPDATE analytics.payment_events
         SET amount_rupees = legacy_amount_paise::numeric / 100
-        WHERE amount_rupees IS NULL;
+        WHERE currency = 'INR'
+          AND legacy_amount_paise IS NOT NULL
+          AND amount_rupees IS NULL;
 
-        -- Phase 3: count missing and mismatched converted values before switching.
-        SELECT COUNT(*) FILTER (WHERE amount_rupees IS NULL) AS missing_new_amount,
+        -- Phase 3: count missing source, missing target and mismatches before switching.
+        SELECT COUNT(*) FILTER (WHERE legacy_amount_paise IS NULL) AS missing_source_amount,
+               COUNT(*) FILTER (WHERE amount_rupees IS NULL) AS missing_new_amount,
                COUNT(*) FILTER (
                  WHERE amount_rupees IS NOT NULL
+                   AND legacy_amount_paise IS NOT NULL
                    AND amount_rupees <> legacy_amount_paise::numeric / 100
                ) AS mismatched_amount
 FROM analytics.payment_events
         WHERE currency = 'INR';`}</CodeBox>
-                <Para>This SQL is PostgreSQL-style and is valid only if the source field is actually INR paise with a known scale. Do not apply a fixed division to mixed currencies or unknown historical units. In production, scope backfills by a stable key/range, make retries safe, record the code and source version, compare nulls and exact values, and define how corrections arriving during the backfill are captured. DDL varies by engine and can lock, rewrite, or alter metadata; check target-engine behavior and a representative workload.</Para>
+                <Para>This SQL is PostgreSQL-style and converts only rows identified as INR with a non-null source amount. Review missing currency and other currencies separately; a missing source remains unresolved even when a target is populated. It is valid only if the source field is actually INR paise with a known scale. Do not apply a fixed division to mixed currencies or unknown historical units. In production, scope backfills by a stable key/range, make retries safe, record the code and source version, compare nulls and exact values, and define how corrections arriving during the backfill are captured. DDL varies by engine and can lock, rewrite, or alter metadata; check target-engine behavior and a representative workload.</Para>
                 <Callout label="Rollback is a data plan too" type="info">Before switching consumers, decide how to stop new writes, restore the prior reader, preserve both fields, and replay changes made during the migration. A schema rollback cannot undo a lossy conversion or recreate a dropped source value. Keep the old representation until reconciliation, replay, and the rollback window are complete.</Callout>
       </section>
 

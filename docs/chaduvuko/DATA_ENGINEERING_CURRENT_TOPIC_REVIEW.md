@@ -1273,11 +1273,48 @@ lesson functions with deterministic local edge cases; it does not exercise dbt,
 Airflow, GX, Soda, PostgreSQL, or any cloud integration. The 75-minute estimate
 is unmeasured. `npm run validate:de`, `npm run lint`, and `npm run build`
 passed; lint retained three unrelated warnings. The local production preview
-showed the revised failure, enum, recovery and quick-answer text. Production
-deployment and live verification are pending.
+showed the revised failure, enum, recovery and quick-answer text. Commit
+`f22417c` was deployed successfully by Vercel; the official page showed the
+revised check-outcome, enum-restriction and failure-watcher examples.
+
+## Lesson 41: Data Contracts and Schema Evolution
+
+Source: [`data-contracts-schema-evolution.tsx`](../../content/data-engineering/data-contracts-schema-evolution.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Contract semantics and ownership | Substantive | Parts 01–02 and 08 cover meaning, ownership, measurable commitments and change governance. |
+| Reader/writer compatibility matrix | Substantive | Parts 03 and 05B compare directional and retained-history pairs; registry and application outcomes remain distinct. |
+| Avro defaults and aliases | Substantive | Part 03 illustrates reader defaults and a reader alias, including implementation and directional limits. |
+| Protobuf field numbers and reserved names | Substantive | Parts 03 and 07 explain wire identifiers, deleted-field reservations and JSON-facing names. |
+| JSON Schema draft-aware unknown-property rules | Substantive | Parts 03 and 07 and the workshop discuss closed objects and composition; actual validators require version-specific testing. |
+| dbt model contract and adapter constraints | Substantive | Part 05A distinguishes declared columns/types from adapter-dependent constraint enforcement. |
+| Boundary validation | Substantive | Part 05 includes a Python validator and distinguishes row checks from dataset-level reconciliation. |
+| Dual-read/write migrations | Substantive | Part 04 and the workshop describe overlap, reader rollout, authority and mismatch handling. |
+| Backfill and replay | Substantive | Parts 04 and 08 and the workshop address scoped conversion, retained events, checkpoints and reconciliation. |
+| Rollback and retirement evidence | Substantive | Parts 04 and 08, interview prep and the workshop cover rollback windows, consumers and replay. |
+
+Review fixed the sample backfill so it cannot convert non-INR rows using the INR
+scale and reports missing source values, corrected Avro's nullable-union
+versus reader-default explanation and Protobuf reservation guidance, and
+clarified the new-writer/old-reader rollout direction. It added the previously
+missing Avro alias explanation and illustrative reader/writer schemas.
+The quick answer and workshop were reviewed.
+
+[Avro 1.12's specification](https://avro.apache.org/docs/1.12.0/specification/)
+and the [Protobuf proto3 guide](https://protobuf.dev/programming-guides/proto3/)
+were consulted. `python3 scripts/test-de-contract-backfill.py` exercises the
+extracted backfill's INR scope, missing values, mismatch and retry using SQLite;
+its adapted arithmetic is not proof of PostgreSQL decimal behavior. No Avro,
+Protobuf, schema registry, dbt or PostgreSQL integration was run. The 75-minute
+estimate is unmeasured. `npm run validate:de`, `npm run lint`, and `npm run
+build` passed; lint retained three unrelated warnings. The local production
+preview showed the INR filter, missing-source check, Avro default and alias
+guidance and reservation fix. Production deployment and live verification are
+pending.
 
 ## Next
 
-Review lesson 41 and continue sequentially. After these reviews, 16 lessons and 111
+Review lesson 42 and continue sequentially. After these reviews, 15 lessons and 101
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
