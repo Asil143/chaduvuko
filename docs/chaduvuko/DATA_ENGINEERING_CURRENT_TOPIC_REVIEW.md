@@ -1011,10 +1011,40 @@ Python snippets successfully. `npm run lint` passed with three existing
 unrelated warnings; `npx next build` and the catalog, SEO, lesson-date and
 quick-results postbuild checks passed separately. The first SEO check ran
 while the build was replacing `.next` and failed; it passed after the build.
-Production deployment and live verification are pending.
+Commit `59fc82f` was deployed successfully by Vercel; the official lesson
+page displayed the Azure access-evaluation and conditional-publication guidance.
+
+## Lesson 33: Medallion Architecture
+
+Source: [`medallion-architecture.tsx`](../../content/data-engineering/medallion-architecture.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Bronze and source capture | Substantive | Part 02 defines source fidelity, capture identity, provenance, retries and retention limits. |
+| Silver grain and validation | Substantive | Part 03 covers typed contracts, current-state grain, deduplication, quarantine and domain checks. |
+| Gold metric contracts | Substantive | Part 04 defines consumer, grain, currency, metric and historical-state assumptions. |
+| CDC and replay | Substantive | Parts 02–03 and 07–08 discuss capture, ordered batches, retries, tombstones and retained-history limits. |
+| Schema evolution | Substantive | Parts 02–03 and interview question 5 discuss parser behavior, compatible changes and downstream review. |
+| Privacy and retention | Substantive | Parts 02–03 and 05 discuss classification, controlled access, sensitive fields and recovery policy. |
+| Late-arriving data | Substantive | Part 07 compares source checkpoints, overlap, reconciliation and Gold restatement. |
+| dbt and Spark | Substantive | Parts 02–03 and 06 show illustrative Spark/dbt patterns and adapter-dependent trade-offs. |
+| SCD Type 2 | Substantive | Parts 04 and 08 distinguish snapshot-observed history, business-effective time and half-open joins. |
+
+Review replaced a target-derived maximum as a source checkpoint with explicit
+bounded source offsets and documented checkpoint, quarantine, replay and
+single-writer requirements. The actual interval-selection SQL was exercised
+against a local SQLite fixture after substituting its dbt variables; this does
+not test dbt or Delta. The Spark example no longer claims a separate re-read
+is a committed write count, and a source timestamp was corrected to precede
+ingestion. The nine existing official reference URLs returned HTTP 200; dbt's
+incremental-model and snapshot documentation was checked. No Spark, dbt,
+Delta, cloud or streaming integration was run. The 65-minute reading time is
+unmeasured. `npm run validate:de`, `npm run lint`, and `npm run build` passed;
+lint had the same three existing unrelated warnings. Deployment and live
+verification are pending.
 
 ## Next
 
-Review lesson 33 and continue sequentially. After these reviews, 24 lessons and 174
+Review lesson 34 and continue sequentially. After these reviews, 23 lessons and 165
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

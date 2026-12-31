@@ -432,9 +432,10 @@ def load_to_bronze(run_date: date) -> dict:
         .option("mergeSchema", "true") \\
         .save(BRONZE_PATH)
 
-    # count() is an additional Spark action; production metrics should account
-    # for the extra scan or use write/job metrics where available.
-    return {"rows_written": bronze.count(), "path": BRONZE_PATH, "partition": str(run_date), "run_id": run_id}`}</CodeBox>
+    # A separate count action would re-read the input, possibly after it changed,
+    # and would not prove the number committed. Use supported write/commit
+    # metrics or reconcile the committed output against a stable source manifest.
+    return {"path": BRONZE_PATH, "partition": str(run_date), "run_id": run_id}`}</CodeBox>
 
         <Para>
           The <code>mergeSchema=&quot;true&quot;</code> option requests supported
@@ -646,14 +647,11 @@ REGEXP_REPLACE(phone, '[0-9]', 'X', 1, -1, 'i')
 
 WITH source AS (
     SELECT * FROM {{ ref('stg_payments') }}
-    {% if is_incremental() %}
-        -- Example only: source_sequence must be a monotonic CDC offset for
-        -- this complete stream. Partitioned offsets need a per-partition
-        -- checkpoint; late corrections need replay/reconciliation handling.
-        WHERE source_sequence > (
-            SELECT COALESCE(MAX(source_sequence), 0) FROM {{ this }}
-        )
-    {% endif %}
+    -- One complete, ordered source stream; bounds are validated integers
+    -- supplied by the orchestrator from a durable checkpoint and source capture.
+    -- For a full rebuild, set the lower bound before the first retained event.
+    WHERE source_sequence > {{ var('committed_sequence') }}
+      AND source_sequence <= {{ var('batch_end_sequence') }}
 ),`}</CodeBox>
 
         <SubSubTitle>Deduplication, the final SELECT, and the generated MERGE</SubSubTitle>
@@ -700,6 +698,30 @@ SELECT * FROM final
           adapter and runtime versions; test the compiled operation on the
           deployed stack.
         </Callout>
+        <Para>
+          The example assumes one complete ordered stream, a single coordinated
+          writer, and an immutable bounded batch. Do not derive the source
+          checkpoint from <code>MAX(source_sequence)</code> in the current-state
+          target: filtered, rejected, deleted or missing events can leave gaps
+          that a later maximum would skip. Validate the numeric bounds before
+          rendering SQL, retain every accepted or quarantined disposition, and
+          advance the durable checkpoint only after the output and required
+          quarantine records are committed and reconciled. A crash before
+          checkpoint advancement must safely replay the same batch. Partitioned
+          source streams need a checkpoint per partition; out-of-order arrival,
+          deletes and late corrections need their own tested strategy.
+        </Para>
+        <Output>{`ILLUSTRATIVE BATCH RECOVERY (one ordered stream):
+  Committed checkpoint: 5. Capture and validate a complete batch (5, 9].
+  Sequence 7 fails validation: persist its identity and reason in quarantine;
+  merge the accepted records, then reconcile every sequence's disposition.
+  Only after those effects are durable does the checkpoint advance to 9.
+  If the worker crashes before advancing it, replay (5, 9] with idempotent
+  quarantine and merge writes. Do not select only events greater than the
+  maximum sequence visible in the current-state target.
+
+The source must define which positions actually exist; a numeric gap alone
+does not prove an event was lost. Record the source manifest or offset contract.`}</Output>
       </section>
 
       <Divider />
@@ -1000,7 +1022,7 @@ LAYER 2 — SILVER: process using the source's capture/checkpoint contract
 
   Silver.orders for order_id 9284751 now has:
     created_at: 2026-03-17 22:15 UTC  (correct business time)
-    updated_at: 2026-03-19 14:02 UTC  (source update time, if supplied)
+    updated_at: 2026-03-19 13:59 UTC  (source update time, if supplied)
     _ingested_at: 2026-03-19 14:00 UTC (platform receipt time)
     source_version:  latest accepted source version for this entity`}</CodeBox>
 
