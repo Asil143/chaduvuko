@@ -938,10 +938,47 @@ was run. The 80-minute reading time is unmeasured. Batch validation and
 deployment: `npm run validate:de`, `npm run lint`, and `npm run build` passed;
 lint had the same three existing unrelated warnings. The local production
 preview showed the generation token, source-count gate and transaction-aware DLQ
-logging. Deployment is pending.
+logging. Commit `c82d02d` was deployed successfully by Vercel; the official
+lesson page displayed the generation token and missing-source-count guidance.
+
+## Lesson 31: Pipeline Orchestration
+
+Source: [`pipeline-orchestration.tsx`](../../content/data-engineering/pipeline-orchestration.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| What orchestration is | Substantive | Part 01 distinguishes coordination and recovery from scheduling and data processing. |
+| DAGs explained | Substantive | Part 03 builds a fictional workflow with task groups and a dependency graph. |
+| Dependencies & triggers | Substantive | Parts 03–04 cover task dependencies, scheduled runs, assets and sensors. |
+| Backfill concept | Substantive | Part 05 and the workshop describe historical intervals, replay and safe publication. |
+| Scheduler internals | Substantive | Part 02 discusses DAG processing, scheduling, execution and configuration-dependent timing. |
+| Airflow 3.4.1 architecture | Substantive | Part 02 describes version-specific components and deployment shapes; no Airflow instance was run. |
+| Timetables and data intervals | Substantive | Part 02 compares timetable behavior; the workshop computes explicit half-open intervals. |
+| Assets and sensors | Substantive | Part 04 shows asset scheduling and sensors with deployment and waiting considerations. |
+| Catchup and safe backfills | Substantive | Parts 04–05 distinguish catchup, reprocessing policies, concurrency, manual runs and recovery controls. |
+| Dynamic task mapping | Substantive | Part 06 maps bounded store identifiers and discusses scheduler, XCom and capacity limits. |
+| XCom and task communication | Substantive | Part 07 demonstrates small metrics and TaskFlow results and recommends durable storage for bulk data. |
+| Orchestrator selection | Substantive | Part 08 compares Airflow, Prefect and Dagster by workload and operational trade-offs. |
+
+Review fixed task definitions that were outside the DAG context, propagated
+both interval bounds through extraction, dbt, quality checks and notifications,
+and kept the inherited environment for the dbt process explicit. It bounded the
+store lookup before fetching, rejects missing or invalid XCom metrics and
+missing quality results, and corrected the illustrative backfill count and
+distinguished the policy illustration from actual CLI output. Mocks exercised
+the actual task-definition fragments and metric and store-list edge cases;
+they did not run Airflow, dbt, a database or a provider integration. Airflow's
+[3.4.1 backfill documentation](https://airflow.apache.org/docs/apache-airflow/3.4.1/core-concepts/backfill.html)
+was checked for reprocessing and dry-run semantics; eleven official reference
+URLs returned HTTP 200, which does not establish every claim. The 85-minute
+reading time is an unmeasured estimate.
+
+`npm run validate:de` passed after an initial unrelated Python example timed
+out; `npm run lint` passed with three existing unrelated warnings. `npm run
+build` passed. Production deployment and live verification are pending.
 
 ## Next
 
-Review lesson 31 and continue sequentially. After these reviews, 26 lessons and 192
+Review lesson 32 and continue sequentially. After these reviews, 25 lessons and 180
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

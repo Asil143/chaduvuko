@@ -471,56 +471,68 @@ with DAG(
 
         <SubSubTitle>Extraction — a parallel task group</SubSubTitle>
 
-        <CodeBox label="dags/freshcart_morning_pipeline.py — extracting from four sources at once">{`with TaskGroup('extract', tooltip='Extract from all source systems') as extract_group:
+        <CodeBox label="dags/freshcart_morning_pipeline.py — extracting from four sources at once">{`with dag:
+    with TaskGroup('extract', tooltip='Extract from all source systems') as extract_group:
 
-    def make_extract_task(source: str, pool_slots: int = 1):
-        """Factory for extraction tasks — avoids repetition."""
-        def extract_fn(**context):
-            from pipelines.extract import run_extraction
-            run_date = context['data_interval_start'].strftime('%Y-%m-%d')
-            run_extraction(source=source, run_date=run_date)
+        def make_extract_task(source: str, pool_slots: int = 1):
+            """Factory for extraction tasks — avoids repetition."""
+            def extract_fn(**context):
+                from pipelines.extract import run_extraction
+                start = context['data_interval_start']
+                end = context['data_interval_end']
+                run_extraction(source=source, start=start, end=end)
 
-        return PythonOperator(
-            task_id=f'extract_{source}', python_callable=extract_fn,
-            pool='source_db_pool', pool_slots=pool_slots,
-            execution_timeout=timedelta(minutes=30),
-        )
+            return PythonOperator(
+                task_id=f'extract_{source}', python_callable=extract_fn,
+                pool='source_db_pool', pool_slots=pool_slots,
+                execution_timeout=timedelta(minutes=30),
+            )
 
-    extract_orders     = make_extract_task('orders')
-    extract_customers  = make_extract_task('customers')
-    extract_payments   = make_extract_task('payments')
-    extract_deliveries = make_extract_task('deliveries')
-    # these four run in PARALLEL — no dependency between them within the group`}</CodeBox>
+        extract_orders     = make_extract_task('orders')
+        extract_customers  = make_extract_task('customers')
+        extract_payments   = make_extract_task('payments')
+        extract_deliveries = make_extract_task('deliveries')
+        # These can run in parallel, subject to pool and executor capacity.`}</CodeBox>
 
         <SubSubTitle>Transformation — dbt Silver, then dbt Gold</SubSubTitle>
 
-        <CodeBox label="dags/freshcart_morning_pipeline.py — the dbt layers, run after extraction completes">{`dbt_silver = BashOperator(
-    task_id='dbt_silver',
-    bash_command=(
-        'dbt run --target prod --select staging.* silver.* '
-        '--vars \\'{"run_date": "{{ ds }}"}\\' '
-        '&& dbt test --target prod --select staging.* silver.*'
-    ),
-    env={'DBT_PROFILES_DIR': '/etc/dbt'},
-    execution_timeout=timedelta(minutes=45),
-)
+        <CodeBox label="dags/freshcart_morning_pipeline.py — the dbt layers, run after extraction completes">{`with dag:
+    dbt_silver = BashOperator(
+        task_id='dbt_silver',
+        bash_command=(
+            'dbt run --target prod --select staging.* silver.* '
+            '--vars \\'{"interval_start": "{{ data_interval_start.isoformat() }}", '
+            '"interval_end": "{{ data_interval_end.isoformat() }}"}\\' '
+            '&& dbt test --target prod --select staging.* silver.* '
+            '--vars \\'{"interval_start": "{{ data_interval_start.isoformat() }}", '
+            '"interval_end": "{{ data_interval_end.isoformat() }}"}\\''
+        ),
+        env={'DBT_PROFILES_DIR': '/etc/dbt'}, append_env=True,
+        execution_timeout=timedelta(minutes=45),
+    )
 
-dbt_gold = BashOperator(
-    task_id='dbt_gold',
-    bash_command=(
-        'dbt run --target prod --select gold.* --vars \\'{"run_date": "{{ ds }}"}\\' '
-        '&& dbt test --target prod --select gold.*'
-    ),
-    env={'DBT_PROFILES_DIR': '/etc/dbt'},
-    execution_timeout=timedelta(minutes=20),
-)`}</CodeBox>
+    dbt_gold = BashOperator(
+        task_id='dbt_gold',
+        bash_command=(
+            'dbt run --target prod --select gold.* '
+            '--vars \\'{"interval_start": "{{ data_interval_start.isoformat() }}", '
+            '"interval_end": "{{ data_interval_end.isoformat() }}"}\\' '
+            '&& dbt test --target prod --select gold.* '
+            '--vars \\'{"interval_start": "{{ data_interval_start.isoformat() }}", '
+            '"interval_end": "{{ data_interval_end.isoformat() }}"}\\''
+        ),
+        env={'DBT_PROFILES_DIR': '/etc/dbt'}, append_env=True,
+        execution_timeout=timedelta(minutes=20),
+    )`}</CodeBox>
 
         <Callout type="tip">
           <code>execution_timeout</code> applies to a task attempt, not to the
           complete DAG run. The example's DAG-level Deadline Alert is a
           separate, experimental notification mechanism and does not stop work.
           Load warehouse credentials through an Airflow Connection or a
-          configured secrets backend; avoid database lookups such as
+          configured secrets backend; <code>append_env=True</code> inherits the
+          worker environment, so limit secrets exposed to that process. The dbt
+          models must actually use the half-open interval variables. Avoid database lookups such as
           <code>Variable.get()</code> while the DAG file is being parsed.
         </Callout>
 
@@ -528,25 +540,29 @@ dbt_gold = BashOperator(
 
         <CodeBox label="dags/freshcart_morning_pipeline.py — final two tasks, wired with XCom">{`def run_quality_checks(**context):
     from pipelines.quality import check_all_gold_tables
-    run_date = context['data_interval_start'].strftime('%Y-%m-%d')
-    result   = check_all_gold_tables(run_date=run_date)
+    start = context['data_interval_start']
+    end = context['data_interval_end']
+    result = check_all_gold_tables(start=start, end=end)
     if result.has_anomalies:
         raise ValueError(f'Quality checks failed: {result.summary}')
     context['ti'].xcom_push(key='quality_result', value=result.to_dict())
 
-quality_checks = PythonOperator(task_id='quality_checks', python_callable=run_quality_checks,
-                                 execution_timeout=timedelta(minutes=5))
-
 def notify_finance(**context):
     from pipelines.notifications import send_daily_summary
-    run_date       = context['data_interval_start'].strftime('%Y-%m-%d')
+    start = context['data_interval_start']
+    end = context['data_interval_end']
     quality_result = context['ti'].xcom_pull(task_ids='quality_checks', key='quality_result')
-    send_daily_summary(run_date=run_date, quality=quality_result)
+    if quality_result is None:
+        raise ValueError('Missing quality result; do not send a success summary')
+    send_daily_summary(start=start, end=end, quality=quality_result)
 
-notify = PythonOperator(task_id='notify_finance', python_callable=notify_finance)
+with dag:
+    quality_checks = PythonOperator(task_id='quality_checks', python_callable=run_quality_checks,
+                                     execution_timeout=timedelta(minutes=5))
+    notify = PythonOperator(task_id='notify_finance', python_callable=notify_finance)
 
-# ── the whole graph in one line ───────────────────────────────────────────────
-start >> extract_group >> dbt_silver >> dbt_gold >> quality_checks >> notify >> end`}</CodeBox>
+    # ── the whole graph in one line ───────────────────────────────────────────
+    start >> extract_group >> dbt_silver >> dbt_gold >> quality_checks >> notify >> end`}</CodeBox>
 
         <Output>{`Graph view — freshcart_morning_pipeline, 2026-03-17 02:00 run
 start → [extract_orders, extract_customers, extract_payments, extract_deliveries]
@@ -784,18 +800,19 @@ airflow backfill create --dag-id freshcart_morning_pipeline \\
 # Airflow 2.x uses the legacy CLI family and flags. Check that release's help;
 # do not paste the Airflow 3 command into a 2.x environment.`}</CodeBox>
 
-        <Output>{`Illustrative dry-run plan for a timetable with one daily run:
+        <Output>{`Illustrative policy review, not actual Airflow CLI output:
 Backfill: freshcart_morning_pipeline, 2026-01-01 → 2026-03-16
-Date bounds: inclusive
+Example assumption: one logical date per calendar day, including both bounds
 Reprocess behavior: failed (create missing runs and replace failed runs)
 Backfill max_active_runs: 3
 [1] 2026-01-01 ... eligible interval: included
 [2] 2026-01-02 ... existing successful run: not reprocessed by this policy
 ...
-[90] 2026-03-16 ... eligible interval: included
+[75] 2026-03-16 ... eligible interval: included
 
-The exact dates depend on the DAG timetable. Successful runs are kept by
-the 'failed' policy; queued or running runs are not duplicated.`}</Output>
+Airflow's dry run prints candidate dates, not these per-date policy outcomes.
+Actual dates depend on the timetable and timestamp bounds. Successful runs are
+kept by the 'failed' policy; queued or running runs are not duplicated.`}</Output>
 
         <SubSubTitle>Clearing tasks and triggering manual runs</SubSubTitle>
 
@@ -891,7 +908,12 @@ with DAG(
         # Return only compact identifiers. Bound and validate the list before
         # Airflow stores it for the scheduler to expand.
         conn = get_db_connection()
-        rows = conn.execute("SELECT store_id FROM reference.stores WHERE is_active = TRUE").fetchall()
+        try:
+            rows = conn.execute(
+                "SELECT store_id FROM reference.stores WHERE is_active = TRUE ORDER BY store_id LIMIT 501"
+            ).fetchall()
+        finally:
+            conn.close()
         stores = [row[0] for row in rows]
         if len(stores) > 500:
             raise ValueError(f'Expected a bounded store list; got {len(stores)}')
@@ -985,6 +1007,12 @@ def quality_check_task(**context):
     ti = context['ti']
     rows_extracted = ti.xcom_pull(task_ids='extract_orders', key='rows_extracted')
     rows_rejected  = ti.xcom_pull(task_ids='extract_orders', key='rows_rejected')
+    if rows_extracted is None or rows_rejected is None:
+        raise ValueError('Missing extraction metrics; do not infer an empty successful result')
+    if type(rows_extracted) is not int or type(rows_rejected) is not int:
+        raise ValueError('Extraction metrics must be integer row counts')
+    if rows_extracted < 0 or rows_rejected < 0 or rows_rejected > rows_extracted:
+        raise ValueError('Inconsistent extraction metrics')
     if rows_extracted == 0:
         raise ValueError('No rows extracted — possible source outage')
 
