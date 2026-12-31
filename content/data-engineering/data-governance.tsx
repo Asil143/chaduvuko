@@ -191,15 +191,18 @@ Column-level lineage tells you:
 
         <Para>
           OpenLineage is an open standard (an LF AI & Data Foundation project)
-          for lineage event emission. Any tool that implements it — Spark, dbt,
-          Airflow, Flink — emits lineage events that any catalog can consume.
+          for lineage event emission. Supported integrations for tools such as
+          Spark, dbt, Airflow and Flink must be configured and tested with the
+          intended backend. The following split illustration omits required
+          event and facet metadata and is not a valid submission payload; use
+          the versioned schema and an actual producer to construct events.
         </Para>
 
         <CodeBox label="An OpenLineage event — job and inputs">{`{
   "eventType": "COMPLETE",
   "eventTime": "2026-03-17T06:14:32.000Z",
   "run": {
-    "runId": "d7c7a7b8-3e1a-4a2c-9b4d-...",
+    "runId": "d7c7a7b8-3e1a-4a2c-9b4d-000000000001",
     "facets": {
       "nominalTime": {"nominalStartTime": "2026-03-17T06:00:00Z"}
     }
@@ -292,9 +295,11 @@ Step 3: Check for non-dbt consumers (BI tools, APIs, external queries) via
   Example: Metabase dashboard "Daily Revenue" — owner confirms this column
   is used directly; a catalog UI may differ by version/configuration
 
-Step 4: Plan the migration — add tip_amount first (non-breaking), update
-  net_revenue backward-compatibly, notify the Metabase dashboard owner,
-  update all 4 Gold models together, deploy Silver → Gold in one dbt run.`}</CodeBox>
+Step 4: Review the meaning with Finance and affected consumers. Publish a
+  separately named or versioned metric if tips change the existing definition.
+  Test old/new consumers, compare values, and coordinate the migration.
+  Adding tip_amount can also affect consumers that expect a closed shape;
+  validate those readers before assuming the change is non-breaking.`}</CodeBox>
 
         <Output>{`Illustrative scenario assumption, not a measured benchmark:
 With captured lineage:    plan the known migration and notify known consumers.
@@ -488,22 +493,26 @@ GRANT SELECT ON ALL TABLES IN SCHEMA freshcart_prod.bronze TO ROLE pipeline_role
 GRANT USAGE, CREATE TABLE ON SCHEMA freshcart_prod.silver TO ROLE pipeline_role;
 GRANT USAGE, CREATE TABLE ON SCHEMA freshcart_prod.gold   TO ROLE pipeline_role;
 
--- ANALYST_ROLE: read silver and gold, no bronze (has raw PII), no write
+-- ANALYST_ROLE: grant only specifically reviewed consumer views.
 GRANT USAGE ON DATABASE freshcart_prod TO ROLE analyst_role;
-GRANT USAGE ON SCHEMA freshcart_prod.silver TO ROLE analyst_role;
 GRANT USAGE ON SCHEMA freshcart_prod.gold   TO ROLE analyst_role;
-GRANT SELECT ON ALL TABLES IN SCHEMA freshcart_prod.silver TO ROLE analyst_role;
-GRANT SELECT ON ALL TABLES IN SCHEMA freshcart_prod.gold   TO ROLE analyst_role;
--- Explicitly block: no access to bronze (raw PII in landing/bronze)
+GRANT SELECT ON VIEW freshcart_prod.gold.approved_orders TO ROLE analyst_role;
+-- Review effective inherited roles and revoke unintended existing grants.
+-- Do not grant raw tables or future tables before access policy verification.
 
--- BI_SERVICE_ROLE: Metabase service account, read gold only
+-- BI_SERVICE_ROLE: grant only its reviewed view.
+GRANT USAGE ON DATABASE freshcart_prod TO ROLE bi_service_role;
 GRANT USAGE ON SCHEMA freshcart_prod.gold TO ROLE bi_service_role;
-GRANT SELECT ON ALL TABLES IN SCHEMA freshcart_prod.gold TO ROLE bi_service_role;
+GRANT SELECT ON VIEW freshcart_prod.gold.approved_orders TO ROLE bi_service_role;
 
--- FUTURE GRANTS: apply to tables created after the GRANT statement
-GRANT SELECT ON FUTURE TABLES IN SCHEMA freshcart_prod.silver TO ROLE analyst_role;
-GRANT SELECT ON FUTURE TABLES IN SCHEMA freshcart_prod.gold   TO ROLE analyst_role;
--- Without FUTURE GRANTS: every new Silver/Gold table must be manually granted`}</CodeBox>
+-- Future grants are a separate policy decision. They can expose newly created
+-- objects before review; use them only for a controlled, approved object scope.`}</CodeBox>
+        <Para>
+          These grants assume the published view has already been reviewed for
+          identifiers, joins and indirect access. A grant does not itself mask
+          data, and existing or inherited grants may provide other paths.
+          Test real allowed and denied identities before enabling access.
+        </Para>
 
         <SubSubTitle>Column-level masking with Dynamic Data Masking</SubSubTitle>
 
@@ -561,7 +570,7 @@ ADD ROW ACCESS POLICY store_data_isolation ON (store_id);
 lf = boto3.client('lakeformation')
 
 lf.grant_permissions(
-    Principal={'DataLakePrincipalIdentifier': 'arn:aws:iam::123456:role/AnalystRole'},
+    Principal={'DataLakePrincipalIdentifier': 'arn:aws:iam::123456789012:role/AnalystRole'},
     Resource={
         'TableWithColumns': {
             'DatabaseName': 'freshcart_silver',
@@ -576,7 +585,7 @@ lf.grant_permissions(
 
         <CodeBox label="Row-level data filter">{`lf.create_data_cells_filter(
     TableData={
-        'TableCatalogId': '123456789',
+        'TableCatalogId': '123456789012',
         'DatabaseName':   'freshcart_gold',
         'TableName':      'store_performance',
         'Name':           'south_region_filter',
@@ -586,6 +595,11 @@ lf.grant_permissions(
         },
     }
 )`}</CodeBox>
+        <Para>
+          Creating a Lake Formation filter does not grant a principal access to
+          it. Separately configure the intended grant and test effective access
+          through the selected engine, including any other permissions or paths.
+        </Para>
 
         <CodeBox label="Lake Formation authorization audit — CloudTrail">{`-- Athena SQL over a CloudTrail table; adapt field names to its schema.
 -- GetDataAccess records an authorization/data-access request to Lake Formation.
@@ -651,7 +665,7 @@ class PIIDetectionResult:
     confidence: float
 
 PATTERNS = {
-    'email':    (1, re.compile(r'\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Z|a-z]{2,}\\b')),
+    'email':    (1, re.compile(r'\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b')),
     'phone_us': (1, re.compile(r'\\b(?:\\+1[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]?\\d{3}[-.\\s]?\\d{4}\\b')),
     'ssn':      (1, re.compile(r'\\b\\d{3}-?\\d{2}-?\\d{4}\\b')),
     'name':     (2, None),   # requires ML classifier — name detection is hard with regex
@@ -1019,11 +1033,17 @@ CREATE MASKING POLICY mask_name AS (v VARCHAR) RETURNS VARCHAR ->
     CASE WHEN CURRENT_ROLE() IN ('PIPELINE_ROLE','DATA_PLATFORM_ADMIN')
          THEN v ELSE LEFT(v, 1) || '***' END;   -- 'P***' (initial only)
 
+CREATE MASKING POLICY mask_address AS (v VARCHAR) RETURNS VARCHAR ->
+    CASE WHEN IS_ROLE_IN_SESSION('PII_UNMASKED_READER')
+         THEN v ELSE '***MASKED***' END;
+
 ALTER TABLE silver.customers ALTER COLUMN customer_email SET MASKING POLICY mask_email;
 ALTER TABLE silver.customers ALTER COLUMN phone_number SET MASKING POLICY mask_phone;
 ALTER TABLE silver.customers ALTER COLUMN full_name SET MASKING POLICY mask_name;
+ALTER TABLE silver.customers ALTER COLUMN address SET MASKING POLICY mask_address;
 -- Example policy only: also restrict policy administration and test the role
--- hierarchy, alternate objects and queries before relying on the boundary.`}</CodeBox>
+-- hierarchy, alternate objects and queries before relying on the boundary.
+-- Partial masking is not anonymization; other columns can still identify people.`}</CodeBox>
 
           <Output>{`          Analyst queries silver.customers:
           customer_email = '***MASKED***'
@@ -1032,13 +1052,14 @@ full_name      = 'P***'`}</Output>
 
           <SubSubTitle>Finding 2 — departed employee still has active credentials</SubSubTitle>
 
-          <CodeBox label="Fix — access review and automated offboarding">{`SELECT user_name, last_success_login, login_history
+          <CodeBox label="Fix — access review and automated offboarding">{`          SELECT name, login_name, last_success_login, disabled
 FROM snowflake.account_usage.users
-WHERE disabled = FALSE
+          WHERE disabled = FALSE AND deleted_on IS NULL
 ORDER BY last_success_login DESC;
--- Found: former_employee@freshcart.com, last login 47 days ago
+          -- Confirm the account name and employment status using authoritative records.
+          -- Account Usage can lag; a null login time is not proof of inactivity.
 
-ALTER USER former_employee@freshcart.com SET DISABLED = TRUE;
+          ALTER USER "former_employee@freshcart.com" SET DISABLED = TRUE;
 
 -- Preventive: automate offboarding via HR system integration —
 -- when HR marks an employee departed: disable Snowflake user, revoke all

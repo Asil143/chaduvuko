@@ -1352,10 +1352,51 @@ unmeasured 75-minute estimate. `npm run validate:de`, `npm run lint`, and
 `npm run build` passed; lint retained three unrelated warnings. The local
 production preview showed the corrected table definition, dashboard check,
 incident identity guidance and safer runbook. Production deployment and live
+verification succeeded for commit `9e76b7b`; the official page showed the
+dashboard, identity and runbook corrections.
+
+## Lesson 43: Data Governance
+
+Source: [`data-governance.tsx`](../../content/data-engineering/data-governance.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Data catalogues and dbt artifacts | Substantive | Part 03 covers metadata, artifact roles, ingestion and glossary ownership; connector behavior remains version-specific. |
+| Table and column lineage coverage | Substantive | Part 02, interview prep and workshop cover granularity, emitted edges and missing consumers. |
+| Data-product contracts and ownership | Substantive | Parts 03 and 06 and the workshop describe ownership, definitions and product expectations. |
+| Role-aware access and masking | Substantive | Part 04 and interview prep discuss scoped grants, policy conditions and role testing. |
+| Sensitivity inventory and PII triage | Substantive | Part 05 describes context-dependent classification and limited sampled-pattern triage. |
+| Privacy-approved erasure workflow | Substantive | Part 05 models privacy decisions, destination tasks and independently verified actions. |
+| Retention, snapshots and restore controls | Substantive | Part 05's closeout checklist and workshop discuss historical copies, backups and restoration. |
+| Reverse ETL and downstream copies | Substantive | Part 05 and workshop include exports, activation destinations, acknowledgements and gaps. |
+| Data mesh readiness | Substantive | Part 06 and interview prep compare domain capability, platform support and shared governance. |
+
+Review replaced broad analyst and BI table grants with illustrative
+individually reviewed view grants, and warned that inherited grants and
+alternate access paths must be tested. The fictional masking example now
+covers its listed address field and warns partial masks do not anonymize.
+It corrected the offboarding query's Snowflake user fields, quoted its
+illustrative account identifier, corrected fictional AWS account identifier
+lengths and distinguished creating a Lake Formation filter from granting it.
+The OpenLineage illustration is explicitly a non-submittable fragment, and
+the metric-change example treats semantic changes as a versioned migration.
+The regex triage example no longer treats a vertical bar as an email TLD
+letter. The quick answer and workshop were reviewed.
+
+[Snowflake's USERS view documentation](https://docs.snowflake.com/en/sql-reference/account-usage/users)
+and [OpenLineage object model](https://openlineage.io/docs/spec/object-model/)
+were accessible. `python3 scripts/test-de-governance-triage.py` checks the
+extracted pattern on synthetic valid, malformed and empty inputs; it is not a
+validated PII classifier. No Snowflake, DataHub, Lake Formation, OpenLineage or
+privacy-destination integration was run, and legal applicability remains an
+authorized privacy/legal decision. The 70-minute estimate is unmeasured.
+`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
+three unrelated warnings. The local production preview showed the narrower
+grants, address policy and lineage caveat. Production deployment and live
 verification are pending.
 
 ## Next
 
-Review lesson 43 and continue sequentially. After these reviews, 14 lessons and 90
+Review lesson 44 and continue sequentially. After these reviews, 13 lessons and 81
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
