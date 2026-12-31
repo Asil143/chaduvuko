@@ -837,25 +837,42 @@ lag guidance. Commit `0b28896` was pushed to main; Vercel reported success,
 and the official lesson page displayed the corrected decoding explanation and
 missing-connector check.
 
-## Lesson 28: review in progress
+## Lesson 28: Building a Batch Pipeline From Scratch
 
 Source: [`batch-pipeline-from-scratch.tsx`](../../content/data-engineering/batch-pipeline-from-scratch.tsx).
-This lesson is not yet fully reviewed or dispositioned. Corrections in progress
-include deterministic validation, rejection of malformed identifiers and
-timezone-naive timestamps, honest separation of local SQL behavior from
-Snowflake integration tests, and clarification that quarantine writes must
-complete before checkpoint advancement. The actual validation snippet passed
-focused valid, invalid, deterministic, and unknown-payment cases with
-postponed annotations under local Python 3.9; the integration snippets require
-Python 3.10 or later. No Snowflake, PostgreSQL, or Airflow integration was run.
-Continue checking the remaining examples, tests, references, prerequisite order,
-and advertised topics before recording dispositions.
-`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint reported
-three existing unrelated warnings. The local production preview displayed the
-timestamp rejection, Snowflake testing distinction and corrected quick answer.
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Extract phase | Substantive | Part 04 explains chunked PostgreSQL extraction, source time, overlap, lag and source-load considerations. |
+| Validation patterns | Substantive | Part 05 separates row validation and quarantine writes; the workshop tests invalid rows and rollback. |
+| Transform logic | Substantive | Part 06 demonstrates money calculations, enrichment and destination projection; its rules are illustrative. |
+| Load strategies | Substantive | Part 07 presents staging and a version-guarded Snowflake MERGE; the SQLite workshop uses its own local upsert, not Snowflake. |
+| Checkpointing | Substantive | Parts 03 and 09 cover atomic replacement, replay and quarantined rows; the workshop demonstrates a single-database transaction. |
+| Runnable local pipeline | Substantive | The Python/SQLite workshop runs extraction, validation, upsert, audit, checkpoint, rollback and repeat cases without a cloud account. |
+
+Review fixed false purity claims, malformed IDs and timestamp handling, the
+checkpoint retry path after corruption, the practice sequence after an all-rejected
+batch, overstatements about replica impact and MERGE guarantees, and misleading
+claims about running Snowflake SQL locally. It also clarified connection lifetime,
+regular staging-table cleanup, required quarantine writes and contract-verified
+source filters. The actual checkpoint and validator snippets passed focused local
+cases including repeated corrupt-file retries and malformed IDs, with postponed
+annotations under local Python 3.9; the integration snippets require Python 3.10
+or later. All ten listed official reference URLs returned HTTP 200; this does not
+establish every provider claim. No Snowflake, PostgreSQL or Airflow integration
+was run, and the 85-minute reading time is unmeasured.
+
+An earlier batch (`c108909`) passed `npm run validate:de`, `npm run lint` and
+`npm run build`; lint reported three existing unrelated warnings. Vercel
+reported success and the official lesson page displayed the timestamp check,
+Snowflake testing distinction and corrected quick answer. The additional
+corrections also passed `npm run validate:de`, `npm run lint`, and
+`npm run build`; lint retained the same three unrelated warnings. The local
+production preview showed the checkpoint-recovery fix and corrected practice.
+Deployment of this additional batch is pending.
 
 ## Next
 
-Review lesson 28 and continue sequentially. After these reviews, 29 lessons and 215
+Review lesson 29 and continue sequentially. After these reviews, 28 lessons and 209
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

@@ -366,6 +366,7 @@ source_db_url
         <CodeBox label="pipeline/checkpoint.py — reading the watermark">{`import json
 import os
 import logging
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -398,7 +399,7 @@ def load_watermark() -> datetime:
             raise ValueError("Checkpoint requires a timezone")
         log.info('Loaded watermark: %s', wm.isoformat())
         return wm
-    except (json.JSONDecodeError, KeyError, ValueError) as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError, ValueError) as e:
         log.error('Invalid checkpoint: %s', str(e))
         try:
             _archive_corrupt_checkpoint()
@@ -407,7 +408,7 @@ def load_watermark() -> datetime:
                 "Corrupt checkpoint could not be archived; recovery requires review"
             ) from archive_error
         raise RuntimeError(
-            "Corrupt checkpoint archived; recovery requires review"
+            "Corrupt checkpoint copied for review; original remains in place"
         ) from e`}</CodeBox>
 
         <Output>{`INFO Loaded watermark: 2026-08-20T02:45:00+00:00
@@ -450,11 +451,11 @@ INFO No checkpoint found — approved bootstrap: 2020-01-01T00:00:00+00:00
 
 
 def _archive_corrupt_checkpoint() -> None:
-    """Move a corrupt checkpoint to a dated archive rather than deleting it."""
+    """Copy the corrupt file; leave it in place so retries cannot bootstrap."""
     stamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S_%f')
     archive_path = CHECKPOINT_FILE.with_suffix(f'.corrupt.{stamp}')
-    CHECKPOINT_FILE.rename(archive_path)
-    log.warning('Archived corrupt checkpoint to: %s', str(archive_path))`}</CodeBox>
+    shutil.copy2(CHECKPOINT_FILE, archive_path)
+    log.warning('Copied corrupt checkpoint to: %s', str(archive_path))`}</CodeBox>
 
         <Output>{`INFO Checkpoint saved: 2026-08-20T03:00:12+00:00
 # if the process is killed before os.replace():
@@ -474,8 +475,9 @@ def _archive_corrupt_checkpoint() -> None:
           day. Each 15-minute incremental run extracts roughly 2,000 rows.
           But on a bad day — pipeline down for 3 hours, source writes catching up —
           a single run might need to process 40,000 rows. The extraction layer
-          must handle both cases without blowing memory or holding long-lived
-          database connections.
+          must handle both cases without loading the complete result into client
+          memory. A server-side cursor still keeps a connection and transaction
+          open during extraction; monitor their lifetime and source impact.
         </Para>
 
         <Para>
@@ -698,6 +700,9 @@ def validate_row(raw: dict) -> ValidationResult:
         return ValidationResult(False, None,
             f'updated_at before created_at for order {raw["order_id"]}')
 
+    if any(isinstance(raw[key], bool) or not isinstance(raw[key], (int, str))
+           for key in ('order_id', 'customer_id')):
+        return ValidationResult(False, None, 'invalid_order_or_customer_id')
     try:
         order_id = int(raw['order_id'])
         customer_id = int(raw['customer_id'])
@@ -712,6 +717,11 @@ def validate_row(raw: dict) -> ValidationResult:
             norm_method = 'unknown'
     else:
         norm_method = None
+
+    payment_status = raw.get('payment_status')
+    if payment_status is not None and not isinstance(payment_status, str):
+        return ValidationResult(False, None,
+            f'invalid_payment_status for order {raw["order_id"]}')
 
     clean = {
         'order_id':            order_id,
@@ -728,7 +738,7 @@ def validate_row(raw: dict) -> ValidationResult:
         'discount_amount':     discount_amount,
         'status':              status,
         'payment_method':      norm_method,
-        'payment_status':      (raw.get('payment_status') or '').lower() or None,
+        'payment_status':      (payment_status or '').lower() or None,
         'created_at':          created_at,
         'updated_at':          updated_at,
         'delivered_at':        raw.get('delivered_at'),
@@ -904,10 +914,11 @@ def project_to_dest_schema(row: dict) -> dict:
         <Para>
           Loading is the most operationally sensitive step. A bad write pattern —
           one INSERT per row, no connection pooling, no transaction batching —
-          can make a 2,000-row load take 10 minutes instead of 10 seconds.
-          The production pattern uses bulk staging: load to a temporary table
-          via <code>write_pandas</code>, then MERGE to the destination in one
-          atomic SQL statement.
+          can make a load much slower; the actual difference needs measurement.
+          This integration pattern uses bulk staging: load to a per-run staging
+          table via <code>write_pandas</code>, then MERGE to the destination in
+          one SQL statement. The example creates and drops a regular staging table,
+          not a Snowflake TEMPORARY table; a crashed process can leave it behind.
         </Para>
 
         <Callout type="info">
@@ -1389,6 +1400,9 @@ def test_updated_before_created_fails():
 def test_invalid_identifier_is_rejected():
     assert validate_row(valid_order(order_id='not-an-id')).error == 'invalid_order_or_customer_id'
 
+def test_fractional_identifier_is_not_truncated():
+    assert validate_row(valid_order(order_id=1.5)).error == 'invalid_order_or_customer_id'
+
 def test_naive_timestamp_is_rejected():
     result = validate_row(valid_order(updated_at=datetime(2026, 8, 20)))
     assert 'invalid_timezone_aware_timestamp' in result.error`}</CodeBox>
@@ -1638,17 +1652,16 @@ Total duration: 12.9s (DAG deadline: 8 min — not breached)`}</Output>
 # Diagnosis — check the DLQ file referenced in the alert:
 $ head -n1 /data/dlq/orders_run-abc123.ndjson | python3 -m json.tool
 # {"error": "invalid_status: 'test_payment' for order 9284891", "row": {...}}
-# {"error": "invalid_status: 'test_payment' for order 9284892", "row": {...}}
 # → a load test is running against the orders system, and 'test_payment'
 #   is a status our validator correctly rejects
 
-# Fix — do NOT add 'test_payment' to VALID_STATUSES. Filter it at the source:
+# Fix — first confirm the source contract identifies test records explicitly.
+# For this hypothetical source, the owner confirms the marker below. Filter it:
 #   In extract.py, add to EXTRACT_SQL:
-#   AND COALESCE(notes, '') NOT ILIKE '%test%'
 #   AND (status IS NULL OR LOWER(status) NOT LIKE 'test!_%' ESCAPE '!')
-# NULL notes otherwise make NOT (notes ILIKE ...) evaluate to NULL, and
 # '_' in LIKE is a wildcard unless escaped. NULL status remains available
-# for validation/DLQ rather than being silently filtered out.
+# for validation/DLQ. Do not filter free text or assume a prefix denotes
+# test traffic without a verified source contract and impact review.
 
 # Verification:
 $ python -m pipeline.main --date 2026-08-20
@@ -1753,7 +1766,7 @@ Finally I wrap this in an Airflow DAG with max_active_runs=1 to limit concurrent
 
 If the checkpoint is saved before the destination write, and the write then fails (network error, Snowflake timeout, schema mismatch), the next run starts from the advanced checkpoint — after the data that should have been written. The rows that were extracted but not successfully written are skipped forever. The destination has a permanent gap.
 
-If the checkpoint is saved after the destination write, and the checkpoint save fails or the process is killed between the write and the save, the next run starts from the previous checkpoint — before the data that was just written. It re-extracts and re-processes those rows. Because the destination uses upsert semantics (a MERGE — Snowflake's equivalent of Postgres's ON CONFLICT DO UPDATE), re-processing rows that already exist updates them to the same values — no duplicates, no corruption. This is exactly the idempotency principle: safe to rerun.
+If the checkpoint is saved after the destination write, and the checkpoint save fails or the process is killed between the write and the save, the next run starts from the previous checkpoint — before the data that was just written. It re-extracts and re-processes those rows. A replay-safe MERGE can preserve business state when its source version ordering is reliable, its target keys are unique, and concurrent writers are controlled. MERGE alone does not establish those conditions, and quarantined rows require their own replay path.
 
 In this design, advance only after each extracted row has either been durably merged or recorded in the quarantine. Quarantined rows still need a separate recovery path; bounded timestamp overlap also cannot guarantee capture of every source change.
 
@@ -1840,7 +1853,7 @@ The overall philosophy: write pure functions wherever possible (transformation, 
           },
           {
             q: 'Picking a schedule interval without checking how fast the source data actually changes',
-            a: 'A 15-minute schedule on a table that batches writes once an hour just means 3 of every 4 runs process zero rows for no reason, burning compute and cluttering the monitoring table. A schedule slower than the source\'s actual write cadence, on the other hand, silently violates the SLA. Check the source\'s real update frequency before picking a cron interval, don\'t assume it.',
+            a: 'A 15-minute schedule on a source that changes hourly can produce empty runs and unnecessary overhead, depending on timing and design. A slower schedule may violate the freshness objective, but the result depends on the agreed threshold, source visibility and processing time. Measure all three before choosing a cadence.',
           },
         ].map((item, i) => (
           <div key={i} style={{
@@ -2013,9 +2026,9 @@ with TemporaryDirectory() as directory:
     db.close()`}</WorkshopCode>
         <p>The audit has four original events but current state has two orders: event grain and entity grain differ. The all-rejected batch still advances the checkpoint because both rejection records commit durably with reasons in the same transaction; repeating it does not duplicate audit rows. A single-writer assumption keeps the example short; concurrent workers need an explicit claim/lock or serialization policy.</p>
         <h3>Practice: inject a failure</h3>
-        <p>Raise an exception immediately after the first order write inside the transaction. Verify the audit, orders and checkpoint all roll back. Remove the fault and retry. Then add a fifth event correcting order 9 and confirm that it is loaded without duplicating the earlier orders.</p>
+        <p>Raise an exception immediately after the first order write inside the transaction. Verify the audit, orders and checkpoint all roll back. Remove the fault and retry. After the all-rejected batch has advanced the checkpoint to 6, add event 7 correcting order 9 and confirm that it is loaded without duplicating the earlier orders.</p>
         <WorkshopAnswer>
-          <p>After the injected exception, all three tables must retain their prior committed state. The retry processes the same source events safely. Event 5 creates order 9 while audit event 4 remains a historical rejection. If an approved process repairs event 4 in place instead, implement a distinct quarantine-replay path: the normal high-watermark extractor will not reread older sequence numbers.</p>
+          <p>After the injected exception, all three tables must retain their prior committed state. The retry processes the same source events safely. Event 7 creates order 9 while audit event 4 remains a historical rejection. If an approved process repairs event 4 in place instead, implement a distinct quarantine-replay path: the normal high-watermark extractor will not reread older sequence numbers.</p>
           <p>Assessment: explain which guarantees come from the database transaction and which come from the source sequence and primary keys. A local test establishes these mechanics; it does not benchmark a distributed cloud system.</p>
         </WorkshopAnswer>
         <p>Official references: <a href="https://docs.python.org/3/library/sqlite3.html">SQLite transactions and parameter binding</a>; <a href="https://docs.python.org/3/library/os.html#os.replace">Python os.replace</a>; <a href="https://docs.pydantic.dev/latest/concepts/pydantic_settings/">Pydantic Settings</a>; <a href="https://docs.snowflake.com/en/developer-guide/python-connector/python-connector-api#write_pandas">Snowflake write_pandas</a>; <a href="https://docs.snowflake.com/en/sql-reference/sql/merge">Snowflake MERGE</a>; <a href="https://docs.snowflake.com/en/sql-reference/constraints-overview">Snowflake constraints</a>; <a href="https://docs.snowflake.com/en/sql-reference/account-usage/query_history">Snowflake query history</a>; <a href="https://docs.snowflake.com/en/sql-reference/account-usage/warehouse_metering_history">Snowflake warehouse metering</a>; <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/deadline-alerts.html">Airflow Deadline Alerts</a>; <a href="https://airflow.apache.org/docs/apache-airflow/3.4.1/faq.html">Airflow concurrency FAQ</a>.</p>
