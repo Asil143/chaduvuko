@@ -1392,11 +1392,49 @@ privacy-destination integration was run, and legal applicability remains an
 authorized privacy/legal decision. The 70-minute estimate is unmeasured.
 `npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
 three unrelated warnings. The local production preview showed the narrower
-grants, address policy and lineage caveat. Production deployment and live
-verification are pending.
+grants, address policy and lineage caveat. Commit `13d3626` was deployed
+successfully by Vercel; the official page showed those changes.
+
+## Lesson 44: Security and Compliance
+
+Source: [`security-compliance.tsx`](../../content/data-engineering/security-compliance.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Least-privilege permissions lab | Substantive | Part 04 uses separate disposable PostgreSQL identities and explicit allowed/denied operations. |
+| Personal-data classification | Substantive | Part 03 compares identifiers, contextual linkage, sensitive categories and minimization. |
+| GDPR scope and request duties | Substantive | Part 05 and interview prep discuss Article 3 scope and owner-approved rights decisions and response. |
+| CCPA/CPRA rights and current rules | Substantive | Part 06 compares covered roles, rights and current-source checks; legal applicability requires an owner. |
+| California breach-notification scope | Substantive | Part 06 distinguishes the separate statute from CCPA and notes conditions and exceptions. |
+| Pseudonymisation versus anonymisation | Substantive | Part 03 and workshop distinguish linkable derived identifiers from an assessed anonymous dataset. |
+| Crypto-erasure preconditions | Substantive | Part 05 and interview prep distinguish key scheduling, all-copy coverage, restoration and legal decisions. |
+| Destination-level deletion evidence | Substantive | Workshop defines approved destinations, failed/missing work and evidence rather than treating one DELETE as complete. |
+| Restore and replay verification | Substantive | Part 05 and workshop require restore isolation and reapplication of approved decisions. |
+
+Review replaced unsafe libpq `require` guidance with certificate and hostname
+verification, clarified that storage encryption and masking do not replace
+access control or field encryption, and removed blanket claims that names and
+cities are not sensitive. The illustrative secrets URI now encodes reserved
+characters and configures server verification without logging credentials. The
+masking example uses a separately approved unmasking role. The quick answer,
+workshop and references were reviewed.
+
+[PostgreSQL libpq TLS guidance](https://www.postgresql.org/docs/current/libpq-ssl.html),
+[California Civil Code §1798.82](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.82.&lawCode=CIV)
+and the [California Privacy Protection Agency regulations page](https://cppa.ca.gov/regulations/)
+were checked for the corresponding points; this is not a comprehensive or
+permanent verification of every legal claim. `python3 scripts/test-de-secret-uri.py`
+exercises the extracted URI example with a synthetic local Secrets Manager
+stub, including reserved characters and verification parameters. No database,
+cloud, key-management, provider or privacy-workflow integration was run.
+The 75-minute estimate is unmeasured. `npm run validate:de`, `npm run lint`,
+and `npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed certificate verification, secret-URI configuration
+and personal-data clarifications. Production deployment and live verification
+are pending.
 
 ## Next
 
-Review lesson 44 and continue sequentially. After these reviews, 13 lessons and 81
+Review lesson 45 and continue sequentially. After these reviews, 12 lessons and 72
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

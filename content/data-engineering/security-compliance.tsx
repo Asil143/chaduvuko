@@ -291,12 +291,12 @@ export default function SecurityCompliancePage() {
       <Table
         headers={['Component', 'How to enforce TLS']}
         rows={[
-          ['PostgreSQL / any DB', 'Set sslmode=require in the connection string. Never use disable.'],
+          ['PostgreSQL / libpq', 'Use sslmode=verify-full with a trusted CA and the expected hostname; require alone does not generally verify the hostname.'],
           ['Kafka', 'Configure listeners with SSL protocol. Set security.protocol=SSL on producers and consumers.'],
           ['HTTP APIs', 'Always use https://. Reject http:// connections at load balancer level.'],
           ['Azure Blob / ADLS', 'Enforce HTTPS-only traffic on storage account. Enabled by default — do not disable it.'],
           ['S3 (AWS)', 'Bucket policy with aws:SecureTransport = false → Deny. This blocks HTTP access.'],
-          ['Cloud SQL / RDS', 'Enable require_ssl in DB flags. Provide CA certificate to application.'],
+          ['Cloud SQL / RDS', 'Enforce encrypted connections using the specific service and engine settings; configure clients to verify the server certificate and hostname.'],
         ]}
       />
 
@@ -313,9 +313,10 @@ export default function SecurityCompliancePage() {
         your customer records.
       </Para>
       <Para>
-        On all major cloud platforms, encryption at rest is enabled by default for object
-        storage (S3, Azure Blob, GCS) and managed databases. Your job is to make sure you
-        are using the right key type and haven't accidentally disabled it.
+        Many managed services enable storage encryption by default, but behavior depends on
+        the service and configuration. Verify the deployed service's setting and key
+        controls. An authorized storage API or database identity may still receive
+        plaintext, so encryption is not a substitute for access controls.
       </Para>
 
       <Table
@@ -323,7 +324,7 @@ export default function SecurityCompliancePage() {
         rows={[
           ['Provider-managed keys', 'The cloud provider manages the storage-encryption keys.', 'A common baseline. Confirm the service, account, and configuration actually enable it.'],
           ['Customer-managed keys', 'Your organization controls key policies, rotation settings, and selected lifecycle actions in KMS / Key Vault.', 'Use when a documented threat model, contract, or control requirement justifies the additional operations and recovery work. A key choice alone does not establish compliance.'],
-          ['Client-side encryption', 'You encrypt before sending to the cloud. Cloud never sees plaintext.', 'Highest sensitivity. Significant operational overhead. Rare in practice.'],
+          ['Client-side encryption', 'The client encrypts before sending; plaintext and keys can still be exposed to systems that process them.', 'Consider when the threat model justifies its key management, query and recovery costs.'],
         ]}
       />
 
@@ -364,20 +365,20 @@ def decrypt_field(encrypted_value: str) -> str:
       <CodeBlock lang="python" code={`# In your pipeline:
 row = {
     'user_id': 'U1234',
-    'name': 'Jordan Lee',             # Not sensitive — store as is
+    'name': 'Jordan Lee',             # Personal data: apply the approved access policy
     'email': encrypt_field('jordan@example.com'),   # Sensitive — encrypt
     'phone': encrypt_field('+1 512-555-0142'),       # Sensitive — encrypt
     'ssn_last4': encrypt_field('5678'),             # Sensitive — encrypt
-    'city': 'Austin',             # Not sensitive — store as is
+    'city': 'Austin',                 # May identify a person when combined with other data
 }
 
 # Key rotation: generate new key, decrypt with old, re-encrypt with new
 # This is an operational concern — document your key rotation schedule`} />
 
       <Callout type="info">
-        In a lakehouse (Delta Lake, Iceberg), column-level encryption is often handled by
-        the query engine (Databricks Unity Catalog, Apache Ranger) rather than application
-        code. Understand the tool your company uses. The concept is the same.
+        In a lakehouse, catalog or engine policies can restrict or mask column access,
+        but masking is not the same as encrypting each field. Verify the actual
+        storage, query-engine and key-management controls for your deployment.
       </Callout>
 
       {/* ── 3. PII handling ────────────────────────────────────────────── */}
@@ -425,9 +426,9 @@ row = {
 
       <Card title="2 — Classify and tag" accent="#0078d4">
         <Para>
-          Every table and column containing PII should be tagged in your data catalogue.
-          This is how you answer "where is our PII stored?" in 30 seconds instead of
-          30 days when an audit arrives.
+          Tag known personal-data fields in the catalogue and maintain coverage and
+          freshness evidence. A tag inventory helps discovery but can miss unregistered
+          copies, fields or consumers; reconcile it against other sources.
         </Para>
         <CodeBlock lang="sql" code={`-- Example: tagging in dbt schema.yml
 models:
@@ -495,7 +496,7 @@ def mask_ssn(ssn: str) -> str:
 CREATE OR REPLACE MASKING POLICY email_mask AS (val STRING)
 RETURNS STRING ->
   CASE
-    WHEN CURRENT_ROLE() IN ('DATA_ENGINEER', 'PRIVACY_ADMIN') THEN val
+    WHEN IS_ROLE_IN_SESSION('PII_UNMASKED_READER') THEN val
     ELSE CONCAT(LEFT(val, 2), '****@****.com')
   END;
 
@@ -505,7 +506,8 @@ ALTER TABLE customers
   SET MASKING POLICY email_mask;
 
 -- Analyst sees: jo****@****.com
--- Engineer sees: jordan@freshcart.com`} />
+-- Separately approved PII_UNMASKED_READER sees the original value.
+-- Partial masks remain potentially identifying; test inherited roles and other paths.`} />
       </Card>
 
       {/* ── 4. Access control ──────────────────────────────────────────── */}
@@ -930,6 +932,8 @@ log_audit_event('ACCESS_EXPORT', 'privacy_executor', 'orders', request_ref='req_
       <CodeBlock lang="python" code={`# Fetching secrets from AWS Secrets Manager at runtime
 import boto3
 import json
+import os
+from urllib.parse import quote, urlencode
 
 def get_secret(secret_name: str, region: str = 'us-east-1') -> dict:
     """Fetch a secret by name. Returns dict of key-value pairs."""
@@ -940,9 +944,14 @@ def get_secret(secret_name: str, region: str = 'us-east-1') -> dict:
 # In your pipeline
 db_secret = get_secret('freshcart/prod/postgres')
 connection_string = (
-    f"postgresql://{db_secret['username']}:{db_secret['password']}"
-    f"@{db_secret['host']}:{db_secret['port']}/{db_secret['dbname']}"
+    f"postgresql://{quote(db_secret['username'], safe='')}:"
+    f"{quote(db_secret['password'], safe='')}@{db_secret['host']}:"
+    f"{db_secret['port']}/{quote(db_secret['dbname'], safe='')}?"
+    + urlencode({'sslmode': 'verify-full', 'sslrootcert': os.environ['DB_CA_CERT']})
 )
+# Treat the resulting URI as a secret; do not print or log it. This example
+# assumes a trusted DNS hostname; use a driver's connection parameters when
+# host syntax or additional options require it.
 
 # Azure equivalent: use DefaultAzureCredential + Key Vault
 # from azure.keyvault.secrets import SecretClient
@@ -1042,7 +1051,7 @@ For versioned storage and backups, I would document how access is restricted, ho
 
 Two separate problems need two separate solutions. Encryption at rest protects data if the physical storage medium is compromised — someone gets unauthorized access to the disk or the storage account. But even encryption at rest doesn't stop a legitimate, authenticated database user from running a plain SELECT on sensitive columns — that's what column-level encryption is for, encrypting specific fields so only systems holding the decryption key can read the real value.
 
-In a mature architecture, all three layers exist together: TLS for data in motion, storage-level encryption at rest as a baseline, and column-level encryption on the specific fields (SSNs, payment data) where even authenticated access should be restricted.`,
+Use authenticated TLS and storage encryption alongside least-privilege access. Where the threat model justifies it, field-level encryption or tokenisation can add a separate boundary; its keys, processing services, query needs, rotation and recovery must be designed and tested. A masking policy is not the same control as field encryption.`,
           },
           {
             q: 'Q3. What is the difference between RBAC and ABAC, and when would you reach for each?',
@@ -1091,7 +1100,7 @@ For AWS KMS specifically, scheduling deletion moves a key to PendingDeletion and
         {[
           {
             q: 'Assuming default cloud encryption at rest means sensitive fields don\'t need column-level encryption',
-            a: 'Section 2 and this lesson\'s Misconceptions section both cover this — encryption at rest protects against physical storage theft, not against a legitimate but overly broad SELECT query. SSNs, payment data, and similar fields need column-level encryption on top of the default, not instead of thinking about it further.',
+            a: 'Storage encryption alone does not stop an authorized but overprivileged SELECT. Apply least privilege and choose field encryption, tokenization, masking or other controls from the threat model, while testing key access and alternative query paths.',
           },
           {
             q: 'Treating "the data was deleted from the warehouse table" as equivalent to a completed GDPR erasure request',
@@ -1222,7 +1231,7 @@ WHERE d.request_ref = 'demo-req-1'
           <p>Verify current table versions, object versions, exports, recipient systems, and downstream outputs. Restore an older backup in isolation and confirm the required deletion/suppression is reapplied before serving data. Record the test inputs, destination checks, timestamps, and evidence references so a reviewer can reproduce the result.</p>
           <p>Crypto-erasure is one possible design only when the complete key hierarchy, plaintext copies, caches, replicas, exports, and recovery paths are covered. A scheduled key deletion is not a completed deletion event. Legal applicability, response periods, exceptions, and retention decisions come from the responsible privacy process; no single control set establishes compliance in every jurisdiction.</p>
         </WorkshopAnswer>
-        <p>Official references: <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR (Articles 3, 4, 12, 17, 19 and 33)</a>, <a href="https://www.oag.ca.gov/privacy/ccpa">California DOJ consumer-rights guidance</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.82.&lawCode=CIV">California Civil Code §1798.82</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV">California Civil Code §1798.140 definitions</a>, <a href="https://cppa.ca.gov/regulations/">current CPPA laws, regulations and thresholds</a>, <a href="https://cppa.ca.gov/announcements/2025/20250923.html">CPPA regulation timelines</a>, and <a href="https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html">AWS KMS key-deletion behavior</a>.</p>
+        <p>Official references: <a href="https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng">GDPR (Articles 3, 4, 12, 17, 19 and 33)</a>, <a href="https://www.oag.ca.gov/privacy/ccpa">California DOJ consumer-rights guidance</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.82.&lawCode=CIV">California Civil Code §1798.82</a>, <a href="https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV">California Civil Code §1798.140 definitions</a>, <a href="https://cppa.ca.gov/regulations/">current CPPA laws, regulations and thresholds</a>, <a href="https://cppa.ca.gov/announcements/2025/20250923.html">CPPA regulation timelines</a>, <a href="https://www.postgresql.org/docs/current/libpq-ssl.html">PostgreSQL libpq certificate verification</a>, and <a href="https://docs.aws.amazon.com/kms/latest/APIReference/API_ScheduleKeyDeletion.html">AWS KMS key-deletion behavior</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
