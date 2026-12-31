@@ -1100,10 +1100,40 @@ reviewed; the 60-minute reading time is unmeasured. No Spark, Delta, Iceberg,
 Databricks, Snowflake, Kafka or cloud integration was run.
 `npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
 three unrelated warnings. A local production preview displayed the CDC and
-rollback guidance. Production deployment and live verification are pending.
+rollback guidance. Commit `b074ccd` was deployed successfully by Vercel; the
+official lesson showed the Bronze-table distinction, retained delete sequences,
+and cutover rollback guidance.
+
+## Lesson 36: NoSQL Stores for Data Engineers
+
+Source: [`nosql-stores-data-engineers.tsx`](../../content/data-engineering/nosql-stores-data-engineers.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Document stores | Substantive | Part 02 covers nested aggregates, bounded documents, MongoDB write scope and analytical flattening. |
+| Key-value stores | Substantive | Part 03 covers key design, DynamoDB access patterns, asynchronous TTL and consistency modes. |
+| Wide-column stores | Substantive | Part 04 models Cassandra partitions and clustering, contrasting Bigtable and DynamoDB terminology. |
+| Access patterns | Substantive | Parts 01–04 and the workshop map aggregate, exact-key and region-day queries to models, with partition sizing trade-offs. |
+| Consistency trade-offs | Substantive | Part 05 distinguishes transaction boundaries and product-specific MongoDB, DynamoDB, Cassandra and Bigtable behavior. |
+| Analytics ingestion | Substantive | Part 06 discusses snapshots, change feeds, deletes, source impact, replay, retention and reconciliation. |
+
+Review expanded the snapshot/CDC handoff and recovery guidance, explaining
+the prerequisites for an overlap, why stable keys cannot recover unrecorded
+changes, why counts alone are insufficient, and why a new snapshot cannot
+reconstruct missing history. The modeled example is not a vendor API recipe.
+The quick answer and both workshop exercises were reviewed. DynamoDB
+[Streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html),
+Cassandra [CDC](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/cdc.html)
+(the documentation page identified itself as prerelease), and Bigtable
+[replication](https://docs.cloud.google.com/bigtable/docs/replication-overview)
+documentation were checked. No database or cloud integration was run and
+the 60-minute reading time is unmeasured. `npm run validate:de`, `npm run lint`,
+and `npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed the added handoff guidance. Production deployment and
+live verification are pending.
 
 ## Next
 
-Review lesson 36 and continue sequentially. After these reviews, 21 lessons and 151
+Review lesson 37 and continue sequentially. After these reviews, 20 lessons and 145
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

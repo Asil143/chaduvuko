@@ -137,14 +137,27 @@ Google Cloud Bigtable
         <SectionTag text="// Part 06 — Make Operational Data Useful for Analytics" />
         <SectionTitle>Plan Snapshots, Changes, Deletes, and Schema Drift</SectionTitle>
         <Para>Operational stores are optimized for application behavior, not necessarily for full analytical scans. A data pipeline may use a consistent snapshot followed by change data capture, periodic incremental exports, or application events. Each method has a correctness boundary: snapshot isolation, checkpoint position, delete representation, source retention, and schema-change handling. Confirm whether the source can capture updates and deletes before setting expectations for historical completeness.</Para>
-        <Para>Keep an immutable raw representation where appropriate, add ingestion metadata such as extraction time and source sequence, and normalize into analytics-friendly tables with explicit keys and types. Protect the source with rate limits, read replicas or export services where supported, bounded concurrency, and backpressure. Reconciliation counts between source and landing layers detect missing ranges and duplicate delivery.</Para>
+        <Para>Keep an immutable raw representation where appropriate, add ingestion metadata such as extraction time and source sequence, and normalize into analytics-friendly tables with explicit keys and types. Protect the source with rate limits, read replicas or export services where supported, bounded concurrency, and backpressure. Compare counts by consistent source boundary and partition, but also check keys, source positions and representative values: a missing row and a duplicate can cancel out in a count.</Para>
         <ul style={{ paddingLeft: 22, color: 'var(--text)', lineHeight: 1.9 }}>
           <li>Document store: preserve nested source data and version parsing rules when flattening.</li>
           <li>Key-value store: avoid assuming key scans provide a low-cost consistent snapshot.</li>
           <li>Wide-column store: export by partition ranges and monitor hot partitions and source impact.</li>
           <li>All models: test delete propagation, replay, schema changes, credentials, and retention.</li>
         </ul>
-        <Para>A reliable bootstrap needs a defined boundary between the initial snapshot and subsequent changes. Use the source’s supported export/change-capture mechanism to establish that boundary; if the source cannot provide one atomic handoff, use an overlap/backfill strategy with deterministic event keys, idempotent application, and reconciliation. Persist a source cursor only with the corresponding durable sink progress. Retrying an extraction is normal; a stale checkpoint, expired source history, or non-idempotent sink can create gaps or duplicates.</Para>
+        <Para>A reliable bootstrap needs a defined boundary between the initial snapshot and subsequent changes. Use the source’s supported export/change-capture mechanism to establish that boundary. Where an atomic handoff is unavailable, an overlap/backfill strategy is safe only when the source provides enough retained changes, ordering or version information, and delete coverage to reconcile the overlap. Stable event keys and idempotent writes prevent some duplicates but do not recover an unrecorded update or delete. If those prerequisites are unavailable, agree on a write pause, another supported capture mechanism, or a documented limitation rather than claiming a complete replica.</Para>
+        <Para>Persist a source cursor only after its corresponding sink writes are durable; coordinate them atomically where possible, or make replay safe when they cannot share a transaction. Retrying an extraction is normal; a stale checkpoint, expired source history, or non-idempotent sink can create gaps or duplicates. A fresh snapshot may rebuild current state, but it cannot recreate historical transitions that were never retained.</Para>
+        <CodeBox language="Snapshot and changes — a modeled boundary">{`Assume the source supports an ordered change position and a consistent snapshot:
+  1. Capture the snapshot at position 100 and retain the change feed.
+  2. Load snapshot rows to a staging target, preserving keys and versions.
+  3. Apply changes after 100 in source order, including deletes; replay must
+     leave the same result and must not let an older update undo a delete.
+  4. Compare source and target at the same later position, checking keys and
+     values as well as counts. Publish only after reconciliation.
+  5. Advance the durable cursor after the matching sink changes are durable.
+
+If capture starts after a delete that is absent from both the snapshot and
+the retained feed, neither overlap nor deduplication can reconstruct it.
+This is a conceptual contract, not an API recipe for every NoSQL product.`}</CodeBox>
         <CodeBox language="Source-specific extraction constraints">{`MongoDB change streams
   Persist resume tokens and resume with the same pipeline/options. The oplog
   must still contain the history needed by the token. Pre/post images require
@@ -162,7 +175,7 @@ Apache Cassandra CDC
   The configured CDC disk limit is a production guardrail: when CDC space is
   exhausted, writes to CDC-enabled tables can be rejected until space is freed.
   Monitor consumer progress, disk headroom, and recovery before enabling it.`}</CodeBox>
-        <Para>These are examples of different operational contracts, not a universal CDC API. Preserve raw changes with source position and ingestion time, represent deletes explicitly (for example, a tombstone/event type), and keep schema versions or parsing rules so replay remains possible. Reconcile source/export counts and high-water marks; if required source history expires, document how a fresh snapshot will restore completeness.</Para>
+        <Para>These are examples of different operational contracts, not a universal CDC API. Preserve raw changes with source position and ingestion time, represent deletes explicitly (for example, a tombstone/event type), and keep schema versions or parsing rules so replay remains possible. Reconcile source/export counts, keys and high-water marks at comparable boundaries; if required source history expires, document how a fresh snapshot can restore current state and what history cannot be recovered.</Para>
       </section>
 
       <section style={{ marginBottom: 56 }}>
