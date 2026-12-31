@@ -1310,11 +1310,52 @@ Protobuf, schema registry, dbt or PostgreSQL integration was run. The 75-minute
 estimate is unmeasured. `npm run validate:de`, `npm run lint`, and `npm run
 build` passed; lint retained three unrelated warnings. The local production
 preview showed the INR filter, missing-source check, Avro default and alias
-guidance and reservation fix. Production deployment and live verification are
-pending.
+guidance and reservation fix. Commit `1e80b99` was deployed successfully by
+Vercel; the official page showed the missing-source check and Avro guidance.
+
+## Lesson 42: Data Observability
+
+Source: [`monitoring-observability.tsx`](../../content/data-engineering/monitoring-observability.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Consumer-visible freshness and completeness | Substantive | Parts 02 and 05 and the workshop distinguish expected intervals from job success and committed publication. |
+| SLI, SLO, SLA and error budgets | Substantive | Part 02 and interview prep define the denominator, target and whole-interval budget. |
+| Missing-run-safe interval identity | Substantive | Parts 02 and 05 persist expected schedule rows and left-join run records. |
+| Stable run and attempt identity | Substantive | Part 03 illustrates orchestration identity and separate task attempts. |
+| OpenTelemetry traces and bounded metrics | Substantive | Parts 01 and 07 explain traces, context propagation and metric-label cardinality; no telemetry integration was run. |
+| Airflow 2.x SLA vs Airflow 3.4.1 Deadline Alerts | Substantive | Part 04 and error library distinguish callback timing and consumer-data monitoring. |
+| CloudWatch field discovery | Substantive | Interview prep and error library explain log class and explicit parsing limits. |
+| DLQ depth, age and idempotent replay | Substantive | Part 06 measures pending depth/age and outlines idempotent recovery and typed failures. |
+| Alert deduplication and recovery evidence | Substantive | Part 04 models interval/fault identity and a separate resolved state. |
+| Seasonal anomaly baselines | Substantive | Anomaly Detection section illustrates same-weekday history and missing/small-baseline states. |
+| On-call and runbook design | Substantive | Parts 04 and 09 and interview prep cover routing, escalation, recovery preconditions and post-incident improvement. |
+
+Review fixed the dashboard table definition's missing `published_at` column
+and prevented a successful run without a completion timestamp from appearing
+healthy. The alert example now derives identity from unambiguous canonical
+UTC tuples, targets the database's unique incident tuple, and clears stale
+resolution fields when reopening an incident. The fictional runbook no longer
+instructs automatic acceptance of a new source value or an unqualified rerun;
+it requires owner review, safe replay and verification. The quick answer,
+workshop and references were reviewed.
+
+The [Airflow 3.4.1 migration guide](https://airflow.apache.org/docs/apache-airflow/3.4.1/howto/sla-to-deadlines.html),
+[CloudWatch field discovery reference](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/CWL_AnalyzeLogData-discoverable-fields.html)
+and [OpenTelemetry overview](https://opentelemetry.io/docs/specs/otel/overview/)
+were accessible. `python3 scripts/test-de-observability.py` checks the extracted
+identity function and adapted dashboard query with SQLite fixtures; the
+single-run fixtures do not test PostgreSQL's latest-run selection, transactions,
+or concurrent upserts. No Airflow, CloudWatch, OpenTelemetry, PostgreSQL, DLQ
+or alert-provider integration was run. The card and lesson now both show the
+unmeasured 75-minute estimate. `npm run validate:de`, `npm run lint`, and
+`npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed the corrected table definition, dashboard check,
+incident identity guidance and safer runbook. Production deployment and live
+verification are pending.
 
 ## Next
 
-Review lesson 42 and continue sequentially. After these reviews, 15 lessons and 101
+Review lesson 43 and continue sequentially. After these reviews, 14 lessons and 90
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

@@ -81,7 +81,7 @@ export default function MonitoringObservabilityModule() {
       title="Data Observability — Freshness, SLOs, Logs, Metrics, and Alerting"
       description="Measure consumer-visible freshness and completeness, define service objectives, instrument pipeline logs, metrics and traces, detect missing intervals, and operate actionable alerts and recovery workflows."
       section="Data Engineering — Lesson 42"
-      readTime="70 min"
+      readTime="75 min"
     >
 
       {/* ── Part 01 — Monitoring vs Observability ─────────────────────── */}
@@ -492,26 +492,49 @@ Runbook:   {runbook_url}
 -- Example key: 'freshcart:silver_orders:2026-03-17T08:00Z:VALIDATION_REJECT'
 -- A retry updates last_attempt_at and keeps one incident state.
 -- Resolution requires committed output and consumer/interval verification.`}</CodeBox>
-        <CodeBox label="Python: deduplicate and update an alert state record">{`def alert_key(pipeline: str, interval_end: str, error_code: str) -> str:
-    return f"{pipeline}:{interval_end}:{error_code}"
+        <CodeBox label="Python: deduplicate and update an alert state record">{`import json
+from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid5
+
+def alert_key(pipeline: str, interval_end: str, error_code: str) -> str:
+    timestamp = datetime.fromisoformat(interval_end.replace('Z', '+00:00'))
+    if timestamp.utcoffset() is None:
+        raise ValueError('Interval end must have a timezone')
+    canonical = timestamp.astimezone(timezone.utc).isoformat()
+    identity = json.dumps([pipeline, canonical, error_code], separators=(',', ':'))
+    return str(uuid5(NAMESPACE_URL, identity))
 
 def incident_update(db, pipeline: str, interval_end: str,
                     error_code: str, run_id: str, attempt_at: str) -> str:
     key = alert_key(pipeline, interval_end, error_code)
     # UPSERT the alert state; do not compare free-form message text.
-    db.execute(
+    result = db.execute(
         "INSERT INTO monitoring.alert_state "
         "(alert_key,pipeline_name,expected_interval_end,run_id,error_code,"
         " status,first_seen_at,last_attempt_at) "
         "VALUES (:key,:pipeline,:interval,:run,:error,'open',:now,:now) "
-        "ON CONFLICT (alert_key) DO UPDATE SET "
+        "ON CONFLICT (pipeline_name,expected_interval_end,error_code) DO UPDATE SET "
         "run_id=EXCLUDED.run_id, last_attempt_at=EXCLUDED.last_attempt_at,"
+        " acknowledged_at=CASE WHEN monitoring.alert_state.status='resolved'"
+        " THEN NULL ELSE monitoring.alert_state.acknowledged_at END,"
+        " resolved_at=CASE WHEN monitoring.alert_state.status='resolved'"
+        " THEN NULL ELSE monitoring.alert_state.resolved_at END,"
+        " resolution_evidence=CASE WHEN monitoring.alert_state.status='resolved'"
+        " THEN NULL ELSE monitoring.alert_state.resolution_evidence END,"
         " status=CASE WHEN monitoring.alert_state.status='resolved'"
-        " THEN 'open' ELSE monitoring.alert_state.status END",
+        " THEN 'open' ELSE monitoring.alert_state.status END RETURNING alert_key",
         {"key": key, "pipeline": pipeline, "interval": interval_end,
          "run": run_id, "error": error_code, "now": attempt_at},
     )
-    return key`}</CodeBox>
+    return result.fetchone()[0]`}</CodeBox>
+        <Para>
+          Canonicalize timezones before deriving an identifier, and use the
+          database&rsquo;s unique incident tuple as the conflict target. A reopened
+          incident clears the previous resolution evidence; retain the full
+          transition history in a separate audit log in production. Execute
+          the upsert in a committed transaction using your PostgreSQL
+          client&rsquo;s actual parameter syntax and retry policy.
+        </Para>
       </section>
 
       <Divider />
@@ -534,6 +557,7 @@ def incident_update(db, pipeline: str, interval_end: str,
     run_id TEXT NOT NULL PRIMARY KEY, pipeline_name VARCHAR(100) NOT NULL, dag_id VARCHAR(100),
     interval_start TIMESTAMPTZ NOT NULL, run_date DATE NOT NULL,
     scheduled_at TIMESTAMPTZ NOT NULL, started_at TIMESTAMPTZ, completed_at TIMESTAMPTZ,
+    published_at TIMESTAMPTZ,
     status VARCHAR(20) NOT NULL,   -- running/success/failed/skipped
     rows_extracted BIGINT, rows_rejected BIGINT, rows_written BIGINT, duration_sec DECIMAL(10,2),
     published_interval_end TIMESTAMPTZ, coverage_status VARCHAR(20),
@@ -562,6 +586,7 @@ SELECT e.pipeline_name, e.interval_end,
          WHEN r.status = 'running' THEN 'RUNNING'
          WHEN r.status = 'success'
            AND (r.coverage_status IS DISTINCT FROM 'complete'
+                OR r.completed_at IS NULL
                 OR r.published_at IS NULL
                 OR r.published_interval_end IS NULL
                 OR r.published_interval_end < e.interval_end) THEN 'STALE / INCOMPLETE'
@@ -849,14 +874,14 @@ Owner: data-platform on-call
 **Failure 1: accepted_values test fails for 'status' column**
 Cause: Orders team added a new status value.
 Fix:
-  1. python dlq_reprocess.py --dry-run --pipeline silver_orders --date {DATE}
-  2. Add new status to VALID_STATUSES in pipeline/validate.py
-  3. dbt run -s silver_orders && dbt test -s silver_orders
-  4. python dlq_reprocess.py --pipeline silver_orders --date {DATE}
-Time to fix: 30 minutes.
+  1. Preserve the affected interval and check the source contract and impact.
+  2. Review the new status with source and consumer owners before changing policy.
+  3. Dry-run the scoped replay; verify idempotency, permissions and rollback.
+  4. Deploy the approved change, replay safely, reconcile and verify publication.
 
 **Failure 2: source freshness check fails (Bronze > 6 hours old)**
-Fix: Check silver_ingestion Airflow DAG, trigger a manual run.
+Fix: Check the ingestion DAG, source availability, interval and checkpoint.
+     Replay only the approved interval after verifying idempotency and source retention.
 Escalate to: the source-system owner if ingestion issue persists beyond the
 locally agreed response window.`}</CodeBox>
 
@@ -988,7 +1013,7 @@ Propagate a stable orchestration run ID across retries and stages; record task-a
           },
           {
             q: 'Writing runbook steps as vague investigation prompts instead of exact commands',
-            a: '"Investigate the error" tells an on-call engineer nothing they didn\'t already know from the alert. Part 09\'s runbook excerpt works because every step is copy-pasteable — an exact command, an exact file, an exact re-run instruction — which is what actually gets an unfamiliar engineer through an incident at 2 AM.',
+            a: 'A useful runbook identifies specific evidence, owners, approval requirements, safe recovery steps and verification. Include versioned commands only after checking their scope, permissions, idempotency and rollback behavior against the deployed environment.',
           },
         ].map((item, i) => (
           <div key={i} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, padding: '24px 28px', marginBottom: 20 }}>
