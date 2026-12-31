@@ -136,7 +136,7 @@ export default function SlowlyChangingDimensionsModule() {
             {[
               { type: 'Type 0', color: '#888888', summary: 'Retain original — keep the value designated as original.' },
               { type: 'Type 1', color: '#00e676', summary: 'Overwrite — update in place, no history kept.' },
-              { type: 'Type 2', color: '#7b61ff', summary: 'Add row — full history preserved via multiple rows.' },
+              { type: 'Type 2', color: '#7b61ff', summary: 'Add row — retained captured versions represent history.' },
               { type: 'Type 3', color: '#f97316', summary: 'Add column — keep one level of history in a separate column.' },
               { type: 'Type 4', color: '#4285f4', summary: 'Mini-dimension — profile attributes are split from the base dimension.' },
               { type: 'Type 5', color: '#06b6d4', summary: 'Type 4 + Type 1 — expose the current mini-dimension profile through an outrigger.' },
@@ -213,13 +213,16 @@ ON CONFLICT (customer_id) DO UPDATE SET
 ;
 -- registration_date is never overwritten even if source sends a different value.
 
--- Verification: confirm no Type 0 column was ever changed
-SELECT customer_id, COUNT(DISTINCT registration_date) AS date_versions
-FROM dimension_history_table
-GROUP BY customer_id
-HAVING COUNT(DISTINCT registration_date) > 1;`}</CodeBox>
+-- Verification needs an independently retained authoritative original value:
+SELECT c.customer_id, c.registration_date, b.original_registration_date
+FROM silver.customers c
+JOIN original_registration_baseline b ON b.customer_id = c.customer_id
+WHERE c.registration_date IS DISTINCT FROM b.original_registration_date;
+-- Also check baseline completeness and uniqueness; unmatched records need review.`}</CodeBox>
 
-        <Output>{`-- Returns: 0 rows — if any rows returned, a Type 0 column was changed incorrectly.`}</Output>
+        <Output>{`-- Zero rows means the matched current values agree with the baseline.
+-- It cannot prove that no intermediate value was changed and later restored;
+-- that requires retained audit history. Include NULLs in the comparison.`}</Output>
 
         <SubTitle>SCD Type 1 — Overwrite</SubTitle>
 
@@ -381,7 +384,7 @@ JOIN dim_customer c ON f.customer_id = c.customer_id AND c.is_current = TRUE
           { attr: 'customer.tier', type2: 'Yes', reason: 'Customer tier at the time of purchase drives cohort analysis. Was this order placed when they were a silver or gold customer? The answer affects churn and upgrade analysis.' },
           { attr: 'store.manager_name', type2: 'Maybe', reason: 'If the business asks "how did each manager perform during their tenure?" — Type 2. If historical manager accuracy is never needed — Type 1.' },
           { attr: 'customer.phone_number', type2: 'No', reason: 'Contact information — reports never ask "what was the customer\'s phone number when they placed that order?" Type 1 is correct.' },
-          { attr: 'product.price', type2: 'Careful', reason: 'Product dimension should NOT store price — price changes so frequently it belongs in the fact table as a measured amount, not a dimension attribute.' },
+          { attr: 'product.price', type2: 'Careful', reason: 'Record the actual charged price at the transaction grain. A separately governed list price can also be modeled as a dimension attribute when that is the business question; history and refresh requirements still matter.' },
           { attr: 'store.is_active', type2: 'No', reason: 'Operational flag. Historical orders from a closed store are still valid historical data. Type 1 is fine — the store\'s current active status does not affect the historical analysis.' },
         ].map((row, i) => (
           <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr auto 2fr', gap: 12, padding: '10px 16px', background: i % 2 === 0 ? 'var(--surface)' : 'var(--bg2)', borderRadius: 6, marginBottom: 4, alignItems: 'start' }}>
@@ -396,7 +399,8 @@ JOIN dim_customer c ON f.customer_id = c.customer_id AND c.is_current = TRUE
         </div>
 
         <CodeBox label="Illustrative PostgreSQL loader — explicit source-time and transaction assumptions">{`# PostgreSQL + Psycopg 3; configure the connection with dict_row.
-# Inputs are deduplicated source changes, ordered by effective_at per customer.
+# Inputs are deduplicated source changes, ordered by effective_at per customer
+# across batches as well as within a batch. All events are full after-images.
 # Serialize writes per customer (or lock keys); route late corrections to a
 # history-repair path rather than pretending they are new current changes.
 # customer_sk is a database identity, not a hand-built hash.
@@ -411,6 +415,21 @@ def load_dim_customer_scd2(source_rows, dest_conn):
 
     with dest_conn.transaction():
         for row in source_rows:
+            customer_id = row['customer_id']
+            effective_at = row['effective_at']  # timezone-aware business time
+            if effective_at is None:
+                raise ValueError('Missing source effective time')
+            # A progress row also locks new customers, for which there is no
+            # existing dimension row to lock. Bootstrap progress for existing
+            # customers from authoritative event history before using this loader.
+            dest_conn.execute("""
+                INSERT INTO customer_scd_progress (customer_id, last_effective_at)
+                VALUES (%s, NULL) ON CONFLICT (customer_id) DO NOTHING
+            """, (customer_id,))
+            progress = dest_conn.execute("""
+                SELECT last_effective_at FROM customer_scd_progress
+                WHERE customer_id = %s FOR UPDATE
+            """, (customer_id,)).fetchone()
             seen = dest_conn.execute("""
                 SELECT 1 FROM processed_scd_events
                 WHERE source_system = %s AND source_change_id = %s
@@ -418,9 +437,6 @@ def load_dim_customer_scd2(source_rows, dest_conn):
             if seen is not None:
                 stats['replayed'] += 1
                 continue
-
-            customer_id = row['customer_id']
-            effective_at = row['effective_at']  # timezone-aware business time
             existing = dest_conn.execute("""
                 SELECT customer_sk, city, tier, phone_masked, email_hashed,
                        valid_from
@@ -428,6 +444,12 @@ def load_dim_customer_scd2(source_rows, dest_conn):
                 WHERE customer_id = %s AND is_current = TRUE
                 FOR UPDATE
             """, (customer_id,)).fetchone()
+
+            last_effective_at = progress['last_effective_at']
+            if (existing is None) != (last_effective_at is None):
+                raise ValueError('Dimension and event progress need reconciliation')
+            if last_effective_at is not None and effective_at <= last_effective_at:
+                raise ValueError('Late or same-time event needs history repair')
 
             if existing is None:
                 dest_conn.execute("""
@@ -483,6 +505,11 @@ def load_dim_customer_scd2(source_rows, dest_conn):
                 elif not type1_changed:
                     stats['unchanged'] += 1
 
+            # Advance progress even for Type 1-only and unchanged events.
+            dest_conn.execute("""
+                UPDATE customer_scd_progress SET last_effective_at = %s
+                WHERE customer_id = %s
+            """, (effective_at, customer_id))
             # This ledger insert shares the dimension transaction. A retry
             # after commit is skipped; a failed batch rolls back both writes.
             dest_conn.execute("""
@@ -496,9 +523,19 @@ def load_dim_customer_scd2(source_rows, dest_conn):
           This is an illustrative PostgreSQL/Psycopg 3 batch, not a portable
           warehouse procedure. Its contract requires a mapping row factory,
           timezone-aware <code>effective_at</code>, a unique source change ID,
-          ordered changes per customer, a <code>processed_scd_events</code>
+          complete after-images, ordered changes per customer across all
+          batches, a <code>customer_scd_progress</code> table keyed by customer
+          ID with nullable <code>last_effective_at TIMESTAMPTZ</code>, a
+          <code>processed_scd_events</code>
           ledger with a unique key on <code>(source_system, source_change_id)</code>,
-          and one serialized writer per customer. A source <code>updated_at</code>
+          and one serialized writer per customer. The source must guarantee that
+          a change ID always names the same immutable event; otherwise detect
+          conflicting reuses before treating them as replay. Batch transactions
+          must also handle database deadlocks with a bounded safe retry. Existing dimensions require a
+          trusted initial progress value from their complete event history; the
+          version start alone is insufficient when later Type 1 or unchanged
+          events occurred. This example stops rather than guessing that value.
+          A source <code>updated_at</code>
           value is not automatically business-effective time. If the source
           cannot provide event time, record observation time separately and do
           not claim point-in-time business accuracy.
@@ -599,7 +636,8 @@ snapshots:
     unique_key     = 'customer_id',
     strategy       = 'check',
     check_cols     = ['city', 'tier'],   -- ONLY these columns trigger a new version
-    -- Changing phone_masked does NOT create a new version (Type 1 for that column)
+    -- Changing phone_masked alone does NOT create a new snapshot version.
+    -- A separate downstream policy is needed to overwrite it as Type 1.
     hard_deletes   = 'invalidate',      -- dbt v1.9+; verify adapter support
 ) }}
 SELECT * FROM {{ source('silver', 'customers') }}
@@ -817,7 +855,7 @@ customer_sk  customer_id  city    previous_city  tier    previous_tier
 
         <CodeBox label="A query Type 3 enables, and its three structural limitations">{`-- Revenue from customers who recently moved to each city:
 SELECT city AS current_city,
-    SUM(CASE WHEN f.order_date > c.city_changed_at THEN f.order_amount ELSE 0 END)
+    SUM(CASE WHEN f.order_date >= c.city_changed_at THEN f.order_amount ELSE 0 END)
         AS revenue_after_move,
     previous_city AS came_from
 FROM fct_orders f JOIN dim_customer c USING (customer_sk)
@@ -1139,7 +1177,7 @@ maintaining duplicated current attributes.`}</Output>
             { type: 'Type 1 (Overwrite)', history: '✗ No history', pit: '✗ No — joins always to current', current: '✓ Simple — one row', complexity: 'Low', best: 'Corrections, contact info, flags where history irrelevant' },
             { type: 'Type 2 (Add Row)', history: 'Retained captured versions', pit: '✓ Yes — via version key or time-range lookup', current: 'Current-row lookup or separate current view', complexity: 'Medium', best: 'Attributes needing event-time values, such as city or tier' },
             { type: 'Type 3 (Add Column)', history: '✓ Bounded previous value', pit: '✗ No — one row, no version control', current: '✓ Current column', complexity: 'Low–Medium', best: 'A defined current-versus-previous reporting question' },
-            { type: 'Type 4 (Mini-Dimension)', history: 'Profile history via the fact key if retained', pit: '✓ Via profile_sk stored on the fact row', current: '✓ Via mini-dimension join', complexity: 'Medium', best: 'Separating selected profile attributes from the base dimension' },
+            { type: 'Type 4 (Mini-Dimension)', history: 'Profile history via the fact key if retained', pit: '✓ Via profile_sk stored on the fact row', current: 'Requires a current entity-to-profile mapping', complexity: 'Medium', best: 'Separating selected profile attributes from the base dimension' },
             { type: 'Type 5 (Type 4 + Type 1)', history: 'Type 4 fact profile plus current profile reference', pit: '✓ Via the fact profile_sk', current: '✓ Via current-profile outrigger', complexity: 'Medium–High', best: 'Current profile attributes must be available from the base dimension' },
             { type: 'Type 6 (1+2+3)', history: 'Retained Type 2 versions', pit: '✓ Via city column', current: '✓ Via current_city column (no filter)', complexity: 'High', best: 'Consumers frequently need both event-time and current attributes' },
             { type: 'Type 7 (Dual Keys)', history: 'Retained Type 2 versions', pit: '✓ Via Type 2 version key', current: '✓ Via durable key + current-row join', complexity: 'High', best: 'Both views are needed without copying current attributes to every version' },
@@ -1281,21 +1319,30 @@ inflated and Seattle looks deflated.`}</Output>
 
           <SubSubTitle>Step 3 — estimating the impact, and the migration plan</SubSubTitle>
 
-          <CodeBox label="Quantifying how much revenue was misattributed">{`SELECT c.city AS wrong_city, DATE_PART('year', f.order_date) AS year,
+          <CodeBox label="Estimating misattribution for the one verified customer">{`SELECT c.city AS wrong_city, DATE_PART('year', f.order_date) AS year,
     COUNT(*) AS affected_orders, SUM(f.order_amount) AS misattributed_revenue
 FROM fct_orders f
 JOIN dim_customer c ON f.customer_sk = c.customer_sk
-JOIN bronze.customers_cdc cdc ON f.customer_id = cdc.customer_id
-    AND f.order_date < '2026-02-01'   -- orders placed before the move
-WHERE c.city = 'Austin'          -- currently attributed to Austin
-  AND cdc.city = 'Seattle'        -- but were actually in Seattle
-  AND cdc._change_type = 'insert' -- initial registration city
+WHERE f.customer_id = 4201938
+  AND f.order_date >= DATE '2024-01-15'
+  AND f.order_date < DATE '2026-02-01'
+  AND c.city = 'Austin'  -- current Type 1 attribution
+  AND EXISTS (
+      SELECT 1 FROM bronze.customers_cdc cdc
+      WHERE cdc.customer_id = f.customer_id
+        AND cdc.city = 'Seattle' AND cdc._change_type = 'insert'
+  )
 GROUP BY 1, 2;`}</CodeBox>
 
           <Output>{`MODELED OUTPUT FOR THIS FICTIONAL DATASET:
-18,234 orders, $1.47 million attributed to Austin instead of Seattle.
+For this modeled customer: 18,234 orders and $1.47 million attributed to
+Austin instead of Seattle, summed across the illustrated years.
 These values are assumptions for the exercise, not measurements from a real
 company or a claim about industry incidence.
+This estimate assumes the inspected customer has exactly the verified city
+timeline shown above; generalizing to other customers requires their own
+validated event-time intervals. EXISTS prevents duplicate CDC rows from
+multiplying orders, but does not itself establish a complete timeline.
 
 MIGRATION PLAN:
 1. Validate that Bronze contains complete, ordered change events and an

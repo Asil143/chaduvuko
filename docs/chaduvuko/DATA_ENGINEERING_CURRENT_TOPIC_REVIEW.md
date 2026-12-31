@@ -1162,11 +1162,47 @@ reading time is unmeasured.
 three unrelated warnings. The first build's postbuild validation timed out in
 an unrelated error-handling workshop; standalone validation and a full build
 passed on retry. The local production preview showed the corrected boundary
-and snapshot/dimension-match guidance. Production deployment and live
-verification are pending.
+and snapshot/dimension-match guidance. Commit `149f372` was deployed
+successfully by Vercel; the official page showed the corrected boundary and
+snapshot/dimension-match guidance.
+
+## Lesson 38: Slowly Changing Dimensions
+
+Source: [`slowly-changing-dimensions.tsx`](../../content/data-engineering/slowly-changing-dimensions.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| SCD Types 0–7 | Substantive | Parts 02–08 define the numbered patterns and compare their historical and current-state uses. |
+| Type 2 half-open intervals | Substantive | Part 03, the quick answer and workshop show adjacent exclusive-end versions and boundary lookups. |
+| Event-time fact joins | Substantive | Parts 03 and 07 compare stored version keys, time-range lookup and current-profile reporting. |
+| dbt snapshots | Substantive | Part 04 describes snapshot strategies, configuration, observed-history limits and migration. |
+| CDC and late corrections | Substantive | Parts 03–04 and interview question 7 discuss source order, replay, history repair and downstream restatement. |
+| Valid time and recorded time | Substantive | Parts 03–04 and interview questions 5 and 7 distinguish source-effective and observed time. |
+| Types 4 and 5 mini-dimensions | Substantive | Part 06 compares fact-time profile keys with a separately maintained current-profile outrigger. |
+| Types 6 and 7 hybrid reporting | Substantive | Parts 06–07 contrast copied current attributes with dual-key current lookups. |
+| Retention and governance | Substantive | Parts 02–04 and interview questions discuss source evidence, correction history, identity and privacy limits. |
+
+Review fixed the loader's missing per-customer progress across Type 1-only and
+unchanged events; late and tied events now stop for repair. The example requires
+full after-images, an immutable event identity, a trusted existing-state
+bootstrap, coordinated writers and durable progress. The actual function was
+exercised with a transactional mock for replay, stale Type 1 rejection, rollback
+and Type 2 boundaries; no PostgreSQL or Psycopg integration was run. Review
+also corrected the Type 0 verification claim, dbt untracked-column behavior,
+Type 3 date boundary and Type 4 current-profile lookup, and scoped the modeled
+misattribution query to the verified customer without multiplying CDC rows.
+[dbt check_cols](https://docs.getdbt.com/reference/resource-configs/check_cols)
+and PostgreSQL's [INSERT documentation](https://www.postgresql.org/docs/current/sql-insert.html)
+were checked. The quick answer and workshop were reviewed; the 60-minute
+reading time is unmeasured.
+
+`npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
+three unrelated warnings. The local production preview displayed the progress,
+late-event and snapshot guidance. Production deployment and live verification
+are pending.
 
 ## Next
 
-Review lesson 38 and continue sequentially. After these reviews, 19 lessons and 139
+Review lesson 39 and continue sequentially. After these reviews, 18 lessons and 130
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
