@@ -520,6 +520,25 @@ EFFECTIVITY SATELLITE (for relationship end dates):
 -- Step 1: compute hashdiff from a fixed, typed payload tuple.
 -- jsonb_build_array preserves NULL vs empty and avoids delimiter ambiguity.
 BEGIN;
+        -- This example accepts at most one observation per parent in a batch.
+        -- Do not collapse multiple meaningful changes without an explicit policy.
+        DO $$
+        BEGIN
+            IF EXISTS (
+                SELECT customer_id::text FROM staging.stg_customers
+                WHERE customer_id IS NOT NULL
+                GROUP BY customer_id::text HAVING COUNT(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Multiple observations for a customer need ordered processing';
+            END IF;
+            IF EXISTS (
+                SELECT hub_customer_hk FROM raw_vault.sat_customer_orders_db
+                WHERE load_end_dts IS NULL
+                GROUP BY hub_customer_hk HAVING COUNT(*) > 1
+            ) THEN
+                RAISE EXCEPTION 'Multiple current satellite rows need repair';
+            END IF;
+        END $$;
 CREATE TEMP TABLE changed_rows ON COMMIT DROP AS
 WITH staged AS (
     SELECT
@@ -567,6 +586,21 @@ SELECT * FROM changed;`}</CodeBox>
         </Para>
         <CodeBox label="End-dated satellite illustration — update interval metadata and insert successor">{`-- End-dated variant: perform steps atomically and serialize writes per
 -- parent key (or use an equivalent platform-safe concurrency strategy).
+-- CURRENT_TIMESTAMP is the transaction start time in PostgreSQL. If it is
+-- not strictly later than the current version, fail instead of creating an
+-- invalid interval. Reconcile or retry under the agreed timestamp policy.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM changed_rows s
+        JOIN raw_vault.sat_customer_orders_db cur
+          ON s.hub_customer_hk = cur.hub_customer_hk
+         AND cur.load_end_dts IS NULL
+        WHERE s.load_dts <= cur.load_dts
+    ) THEN
+        RAISE EXCEPTION 'Non-increasing load time needs reconciliation';
+    END IF;
+END $$;
 -- Step 3: expire the prior current row for changed parent keys.
 UPDATE raw_vault.sat_customer_orders_db
 SET load_end_dts = CURRENT_TIMESTAMP
@@ -667,10 +701,12 @@ OPTIONAL PIT STRUCTURE:
   snapshot grain, late-arrival handling, and business-effective versus
   load-time semantics determine what the result means.
 
-  PIT_CUSTOMER (daily snapshots):
+  PIT_CUSTOMER (daily snapshots; assume both satellites share the same
+  governed entity key). For source-local Hubs, first resolve the identities
+  through an approved mapping and retain each satellite's actual parent key.
   hub_customer_hk   snapshot_dts          sat_ord_ldts           sat_loy_ldts
   HK_freshcart_42  2026-03-17 23:59:59   2026-02-02 06:00:00    2024-03-01 09:00:00
-  HK_freshcart_42  2026-03-16 23:59:59   2024-01-15 06:00:00    2024-03-01 09:00:00
+  HK_freshcart_42  2026-01-31 23:59:59   2024-01-15 06:00:00    2024-03-01 09:00:00
 
   QUERY with PIT (equality join; benchmark on the target platform):
   SELECT sc.city, sc.tier, sl.loyalty_points
@@ -760,12 +796,12 @@ result against direct temporal joins on the target platform and data shape.`}</O
           a second <code>AS</code>. The hash algorithm and normalization settings are project-level
           variables, not arguments passed in place of a column alias.
         </Para>
-        <CodeBox label="AutomateDV — staging model with hashed_columns metadata">{`# STAGING MODEL (stg_orders.sql)
+        <CodeBox label="AutomateDV — staging model with hashed_columns metadata">{`{# STAGING MODEL: stg_orders.sql #}
 {% set yaml_metadata %}
 source_model:
   staging: orders
 derived_columns:
-  LOAD_DTS: CURRENT_TIMESTAMP()
+  LOAD_DTS: INGESTED_AT  # stable ingestion timestamp supplied by the source
   RECORD_SOURCE: "!freshcart_orders_db"
   EFFECTIVE_FROM: EFFECTIVE_FROM  # optional source business-effective timestamp
 hashed_columns:
@@ -776,9 +812,11 @@ hashed_columns:
   HUB_ORDER_HK:
     - RECORD_SOURCE
     - ORDER_ID
+  # Hash definitions in the same stage cannot reference each other's aliases.
   LNK_ORDER_CUSTOMER_HK:
-    - HUB_CUSTOMER_HK
-    - HUB_ORDER_HK
+    - RECORD_SOURCE
+    - ORDER_ID
+    - CUSTOMER_ID
   ORDER_HASHDIFF:
     is_hashdiff: true
     columns:
@@ -794,16 +832,23 @@ hashed_columns:
     source_model=metadata_dict['source_model'],
     derived_columns=metadata_dict['derived_columns'],
     hashed_columns=metadata_dict['hashed_columns']
-) }}
-
-# dbt_project.yml controls hashing for the project; algorithm choice and
-# supported options depend on the pinned AutomateDV version and adapter:
+) }}`}</CodeBox>
+        <CodeBox label="dbt_project.yml — example project configuration">{`# Supported options depend on the pinned AutomateDV version and adapter.
 vars:
   hash: MD5`}</CodeBox>
         <Para>
-          The link hash uses the hub hash keys, and the hashdiff includes the business key with
-          payload columns. Check the installed AutomateDV version and its hash configuration before
-          adopting this example. Pin AutomateDV, dbt Core, and the adapter
+          The link hash here uses the source-qualified business keys directly:
+          AutomateDV's documented stage scoping does not make one newly hashed
+          alias available to another hash in the same stage. This link-key
+          contract differs from the earlier PostgreSQL example that hashes Hub
+          keys; do not mix the two without a planned key migration. The
+          <code> INGESTED_AT</code> source field must be stable across retries;
+          a view's evaluation-time timestamp is not a durable load timestamp.
+          The hashdiff includes the business key with payload columns. AutomateDV
+          normalization and serialization are not automatically identical to
+          the earlier Python or PostgreSQL examples; define and test one contract
+          for every cooperating writer. Check the installed AutomateDV version and
+          its hash configuration before adopting this example. Pin AutomateDV, dbt Core, and the adapter
           together, then compile and test generated SQL against the target
           warehouse; macro options and compatibility evolve by release.
         </Para>
@@ -812,7 +857,7 @@ vars:
         </p>
 
         <SubSubTitle>The hub, link, and satellite models — each just configuration over an AutomateDV macro</SubSubTitle>
-        <CodeBox label="AutomateDV — hub, link, and satellite model configs">{`# HUB MODEL (hub_customer.sql):
+        <CodeBox label="AutomateDV — hub, link, and satellite model configs">{`{# HUB MODEL: hub_customer.sql #}
 {{ config(materialized='incremental', unique_key='hub_customer_hk') }}
 {{- automate_dv.hub(
     src_pk       = 'hub_customer_hk',
@@ -822,7 +867,7 @@ vars:
     source_model = 'stg_orders',
 ) -}}
 
-# LINK MODEL (lnk_order_customer.sql):
+{# LINK MODEL: lnk_order_customer.sql #}
 {{ config(materialized='incremental', unique_key='lnk_order_customer_hk') }}
 {{- automate_dv.link(
     src_pk       = 'lnk_order_customer_hk',
@@ -832,7 +877,7 @@ vars:
     source_model = 'stg_orders',
 ) -}}
 
-# SATELLITE MODEL (sat_order_details.sql):
+{# SATELLITE MODEL: sat_order_details.sql #}
 {{ config(materialized='incremental', unique_key=['hub_order_hk','load_dts']) }}
 {{- automate_dv.sat(
     src_pk       = 'hub_order_hk',
@@ -880,8 +925,9 @@ vars:
         <TryThis>
           If you have access to a dbt project (or the sample above), compare how much
           configuration a single AutomateDV hub() call needs versus the raw SQL in
-          Part 04's hub-loading pattern. The macro is generating the exact same
-          INSERT-IF-NOT-EXISTS logic — just without hand-writing it per table.
+          Part 04's hub-loading pattern. Inspect the compiled SQL and compare
+          its deduplication, incremental and concurrency behavior; do not
+          assume it is identical to the hand-written PostgreSQL example.
         </TryThis>
       </section>
 
@@ -1146,7 +1192,7 @@ The critical mistake is choosing a model because it sounds more enterprise-grade
           {
             error: `Satellite creates a new version row on every pipeline run — thousands of versions per entity with seconds between them`,
             cause: 'The hash_diff computation includes a pipeline-generated timestamp column (processing_timestamp, ingested_at) that changes on every run. Since this column always has a new value, hash_diff always differs from the previous row, and a new version is inserted every run even when actual business attributes are unchanged.',
-            fix: 'Remove all pipeline-generated metadata columns from hash_diff. Include only source business attributes: city, tier, phone_masked. Never include ingested_at, load_dts, or any timestamp computed at load time. Recompute hash_diff correctly. Clean up duplicate rows by keeping one row per distinct attribute set, expiring the redundant versions.',
+            fix: 'Exclude pipeline-generated load metadata from the payload hash_diff unless an explicit contract requires it. Include the intended business attributes, version the definition, and test unchanged versus changed payloads. Preserve the existing history and assess a governed repair before changing it: collapsing all rows with the same payload can erase a legitimate A → B → A transition. Reconcile dependent as-of results and retain required audit evidence.',
           },
           {
             error: `Link table is missing rows — some order-customer relationships never loaded even though both entities exist in their hubs`,

@@ -1198,11 +1198,48 @@ reading time is unmeasured.
 
 `npm run validate:de`, `npm run lint`, and `npm run build` passed; lint retained
 three unrelated warnings. The local production preview displayed the progress,
-late-event and snapshot guidance. Production deployment and live verification
-are pending.
+late-event and snapshot guidance. Commit `ab9ee7f` was deployed successfully
+by Vercel; the official page showed the progress table, late-event rejection
+and snapshot-column guidance.
+
+## Lesson 39: Data Vault 2.0
+
+Source: [`data-vault.tsx`](../../content/data-engineering/data-vault.tsx).
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Hubs, Links and Satellites | Substantive | Part 02 defines identity, relationship and payload-history roles and their contracts. |
+| Source-local and enterprise keys | Substantive | Parts 02–03 distinguish namespaces from governed cross-source identities. |
+| Canonical hash encoding | Substantive | Part 03 and the workshop discuss tuple, type, field order and normalization contracts. |
+| Load and effective time | Substantive | Parts 02 and 04–05 distinguish arrival history from business-effective time. |
+| Append-only and end-dated history | Substantive | Part 04 compares stored interval updates with derived append-only timelines. |
+| Effectivity and multi-active satellites | Substantive | Parts 02, 04 and 07 describe relationship lifecycle, child keys and product-specific implementations. |
+| PIT workload trade-offs | Substantive | Part 05 and interview question 3 address as-of selection, refresh, cost and late-arrival semantics. |
+| AutomateDV and dbt | Substantive | Part 07 presents staging and hub/link/satellite macro configurations with version caveats. |
+| Governed source reconciliation | Substantive | Parts 05 and 09 cover matching evidence, source precedence, lineage and consumer validation. |
+
+Review fixed the PIT example's mismatched as-of timestamp and made its
+shared-identity assumption explicit. It added fail-closed checks for multiple
+staged observations, duplicate current satellite rows and non-increasing load
+time to the illustrative end-dated transaction. The AutomateDV example no
+longer references a newly hashed alias from another hash in the same stage;
+it uses a source-stable ingestion timestamp, separates project YAML from SQL
+and distinguishes its key contract from the PostgreSQL illustration. The
+repair guidance now preserves meaningful A → B → A history. The quick answer
+and workshop were reviewed.
+
+[AutomateDV stage scoping](https://automate-dv.readthedocs.io/en/latest/macros/stage_macro_configurations/),
+its [staging tutorial](https://automate-dv.readthedocs.io/en/latest/tutorial/tut_staging/)
+and PostgreSQL's [date/time documentation](https://www.postgresql.org/docs/current/functions-datetime.html)
+were checked. A local date fixture checked the illustrated PIT selections.
+No PostgreSQL, dbt, AutomateDV or warehouse integration was run; the 60-minute
+reading time is unmeasured. `npm run validate:de`, `npm run lint`, and
+`npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed the added checks, PIT date and staging caveat.
+Production deployment and live verification are pending.
 
 ## Next
 
-Review lesson 39 and continue sequentially. After these reviews, 18 lessons and 130
+Review lesson 40 and continue sequentially. After these reviews, 17 lessons and 121
 tags remain without a disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
