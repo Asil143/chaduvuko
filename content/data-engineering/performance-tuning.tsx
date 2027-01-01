@@ -76,8 +76,8 @@ export default function PerformanceTuningModule() {
           The most common performance mistake is applying optimisations without
           diagnosing the bottleneck. A data engineer who reads &ldquo;use broadcast
           joins for small tables&rdquo; and adds broadcast hints to every join will
-          create out-of-memory errors on joins where the &ldquo;small&rdquo; table is actually
-          500 MB. Every performance optimisation has a cost and a context. The
+          risk out-of-memory errors when the build side is larger than the available
+          memory budget. Every performance optimisation has a cost and a context. The
           correct approach is always: measure first, identify the bottleneck,
           understand why it is slow, then apply the targeted fix.
         </Para>
@@ -256,10 +256,11 @@ ADAPTIVE QUERY EXECUTION (AQE — Spark 3.0+):
 
         <CodeBox label="Stages tab — the red flags to look for">{`Each row = one stage. Key columns:
   Duration:      total wall-clock time for this stage
-  Input:         bytes read from storage (I/O bound if very high)
-  Shuffle Read:  bytes read from previous stage's shuffle (network bound)
-  Shuffle Write: bytes written to next stage's shuffle (network bound)
-  Spill (Mem/Disk): data that didn't fit in memory, written to disk
+  Input:         bytes read; compare storage throughput with elapsed time
+  Shuffle Read:  local and remote shuffle input; inspect their breakdown
+  Shuffle Write: shuffle output; compare write time and throughput
+  Spill (Mem/Disk): memory and disk representations of spilled data;
+                    their byte counts are not necessarily equal
 
 RED FLAGS:
   Stage takes 30 min, Input = 2 TB → inspect scan, throughput and pruning
@@ -279,9 +280,9 @@ RED FLAGS:
   ONE TASK IS 10× SLOWER → investigate skew, hardware, GC and retries
 
 EXECUTORS TAB:
-  Cores used: should be near max during active stages
-  Memory used / total: if consistently > 80% → consider more memory
-  Task time vs GC time: if GC > 10% of task time → memory pressure`}</CodeBox>
+  Cores used: compare utilisation to expected parallelism and capacity
+  Memory and GC: compare trends, task sizes, spill and application baseline
+  Avoid treating a fixed percentage alone as proof of the root cause.`}</CodeBox>
 
         <Para>
           Stage- and task-level metrics describe what actually happened when
@@ -541,8 +542,8 @@ WHERE created_at >= '2026-03-17'::TIMESTAMPTZ
 
         <CodeBox label="Columnar storage rewards selecting only what you need">{`-- SLOW: reads all 200 columns
 SELECT * FROM fct_orders_wide WHERE date = '2026-03-17';
--- BigQuery bills for ALL columns × ALL rows. Snowflake reads all
--- column micro-partition data.
+-- Projection can increase data read. Partition and metadata pruning,
+-- selected columns, cache and pricing model affect the actual cost.
 
 -- FAST: only read needed columns
 SELECT order_id, store_id, order_amount, customer_tier
@@ -591,7 +592,7 @@ SELECT o.order_id, o.order_amount,
 FROM silver.orders o;
 -- A mature optimizer may decorrelate or cache it; verify EXPLAIN ANALYZE.
 
--- FAST: window function, computed once over all rows
+-- Alternative: window function over the relevant groups
 SELECT order_id, order_amount,
     CASE WHEN store_id IS NULL OR date IS NULL THEN NULL
          ELSE AVG(order_amount) OVER (PARTITION BY store_id, date) END
