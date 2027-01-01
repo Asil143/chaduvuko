@@ -1549,8 +1549,8 @@ The next partial correction qualifies executor-memory, shuffle and spill
 diagnostics, warehouse cost and window-function claims. The first validation
 attempt stalled in the Python syntax-check subprocess and was stopped; a
 subsequent `npm run validate:de`, `npm run lint`, and `npm run build` passed.
-Lint retained three unrelated warnings. This correction still needs production
-publication and live verification.
+Lint retained three unrelated warnings. Commit `bb56664` was deployed; Vercel
+reported it ready and the official lesson displayed the diagnostic corrections.
 
 Remaining review: finish checking the complete lesson, exercises and references
 and assign all eight topic dispositions with locators and rationales. The new
