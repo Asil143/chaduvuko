@@ -1282,7 +1282,7 @@ print(dict(sorted(placement.items())))`,
       question: 'During a network partition, what does the CAP theorem say you must choose between?',
       options: ['Speed and cost', 'Consistency and availability', 'Durability and isolation', 'Reads and writes'],
       answer: 1,
-      explanation: 'Partitions are unavoidable, so during one a system either rejects some requests or serves possibly stale data.',
+      explanation: 'During a partition, a distributed service cannot guarantee both linearizability and a non-error response to every request at every non-failed node. Actual behavior depends on the operation and configuration.',
     },
   },
 

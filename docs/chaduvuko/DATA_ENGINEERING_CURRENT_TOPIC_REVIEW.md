@@ -1430,11 +1430,52 @@ cloud, key-management, provider or privacy-workflow integration was run.
 The 75-minute estimate is unmeasured. `npm run validate:de`, `npm run lint`,
 and `npm run build` passed; lint retained three unrelated warnings. The local
 production preview showed certificate verification, secret-URI configuration
-and personal-data clarifications. Production deployment and live verification
-are pending.
+and personal-data clarifications. Vercel reported the production deployment
+ready; the official lesson page showed `sslmode=verify-full` and
+`sslrootcert` in the corrected guidance.
+
+## Lesson 45: Distributed Systems — review in progress
+
+Source: [`distributed-systems.tsx`](../../content/data-engineering/distributed-systems.tsx).
+The lesson, workshop, interview answers and Data Engineering quick answer
+have been inspected, but the complete source and every advertised tag have
+not yet received a finished, source-verified disposition.
+
+This partial batch corrects quorum and linearizability claims, distinguishes
+PostgreSQL replay timestamps from replica lag, and removes claims that
+checkpointing or an arbitrary upsert guarantees exactly-once effects. The
+versioned snapshot example now rejects stale retries under its stated
+immutable-version precondition; it does not implement conflict detection or
+general event deduplication. It also distinguishes a watermark from causal
+ordering, fixes salting guidance, qualifies FLP and consensus, and explains
+saga compensation and two-phase-commit recovery. Fictional workplace examples
+are labeled rather than attributed to actual companies.
+
+The [PostgreSQL replication guide](https://www.postgresql.org/docs/18/warm-standby.html)
+distinguishes replay (`remote_apply`) from other acknowledgement settings;
+the [INSERT reference](https://www.postgresql.org/docs/18/sql-insert.html)
+documents the conflict-update condition. The
+[Spark Structured Streaming guide](https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html)
+describes query and sink behavior. `python3 scripts/test-de-distributed-snapshot.py`
+exercises the extracted upsert with SQLite for duplicate, newer and stale
+snapshots and separate dates. It is not a PostgreSQL concurrency test, does
+not test conflicting payload detection, and does not run Spark, Kafka, cloud
+storage or a distributed cluster.
+
+Validation for this partial batch: `npm run validate:de`, `npm run lint`, and
+`npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed the versioned snapshot, watermark and saga
+corrections. Production deployment and live verification for this batch
+remain to be checked.
+
+Remaining review: verify all lesson examples and version-specific product
+claims, especially broadcast/shuffle plans, physical partition placement,
+replication conflict handling, official references and every advertised topic.
+Review quick-answer registry precedence and run the complete verification and
+deployment checks before marking this lesson complete.
 
 ## Next
 
-Review lesson 45 and continue sequentially. After these reviews, 12 lessons and 72
-tags remain without a disposition in this ledger. External service integrations
+Finish lesson 45 and continue sequentially. Twelve lessons and 72 tags remain
+without a finished disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
