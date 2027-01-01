@@ -234,13 +234,13 @@ EXAMPLE EXECUTION PLAN:
   available cores. A formula or default is not a universal optimum.
 
   Default shuffle partitions: spark.sql.shuffle.partitions = 200
-  200 is too low for large datasets, too high for small ones. Tune per job:
+  200 may be unsuitable for a particular workload. Benchmark per job:
     spark.conf.set('spark.sql.shuffle.partitions', '400')
 
 ADAPTIVE QUERY EXECUTION (AQE — Spark 3.0+):
   spark.conf.set('spark.sql.adaptive.enabled', 'true')
-  AQE automatically adjusts partition count after each shuffle based on
-  actual data sizes. Spark 3.2+ enables AQE by default, but managed
+  AQE can coalesce eligible post-shuffle partitions based on observed sizes.
+  Spark 3.2+ enables AQE by default, but managed
   platforms or older runtimes may differ; verify the effective configuration.
   Test whether coalescing, join conversion and skew handling help this workload
   rather than assuming an automatic setting is universally beneficial.`}</CodeBox>
@@ -363,7 +363,7 @@ FILE SIZE WITHIN PARTITIONS:
 
         <SubSubTitle>In-memory partitioning — during computation</SubSubTitle>
 
-        <CodeBox label="Reducing partition count, and co-partitioning for joins">{`        # Spark can combine small files or split larger ones into input partitions:
+        <CodeBox label="Reducing partition count, and co-partitioning for joins">{`# Spark can combine small files or split larger ones into input partitions:
 df = spark.read.parquet('s3://freshcart/silver/orders/')
 df.rdd.getNumPartitions()   # inspect the actual input partition count
 
@@ -432,7 +432,8 @@ Threshold: spark.sql.autoBroadcastJoinThreshold = 10 MB in Spark 3.5 defaults
            (verify the runtime's effective setting)
 Mechanism: small table broadcast to ALL executors → hash table in memory
            large table stays in place → each partition queries the hash table
-No shuffle is needed in this join strategy. The build side must fit
+A broadcast hash join can avoid redistributing the streamed side for the join.
+Broadcast and other stages still move data. The build side must fit
 in memory on each relevant executor; assess runtime and cost before calling it fastest.
 
 WHEN TO USE:
@@ -746,8 +747,8 @@ Confirm the adapter's transaction and retry behavior for delete+insert.`}</CodeB
         <SubSubTitle>File compaction — solving the small file problem</SubSubTitle>
 
         <CodeBox label="The problem, and how to diagnose it">{`A dbt incremental merge writes a few thousand rows per run. Each run
-appends small Parquet files to the Delta table. After 90 days of daily
-runs: 90 small files in the partition, each requiring a separate S3 GET.
+may write small Parquet files to the Delta table. For illustration, after
+90 daily runs suppose the partition contains 90 small files.
   90 × 5 MB files and 1 × 450 MB file contain the same nominal bytes.
   Request count is not simply columns × files: readers may combine ranges,
   issue multiple requests or use cached metadata. Measure actual API metrics.
@@ -770,9 +771,12 @@ OPTIMIZE silver.orders ZORDER BY (store_id, order_date);
 -- AUTOMATING IN AIRFLOW — run after the daily dbt transformation:
 optimize_silver = BashOperator(
     task_id='optimize_silver_orders',
-    bash_command='databricks jobs run-now --job-id optimize_silver_orders_job',
+    bash_command='databricks jobs run-now 123456789',
 )
 dbt_silver >> dbt_gold >> optimize_silver
+# Illustrative numeric job ID. The current CLI waits for a terminal state by
+# default (20-minute timeout); configure a suitable timeout, verify success,
+# retries and idempotency, and test the installed version and permissions.
 
 -- VACUUM removes old unreferenced files and can limit time travel.
 -- Review reader/writer duration, stream lag, retention and recovery policy first.
@@ -823,10 +827,10 @@ finally:
 # Use approved, isolated output paths; coordinate publication and recovery.`}</CodeBox>
 
         <CodeBox label="When to cache, and when not to">{`WHEN TO CACHE:
-  ✓ Same DataFrame used 2+ times downstream in the same pipeline run
+  ✓ Consider for a DataFrame reused downstream in the same pipeline run
   ✓ Expensive intermediate result (join result) reused
   ✗ DataFrame only used once — cache adds overhead without benefit
-  ✗ Very large DataFrames that don't fit in memory — spills to disk, slower`}</CodeBox>
+  ? Large DataFrames may spill or be evicted; measure cache overhead and reuse.`}</CodeBox>
 
         <SubSubTitle>Optimisation 2 — push filters down to the source</SubSubTitle>
 
@@ -862,7 +866,8 @@ spark = SparkSession.builder \\
         <CodeBox label="No shuffle vs. full shuffle — know which one you need">{`        # repartition(n): requests n shuffle partitions, not equal-sized partitions.
 #   Use when data is severely unbalanced or you need a specific count.
 # coalesce(n): no shuffle, merges existing partitions.
-#   Use when reducing partition count AFTER filtering — avoids network traffic.
+#   Use when reducing partition count after filtering; fewer partitions can
+#   reduce parallelism and upstream work may still involve network traffic.
 
 df = (spark.read.parquet('/input/orders')
       .filter(col('date') == '2026-03-17'))
@@ -888,11 +893,11 @@ WHEN TO COALESCE: after an aggressive filter, or before writing to reduce
           },
           {
             wrong: '"Broadcast joins are always safe to force on the smaller-looking table"',
-            right: 'Part 04 and this lesson\'s Error Library both warn about the same failure: broadcasting a table that turns out to be larger than estimated sends that full size to every executor simultaneously, which is exactly how a "small" 800MB table becomes a 16GB OOM. Always verify the actual materialized size before forcing a broadcast hint.',
+            right: 'Part 04 and the Error Library warn that a broadcast may be larger in memory than estimated. Cluster-wide copies are not a single executor allocation; inspect per-executor memory, the plan and representative peak data.',
           },
           {
             wrong: '"dbt incremental models are always faster than a full rebuild"',
-            right: 'This lesson\'s Error Library documents the opposite happening: an incremental merge against a 500-million-row table with no clustering on the unique_key took 2 hours, while a full refresh took 45 minutes. Incremental only wins when the target table has physical ordering that makes the merge lookup cheap — Part 06\'s insert_overwrite strategy exists specifically for the cases where merge stops paying off.',
+            right: 'An incremental merge can cost more than a full refresh. Compare representative runs, scan and rewrite work, target layout, maintenance cost and correctness; physical ordering alone does not guarantee a win.',
           },
           {
             wrong: '"AQE and other automatic optimizations mean manual tuning is obsolete"',
@@ -948,7 +953,7 @@ df.groupBy('store_id').count().orderBy('count', ascending=False).show(10)`}</Cod
           <Output>{`ST001  148,000,000  ← ONE store has 148M of 180M rows (82%)!
 ST002    4,200,000
 ST003    3,800,000
-... (remaining 9 stores share 28M rows)
+... (remaining 7 stores share 24M rows)
 
 ST001 is FreshCart HQ — all online orders route through this store_id.
 The join on store_id puts all 148M ST001 rows in one partition.`}</Output>
@@ -959,8 +964,9 @@ The join on store_id puts all 148M ST001 rows in one partition.`}</Output>
 spark.conf.set('spark.sql.adaptive.skewJoin.enabled', 'true')
 spark.conf.set('spark.sql.adaptive.skewJoin.skewedPartitionFactor', '3')
 spark.conf.set('spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes',
-               str(256 * 1024 * 1024))  # flag partitions > 256 MB as skewed
-# AQE splits the skewed ST001 partition into multiple sub-partitions.`}</CodeBox>
+               str(256 * 1024 * 1024))
+# An eligible partition must exceed both the threshold and factor × median.
+# For a supported skewed join, AQE can split it; inspect the actual plan.`}</CodeBox>
 
           <Output>{`RE-RUN RESULT: Stage 2 = 38 min (was 2.5 hr). 4× better. Still not enough.`}</Output>
 
@@ -972,7 +978,8 @@ spark.conf.set('spark.sql.adaptive.skewJoin.skewedPartitionThresholdInBytes',
 
 FIX: increase shuffle partitions
 spark.conf.set('spark.sql.shuffle.partitions', '800')
-# 800 partitions for 180M rows = 225K rows per partition — 4× more parallelism`}</CodeBox>
+# 800 partitions for 180M rows averages 225K rows each.
+# Available cores, actual key distribution and AQE limit effective parallelism.`}</CodeBox>
 
           <Output>{`RE-RUN RESULT: Stage 3 = 9 min (was 35 min). Stage 2 = 34 min.`}</Output>
 
@@ -1007,6 +1014,8 @@ Stage 2 (join):           6 min  (was 2.5 hours)
 Stage 3 (aggregate):      9 min  (was 35 min)
 Stage 4 (second model):   4 min  (cache hit — was 12 min)
 Total: 22 min (was 4 hours) — 11× faster. SLA now completes at 06:22 ET.
+For this illustration, the original run also had 40 minutes of other
+overhead; final timings assume no additional overhead.
 
 SUMMARY OF FIXES APPLIED:
 1. AQE skew join:          2.5 hr → 38 min  (data skew resolved)
@@ -1026,7 +1035,7 @@ SUMMARY OF FIXES APPLIED:
         {[
           {
             q: 'Q1. What is a shuffle in Spark and why is it expensive?',
-            a: `A shuffle is the redistribution of data across executor partitions. It is required when Spark needs to bring data with the same key together — for groupBy, join, distinct, or orderBy operations. Data that currently lives across 100 executor partitions must be moved so that all rows with the same key end up in the same partition.
+            a: `A shuffle redistributes data across partitions. Grouping, joins, distinct operations and ordering may require it, but a broadcast join or compatible existing distribution can change the plan. Inspect the physical plan instead of assuming every operation shuffles.
 
 The expense has three components. First, disk I/O: shuffle implementations may write intermediate output locally and read it back. The exact disk, memory and spill behavior depends on the engine configuration and runtime.
 
@@ -1036,7 +1045,7 @@ Third, sort overhead: for SortMergeJoin and orderBy, the data must be sorted aft
 
 The practical implication is to compare data movement and runtime rather than count shuffles alone. A supported broadcast join can avoid redistributing the large side but moves the build side. Repartitioning itself is work and does not guarantee a shuffle-free join. Verify the plan and the effect of early filtering.
 
-AQE (Adaptive Query Execution in Spark 3.0+) can reduce shuffle output size by coalescing shuffle partitions — if a 200-partition shuffle results in many near-empty partitions, AQE merges them into fewer, larger partitions, reducing the number of shuffle read tasks.`,
+AQE (Adaptive Query Execution in Spark 3.0+) can coalesce eligible post-shuffle partitions — if many are near-empty, AQE may combine them into fewer read tasks. This does not itself imply fewer shuffle-output bytes.`,
           },
           {
             q: 'Q2. When would you use a broadcast join vs a sort-merge join in Spark?',
@@ -1056,21 +1065,21 @@ In Spark 3.0+ with AQE enabled, Spark can dynamically switch from sort-merge joi
 
 The most common cause in production is a "hot key" — a single value that dominates the dataset. customer_id=0 for guest orders, store_id='ST001' for a flagship store that handles all online orders, or status='placed' for large order volumes that haven't been fulfilled yet.
 
-There are three fixes in order of complexity. The first and cheapest is enabling AQE skew join handling: spark.conf.set('spark.sql.adaptive.skewJoin.enabled', 'true'). AQE detects that one partition is significantly larger than others (based on spark.sql.adaptive.skewJoin.skewedPartitionFactor, default 5×) and automatically splits the skewed partition into multiple sub-partitions, distributing the work. This handles most common skew cases without any code changes.
+One option is AQE skew join handling: spark.conf.set('spark.sql.adaptive.skewJoin.enabled', 'true'). For supported joins, Spark considers both a relative factor and an absolute size threshold. Whether it splits a partition and whether that helps depend on the plan and runtime.
 
-The second fix is salting, used when AQE is insufficient or not available. Append a random integer (0 to N-1) to the join key on the larger side, and explode the smaller side to N copies with each salt value. The single hot key is distributed across N partitions. After the join, the salt column is dropped. This eliminates the skew at the cost of N× more rows on the dimension side.
+Another option is salting: assign a bucket to each large-side row and replicate matching small-side rows for all buckets. This increases dimension rows and may spread work, but physical buckets can collide. Preserve NULL and duplicate-key semantics and verify results.
 
 The third approach is a two-stage aggregation for groupBy skew: perform a partial aggregation using a salted key (reducing data volume), then a final aggregation on the real key. This distributes the initial aggregation work across many partitions before the final merge.
 
-Always diagnose first — check the tasks histogram in the Spark UI to confirm skew before applying fixes.`,
+Diagnose first: compare task inputs, durations, retries and host metrics; a slow task alone does not prove skew.`,
           },
           {
             q: 'Q4. How do dbt incremental models work and when would you use merge vs insert_overwrite?',
-            a: `A dbt incremental model processes only new or changed rows rather than rebuilding the entire table on every run. On the first run, it behaves like a table materialisation — builds the full result. On subsequent runs, it filters the source data using an is_incremental() condition that compares against the current state of the target table, processes only the relevant rows, and merges or appends them.
+            a: `A dbt incremental model processes the source rows selected by its SQL rather than necessarily rebuilding the whole table. The first run builds the target. An is_incremental() filter is written by the model author; without a correct filter, incremental does not automatically mean only changed rows.
 
 The merge strategy generates a MERGE INTO statement (or its equivalent) against the target table. It matches rows by the unique_key column — if a matching row exists in the target, it updates the specified columns; if no match, it inserts the new row. Merge is appropriate when rows can change over time: order status changes (placed → confirmed → delivered), customer attributes being updated, any entity that has mutable state. The merge_update_columns configuration limits which columns are updated on a match, preventing unnecessary writes when only some attributes change.
 
-The insert_overwrite strategy replaces entire partitions rather than operating row by row. It selects rows from the source for the affected partition range, deletes all existing rows in those partitions from the target, and inserts the new rows. This is more efficient than merge when the unit of reprocessing is a whole partition — for example, rebuilding one day's worth of data completely. It is the recommended strategy for BigQuery where partition-level replacements are native and extremely cost-effective. It is appropriate when: the data is time-partitioned, updates affect entire partitions rather than individual rows, and the cost of replacing a partition is lower than merging thousands of row-level changes.
+The insert_overwrite strategy replaces selected partitions rather than operating row by row, using adapter-specific behavior. It can suit complete partition rebuilds, but verify support, empty-partition handling, late changes and actual cost. Incomplete replacement data can remove valid rows.
 
 The practical decision: use merge when rows change individually (entity current state, event stream with late arrivals). Use insert_overwrite when data is naturally partitioned by time and the entire partition can be safely replaced (pre-aggregated daily metrics, hourly snapshots). Use append when rows never change after insertion (immutable event logs, audit records, Bronze CDC events).`,
           },
@@ -1080,11 +1089,11 @@ The practical decision: use merge when rows change individually (entity current 
 
 First, open the Spark UI and check the Stages tab. The goal is to find which stage is taking most of the time. Sort by Duration. If one stage accounts for 80% of the runtime, that is the bottleneck — I focus there first.
 
-Second, click into the bottleneck stage and examine the Tasks tab. The tasks duration histogram is the most informative view. If all tasks have similar duration but are slow, the stage is uniformly bottlenecked — either by I/O (bytes read is very large), network (shuffle read is very large), or memory (spill to disk is nonzero). If one task is 10× slower than others, it is data skew — find the key with the hot value.
+Second, inspect task input size, duration, retries, GC and host metrics. A long tail can reflect data skew, hardware or other causes. Compare the critical path and baselines before selecting a remedy.
 
-Third, diagnose the bottleneck type. If bytes read is very large: the partition filter is not working — check that the WHERE clause uses the partition column directly without functions. If shuffle read is very large: the join or aggregation is moving too much data — consider broadcast for small tables or repartitioning before the join. If spill to disk is nonzero: the partition size exceeds executor memory — either increase executor memory, reduce partition size with more shuffle partitions, or broadcast the smaller join side.
+Third, examine scan pruning and throughput, local versus remote shuffle, spill and memory. None of those metrics alone identifies the cause; compare alternatives with measured runtime, cost and results.
 
-Fourth, check the SQL tab for the physical plan. Exchange operators indicate shuffles. BroadcastHashJoin indicates a correctly optimised small-table join. SortMergeJoin between two large tables is expected but should have minimal estimated rows if filters were applied. If FileScan shows no PushedFilters, filters are not being pushed down to the file reader — apply them on partition columns directly.
+Fourth, inspect the SQL physical plan and runtime statistics. Exchange indicates redistribution, and BroadcastHashJoin identifies a strategy rather than proving it is optimal. PartitionFilters and PushedFilters describe different pruning and reader behaviors.
 
 Fifth, check for architectural issues: is the same source data read multiple times in the pipeline? Is AQE enabled? Are shuffle partitions tuned for the data volume? Is the incremental filter wide enough to catch late arrivals without being so wide it reprocesses too much data? These pipeline-level issues often cause more time than any individual operator.`,
           },
@@ -1110,7 +1119,7 @@ Fifth, check for architectural issues: is the same source data read multiple tim
           },
           {
             q: 'Forcing a broadcast hint on a table without checking its actual materialized size first',
-            a: 'Part 04 and this lesson\'s Error Library both describe the same failure: Spark\'s size estimate can be stale or simply wrong (often because table statistics haven\'t been refreshed), and broadcasting a table that turns out to be 800MB sends that size to every single executor — that\'s how a "small table" optimization becomes a 16GB OOM.',
+            a: 'Spark estimates can be stale. Assess the actual build-side size, expansion and per-executor memory budget, then verify the plan and peak workload rather than treating aggregate copies as one executor allocation.',
           },
           {
             q: 'Leaving spark.sql.shuffle.partitions at its default of 200 regardless of data size',
@@ -1118,7 +1127,7 @@ Fifth, check for architectural issues: is the same source data read multiple tim
           },
           {
             q: 'Treating every dbt model change as safe to ship without checking whether merge vs insert_overwrite still fits the update pattern',
-            a: 'Part 06 is explicit that the wrong incremental strategy for a table\'s actual update pattern is exactly how this lesson\'s Error Library case ends up 2 hours slower than a full refresh — merge against an unclustered 500M-row table has no physical shortcut to lean on, while insert_overwrite would have replaced only the affected date partitions.',
+            a: 'Compare adapter support, actual update patterns, complete replacement partitions, correctness and measured cost. Clustering alone does not guarantee that merge wins, and overwrite can lose records when the replacement input is incomplete.',
           },
           {
             q: 'Reading the same source table twice in one pipeline run because two downstream models both need it',
@@ -1152,7 +1161,7 @@ Fifth, check for architectural issues: is the same source data read multiple tim
           },
           {
             error: `Spark pipeline reads 50 TB when only 500 GB is needed — partition pruning is not working despite a WHERE filter on order_date`,
-            cause: 'The Bronze table was not partitioned by order_date when it was written. The data is stored as flat Parquet files with no directory partitioning. Spark has no partition metadata to prune against — it must read all 50 TB of files and apply the date filter after loading the data into memory. This is schema-on-read partition pruning failure caused by incorrect write-time partitioning.',
+            cause: 'A missing directory partition can prevent partition pruning, but Parquet row-group statistics and other mechanisms may still skip data. Inspect the actual plan, files and bytes before attributing the scan.',
             fix: 'Inspect scan metrics and file-level filtering before choosing a layout. If migration is justified, write a separate versioned destination, validate counts and results, coordinate readers, and keep a rollback plan. Benchmark partitioning or clustering rather than overwriting a production path or assuming every table needs the same layout.',
           },
           {
@@ -1161,7 +1170,7 @@ Fifth, check for architectural issues: is the same source data read multiple tim
             fix: 'Check the target relation, materialization and full-refresh flag: all three affect is_incremental(). Build the base table through the normal approved deployment, then check the next run. An existing empty target needs a null-safe watermark; investigate storage state before any recovery action.',
           },
           {
-            error: `Spark application runs fine locally but fails on cluster with "Container killed on request. Exit code is 137" — container OOM`,
+            error: `Spark application runs fine locally but fails on cluster with "Container killed on request. Exit code is 137"`,
             cause: 'Exit code 137 indicates termination by SIGKILL, which can occur for reasons including a container memory limit; it does not by itself prove OOM or identify which process consumed memory.',
             fix: 'Check the cluster manager termination reason, container and executor logs, and heap, native and Python-process usage. If the evidence shows a memory limit, tune the relevant deployment configuration before launching the application, or reduce workload memory. Verify defaults for the cluster manager and runtime.',
           },
@@ -1199,6 +1208,34 @@ print(f"speedup={before / after:.2f}x")`}</WorkshopCode>
           <p>Use representative input versions and peak-size cases. Compare keyed results, row counts, exact financial totals and NULL handling. Inspect memory/spill, task distribution and end-to-end runtime. A forced broadcast must fit the relevant memory budget on each worker; if growth breaks that assumption, prefer a supported adaptive plan or revise the join strategy.</p>
           <p>Assessment: report cost per validated interval or million accepted records alongside latency. Include maintenance work, retries, requests and data movement; a faster query is not automatically a cheaper data product.</p>
         </WorkshopAnswer>
+        <h3>Practice: inspect the records a bounded watermark misses</h3>
+        <p>This offline example classifies naive timestamps in one assumed timezone against a 30-minute overlap. Exclusion is not successful processing: investigate late records and quarantine invalid timestamps before considering publication.</p>
+        <WorkshopCode language="python" expectedOutput={"selected=['boundary', 'new']\nlate=['older']\ninvalid=['missing', 'malformed']"}>{`from datetime import datetime, timedelta
+
+latest = datetime.fromisoformat("2026-03-01T12:00:00")
+cutoff = latest - timedelta(minutes=30)
+records = [
+    ("boundary", "2026-03-01T11:30:00"),
+    ("new", "2026-03-01T12:01:00"),
+    ("older", "2026-03-01T11:29:59"),
+    ("missing", None),
+    ("malformed", "not-a-timestamp"),
+]
+selected, late, invalid = [], [], []
+for name, raw in records:
+    if raw is None:
+        invalid.append(name)
+    else:
+        try:
+            timestamp = datetime.fromisoformat(raw)
+        except ValueError:
+            invalid.append(name)
+            continue
+        (selected if timestamp >= cutoff else late).append(name)
+print(f"selected={selected}")
+print(f"late={late}")
+print(f"invalid={invalid}")`}</WorkshopCode>
+        <p>In production, normalize timezone-aware timestamps and define the source clock. A timestamp predicate alone cannot identify every missed event if the source itself is incomplete. Compare stable source offsets or a separate arrival ledger, alert on missing or invalid values, and run a controlled backfill. Verify unique keys, ordering, concurrency and adapter behavior before merging.</p>
         <p>Official references: <a href="https://spark.apache.org/docs/latest/sql-performance-tuning.html">Spark SQL performance tuning and AQE</a>, <a href="https://docs.getdbt.com/docs/build/incremental-strategy">dbt incremental strategies</a>, <a href="https://docs.delta.io/latest/optimizations-oss.html">Delta Lake optimizations</a>, <a href="https://www.postgresql.org/docs/current/sql-explain.html">PostgreSQL EXPLAIN</a>, <a href="https://cloud.google.com/bigquery/docs/partitioned-tables">BigQuery partition pruning</a>, and <a href="https://docs.snowflake.com/en/user-guide/ui-query-profile">Snowflake Query Profile</a>.</p>
       </DEWorkshop>
 

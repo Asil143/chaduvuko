@@ -1529,11 +1529,26 @@ does not solve late-data recovery. `npm run validate:de`, `npm run lint` and
 production preview showed the corrected SQL and cache examples. Production
 deployment and live verification of this partial batch remain pending.
 
-Remaining review: reconcile the interview answers, error library, case study,
-and remaining optimization examples with source-specific behavior; the Data
-Engineering quick answer has no other matching registry entry. Assign topic
-dispositions only after
-the full review. The case study is illustrative, not measured production data.
+The follow-up reconciles additional interview answers, error diagnoses and
+optimization advice with the examples, corrects the case-study arithmetic,
+and adds an executable offline late-data classification exercise. The
+[Databricks CLI reference](https://docs.databricks.com/aws/en/dev-tools/cli/reference/jobs-commands)
+documents the positional job ID and default wait and timeout. The command has
+not been executed against Databricks. The Data Engineering quick answer has no
+other matching registry entry. The case study is illustrative, not measured
+production data.
+
+For the follow-up, `npm run validate:de`, the SQLite performance test,
+`npm run lint`, and `npm run build` passed; lint retained three unrelated
+warnings. The local production route displayed the new exercise, positional
+CLI command and corrected case-study totals. These checks do not verify any
+external integrations. Production publication of the follow-up is pending.
+
+Remaining review: finish checking the complete lesson, exercises and references
+and assign all eight topic dispositions with locators and rationales. The new
+exercise demonstrates a fixed overlap in a single assumed timezone; it does
+not implement a production ingestion or reconciliation system. Provider-specific
+integrations and actual learner duration remain unverified.
 
 ## Next
 
