@@ -1434,12 +1434,21 @@ and personal-data clarifications. Vercel reported the production deployment
 ready; the official lesson page showed `sslmode=verify-full` and
 `sslrootcert` in the corrected guidance.
 
-## Lesson 45: Distributed Systems — review in progress
+## Lesson 45: Distributed Systems
 
 Source: [`distributed-systems.tsx`](../../content/data-engineering/distributed-systems.tsx).
-The lesson, workshop, interview answers and Data Engineering quick answer
-have been inspected, but the complete source and every advertised tag have
-not yet received a finished, source-verified disposition.
+The full lesson, workshop, interview answers, Data Engineering quick answer
+and its registry precedence were reviewed.
+
+| Current advertised tag | Disposition | Teaching evidence and limits |
+| --- | --- | --- |
+| Operation-specific CAP behavior | Substantive | Part 02 defines the formal properties and contrasts operations during partitions; the workshop addresses majority and minority behavior. |
+| Linearizable, serializable and eventual consistency | Substantive | Part 03 compares operation, transaction and convergence guarantees without treating them as one universal hierarchy. |
+| Quorum overlap and version reconciliation | Substantive | Part 04 and the executable workshop demonstrate intersection and its limits, including concurrent versions. |
+| Leader/follower and leaderless replication | Substantive | Part 04 explains stale reads, acknowledgement, conflict resolution and quorum assumptions; actual behavior is configuration-specific. |
+| Clock skew versus data skew | Substantive | Parts 06 and 10 distinguish hot join partitions from uncertain timestamps and discuss appropriate ordering scope. |
+| Consensus, partitions and ambiguous writes | Substantive | Part 08 and workshop cover consensus, elections and reconciliation after a timeout; no cluster was exercised. |
+| Distributed joins and Sagas | Substantive | Parts 06 and 09 compare join strategies, salted joins, local transactions and compensation; the offline simulation checks join multiplicity. |
 
 This partial batch corrects quorum and linearizability claims, distinguishes
 PostgreSQL replay timestamps from replica lag, and removes claims that
@@ -1468,14 +1477,28 @@ production preview showed the versioned snapshot, watermark and saga
 corrections. Commit `f92de12` is on `main`; Vercel reported the production
 deployment ready and the official lesson page showed those corrections.
 
-Remaining review: verify all lesson examples and version-specific product
-claims, especially broadcast/shuffle plans, physical partition placement,
-replication conflict handling, official references and every advertised topic.
-Review quick-answer registry precedence and run the complete verification and
-deployment checks before marking this lesson complete.
+Follow-up review corrected remaining misleading claims about LWW and CRDTs,
+physical partition placement, replay, join cost and error diagnosis. The
+offline join simulation checks duplicate keys, unmatched keys and null keys;
+it does not execute Spark. The
+[Spark performance guide](https://spark.apache.org/docs/latest/sql-performance-tuning.html)
+describes join strategies, hints and adaptive execution; the
+[Cassandra architecture guide](https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html)
+describes consistent hashing and timestamp-based reconciliation (the linked
+`latest` documentation identified itself as prerelease at review time).
+The [Kafka 4.0 KRaft guide](https://kafka.apache.org/40/operations/kraft/)
+describes controller metadata quorums. `distributed-systems` appears only in
+the Data Engineering quick-answer registry. The 65-minute estimate is unmeasured.
+No Spark, Cassandra, Kafka, PostgreSQL or cloud integration was run; version-
+specific configuration, behavior under failures and complete correctness of
+all provider examples remain unverified.
+The follow-up passed `npm run validate:de`, `npm run lint`, `npm run build`,
+and `python3 scripts/test-de-distributed-snapshot.py`; lint retained three
+unrelated warnings. Local preview showed the new join exercise. Follow-up
+production deployment and live verification are pending.
 
 ## Next
 
-Finish lesson 45 and continue sequentially. Twelve lessons and 72 tags remain
+Review lesson 46 and continue sequentially. Eleven lessons and 65 tags remain
 without a finished disposition in this ledger. External service integrations
 and advertised reading times remain unverified.

@@ -402,7 +402,8 @@ export default function DistributedSystemsModule() {
 
         <Para>
           A weaker but practically useful guarantee: after you write a value,
-          any subsequent read from your own session will return that value.
+          subsequent reads from your own session reflect that write, subject to
+          the specific session guarantee and intervening updates.
           Other clients may not see it yet. This is the minimum consistency
           guarantee that makes applications feel correct to individual users.
           If you update your profile photo and then immediately view your
@@ -513,7 +514,7 @@ balance = read_wallet_balance(user_id='U1234')
         <Para>
           One node is designated the leader (also called primary or master).
           All writes go to the leader. The leader writes the change to its local
-          log and then replicates to followers (also called replicas or secondaries).
+          log and replicates to followers (also called replicas or secondaries).
           Reads can go to followers — but follower reads may be stale because
           replication has a lag.
         </Para>
@@ -532,15 +533,15 @@ balance = read_wallet_balance(user_id='U1234')
 # Leader receives a write: INSERT INTO orders VALUES (ORD-9999, ...)
 # Leader writes to its WAL (Write-Ahead Log) — offset 10,441
 # Leader acknowledges the write to the application
-# Replication to follower begins asynchronously
+# In asynchronous mode, acknowledgement need not wait for this follower.
 
-# At this exact moment: replication lag = a few milliseconds
+# At this moment the follower may not have replayed the transaction.
 # Application immediately queries a follower for reporting:
 # SELECT COUNT(*) FROM orders WHERE date = TODAY
 
-# If the follower has not yet received offset 10,441:
+# If the follower has not yet replayed the commit containing this order:
 # → COUNT returns a value that does not include ORD-9999
-# → Report is stale by exactly 1 order
+# → The report omits this order; other differences may also exist.
 # → This is normal and expected with asynchronous replication
 
 # How replication lag is measured (PostgreSQL):
@@ -590,13 +591,13 @@ balance = read_wallet_balance(user_id='U1234')
             <strong>Last-write-wins (LWW) is dangerous</strong> — it silently
             discards writes without errors. Two users simultaneously update
             a document. Both see a success confirmation. One update is silently
-            lost. The user whose update lost has no idea. LWW is only safe
-            when: the same user is the only writer to a key (impossible to
-            guarantee in practice), or losing concurrent writes is acceptable
-            (user preference settings, not financial data). CRDTs
-            (Conflict-free Replicated Data Types) are the mathematically
-            correct solution for data structures that must support multi-leader
-            writes — but they are complex to implement and reason about.
+            lost. The user whose update lost may not be informed. Choose LWW
+            only when its loss and timestamp semantics are acceptable for the
+            specific field. A single-writer policy can reduce conflicts if it
+            is actually enforced, but retries and ordering still matter. CRDTs
+            (Conflict-free Replicated Data Types) offer convergent merge rules
+            for particular data types; convergence alone does not enforce every
+            business invariant or prevent an LWW-style loss.
           </Para>
         </HighlightBox>
 
@@ -610,9 +611,10 @@ balance = read_wallet_balance(user_id='U1234')
           fixed-set assumptions below; it does not alone establish correctness.
         </Para>
         <Para>
-          Quorum intersection is a necessary condition for a read and write quorum
-          to overlap in a fixed, static replica set. It assumes compatible versions
-          and the ability to reconcile values. It does not by itself prove
+          The inequality guarantees that every read quorum intersects every
+          write quorum in a fixed, static replica set. It says nothing about
+          whether the intersecting node returns a usable latest version or
+          whether the system can reconcile values. It does not by itself prove
           linearizability, resolve concurrent writes, or handle membership changes.
           The database's protocol and consistency level determine what “most recent”
           means and whether stale values are possible.
@@ -627,18 +629,18 @@ balance = read_wallet_balance(user_id='U1234')
 # → Reconciliation and operation semantics still determine the guarantee
 
 # Quorum intersection means:
-# Write must wait for 3/5 nodes to confirm → slower
-# Read must contact 3/5 nodes and take the most recent value → slower
+# Writes and reads wait for the required acknowledgements or responses.
+# Reconciliation follows the database's version and conflict rules.
 # If 3 nodes are unreachable, writes fail (W = 3 cannot be satisfied)
 
 # Eventual consistency config (R = 1, W = 1):
 # W + R = 2, not > N = 5 → no overlap guaranteed
-# Write goes to 1 node, completes immediately
+# One acknowledgement is required; completion time is not guaranteed.
 # Read gets a response from one replica; latency and staleness are not bounded.
 
 # FreshCart product catalogue (can tolerate slight staleness):
-# N=3, W=1, R=1 → fastest, eventually consistent
-# A product price being 30 seconds stale is acceptable
+# N=3, W=1, R=1 → no guaranteed read/write overlap.
+# A 30-second objective requires separate measurement and enforcement.
 
 # FreshCart order status (must be accurate):
 # N=3, W=2, R=2 → W+R=4 > N=3 → fixed quorums overlap.
@@ -671,8 +673,8 @@ balance = read_wallet_balance(user_id='U1234')
           Every distributed database and every distributed processing engine
           partitions data. Kafka partitions topics. Cassandra and DynamoDB
           shard rows by partition key. Snowflake and BigQuery distribute
-          table data across micro-partitions. Spark distributes DataFrames
-          across executor partitions. Understanding how data is partitioned
+          table data using their own storage mechanisms. Spark distributes
+          DataFrame work across partitions and tasks. Understanding partitioning
           in a given system explains its performance characteristics, its
           failure modes, and its hot spot problems.
         </Para>
@@ -681,7 +683,8 @@ balance = read_wallet_balance(user_id='U1234')
 
         <Para>
           Apply a hash function to the partition key. The hash value, modulo
-          the number of partitions, determines which node holds the record.
+          the number of partitions, determines a logical partition in this
+          simplified example; a separate placement mapping assigns replicas.
           High cardinality can help distribution but does not prevent hot keys
           or guarantee even traffic. A partition key with low
           cardinality (city: only 5 values, or boolean: only 2) creates
@@ -697,7 +700,7 @@ balance = read_wallet_balance(user_id='U1234')
 # Distribution: roughly equal across all 32 nodes ✓
 
 # Bad partition key: payment_method (4 distinct values: card, ach, paypal, wallet)
-# In the US, card payments = 80% of all transactions
+# In this hypothetical workload, card payments are 80% of transactions.
 # hash('card') % 32 = 9 → partition 9 receives at least 80% of example traffic
 # hash('ach') % 32 = 22 → partition 22 receives 15%
 # Nodes 9 is a HOT SHARD — slower, more likely to fail, capacity bottleneck
@@ -725,9 +728,9 @@ balance = read_wallet_balance(user_id='U1234')
           Records are assigned to partitions based on ranges of the partition
           key. Keys from A–M go to partition 1, N–Z go to partition 2.
           Dates from January to June go to partition 1, July to December to
-          partition 2. Range partitioning enables efficient range scans —
-          a query for all orders in March only needs to scan the March
-          partition, not the entire table.
+          partition 2. A March filter can prune partition 2, but still scans
+          the relevant portion of partition 1. Actual pruning depends on the
+          engine, predicate and physical layout.
         </Para>
 
         <Para>
@@ -801,12 +804,12 @@ balance = read_wallet_balance(user_id='U1234')
 # Both DataFrames are repartitioned by customer_id
 # Tasks scan input partitions; executor count need not equal partition count.
 # For every row, it computes hash(customer_id) % 50 → target partition
-# It SENDS that row over the network to the target executor
+# Shuffle blocks can be fetched locally or over the network.
 # Same for customers
 
 # Network traffic during shuffle:
-# orders:    100M rows × 500 bytes avg = 50 GB sent across the network
-# customers: 10M rows × 200 bytes avg = 2 GB sent across the network
+# orders:    100M rows × 500 bytes avg = 50 GB input
+# customers: 10M rows × 200 bytes avg = 2 GB input
 # Total: ~52 GB of uncompressed input, NOT measured network traffic.
 
 # Phase 2 — LOCAL JOIN (fast):
@@ -815,7 +818,7 @@ balance = read_wallet_balance(user_id='U1234')
 
 # Why shuffle joins kill performance:
 # 1. Serialization, transfer and spill costs depend on the cluster and plan.
-# 2. All executors must finish Phase 1 before Phase 2 can begin (barrier sync)
+# 2. Shuffle-map outputs must be available to dependent reduce tasks.
 # 3. If one executor is slow (straggler), everything waits
 # 4. If one customer_id is very common (data skew), one executor gets overloaded
 
@@ -1054,7 +1057,7 @@ def write_order_count(date: str, count: int, source_version: int):
             {
               '0': 'Byzantine failure',
               '1': 'A node behaves incorrectly — returns wrong data, corrupts writes, sends conflicting messages to different nodes.',
-              '2': 'Byzantine fault-tolerant consensus (rare in data engineering — assumes nodes fail cleanly, not maliciously).',
+              '2': 'Byzantine fault-tolerant protocols are designed for a stated number of arbitrary faults; ordinary crash-fault consensus does not provide that protection.',
             },
             {
               '0': 'Gray failure',
@@ -1106,7 +1109,7 @@ def write_order_count(date: str, count: int, source_version: int):
               '2': 'ZAB (ZooKeeper Atomic Broadcast) — similar to Paxos',
             },
             {
-              '0': 'etcd (Airflow, Kubernetes)',
+              '0': 'etcd (Kubernetes)',
               '1': 'Kubernetes uses etcd as its backing store for cluster data. Airflow scheduler coordination uses its metadata database; consult the deployed version for details.',
               '2': 'Raft',
             },
@@ -1202,7 +1205,7 @@ def write_order_count(date: str, count: int, source_version: int):
 # Deducts item quantities from restaurant inventory
 # SUCCESS → publishes: inventory.reserved  (order_id)
 # FAILURE → publishes: inventory.failed    (order_id, reason)
-#           → Compensating transaction: publish payment.refund.requested
+#           → Payment Service handles the failure and requests a refund.
 
 # Step 4 — Order Service
 # Listens for: inventory.reserved
@@ -1335,7 +1338,7 @@ def write_order_count(date: str, count: int, source_version: int):
           },
           {
             wrong: '"A JOIN is a JOIN — distributed engines just run it faster because they have more machines"',
-            right: 'Part 06 is explicit that a distributed join usually requires a shuffle — an all-to-all network transfer to co-locate matching rows — which is the single most expensive operation in distributed processing. More machines can make a shuffle join faster, but a broadcast join (avoiding the shuffle entirely) is usually a bigger win than more hardware.',
+            right: 'Part 06 compares shuffle and broadcast plans. Neither strategy is automatically fastest: inspect the physical plan, data movement, skew, memory use and measured workload.',
           },
           {
             wrong: '"If two events have timestamps, you can always trust their order"',
@@ -1383,7 +1386,8 @@ def write_order_count(date: str, count: int, source_version: int):
             querying the leader directly. You push back — the leader is handling
             production write traffic and adding read queries to it risks
             impacting payment processing latency. Instead you identify why
-            the follower is lagging:             a long-running analytical query is conflicting with recovery.
+            the follower is lagging: a long-running analytical query is
+            conflicting with recovery.
             You coordinate the approved cancellation or configuration change,
             then verify replay progress and downstream freshness.
             Understanding leader-follower replication and replication lag is
@@ -1437,7 +1441,7 @@ For time-sensitive reads, consider the leader's capacity and transaction isolati
 
 I'd confirm by checking key frequencies, partition sizes and the physical plan. For suitable joins, salting assigns each large-side row a bucket and replicates matching rows from the other side across buckets; independently randomizing both sides loses matches. Verify join multiplicity and measured performance.
 
-Before reaching for salting, though, I'd check whether one side of the join is small enough to broadcast instead — a broadcast join eliminates the shuffle entirely and is usually a bigger win than fixing skew in a shuffle join. I'd also check whether staging's dataset was simply too small to expose the skew that only appears at production's data volume — a common reason bugs like this don't surface until production.`,
+Before reaching for salting, I'd check whether a supported broadcast join is feasible, and compare the actual plan and resource use. I'd also check whether staging's dataset was too small or unrepresentative to expose the production skew.`,
           },
           {
             q: 'Q4. What is the difference between checkpointing and idempotency, and why do you need both for exactly-once processing?',
@@ -1491,8 +1495,8 @@ Sagas expose intermediate states and require reliable event publication, duplica
             a: 'A low-cardinality or heavily skewed key can create a hot partition; an increasing timestamp can do so with range partitioning. Check the actual partition scheme and workload distribution.',
           },
           {
-            q: 'Reaching for salting before checking whether a broadcast join would eliminate the shuffle entirely',
-            a: 'Part 06 and this lesson\'s Try This after the salting example both point out that broadcast joins are the first thing to check for skew symptoms if one side of the join is small — salting is a large-to-large-join fix, and applying it when a broadcast would work is unnecessary complexity.',
+            q: 'Reaching for salting before checking the join plan and broadcast feasibility',
+            a: 'Part 06 compares broadcast and salting. Check whether the join type and small-side size permit broadcasting, then benchmark alternatives and verify the output multiplicity.',
           },
           {
             q: 'Trusting wall-clock timestamps from different machines to establish a strict order of events',
@@ -1519,8 +1523,8 @@ Sagas expose intermediate states and require reliable event publication, duplica
         {[
           {
             error: `A downstream reporting query returns a count that's off by a handful of rows compared to the source system, but only sometimes — the discrepancy is not reproducible on re-run`,
-            cause: 'The report reads from a database follower, and the query happened to run in the small window between a write landing on the leader and that write replicating to the follower. This is normal asynchronous replication lag, not corruption — per Part 04, the follower is momentarily behind, not wrong.',
-            fix: 'For reports where this discrepancy is unacceptable, route the query to the leader instead of a follower. For reports where it is tolerable, document the expected staleness window and stop treating small, transient discrepancies as bugs — they are the expected behaviour of asynchronous replication.',
+            cause: 'Replica lag is one possible cause. Different snapshots, filters, late data or failed ingestion can also explain mismatched counts; compare the same source boundary and record the replica replay position.',
+            fix: 'Establish the required freshness and consistent comparison point. If appropriate, consider a leader read subject to capacity and isolation; investigate lag or other causes rather than assuming a time bound or ignoring unexplained discrepancies.',
           },
           {
             error: `A Spark job's total runtime is dominated by a single task that runs 10x longer than every other task in the same stage, visible in the Spark UI's event timeline as one long bar after all others have finished`,
@@ -1591,7 +1595,38 @@ print(f"W2_R2_always_overlap={all(bool(w & r) for w in pairs for r in pairs)}")`
           <p>A majority protocol normally requires the two-node side to establish the required leadership/term conditions; the isolated node cannot safely commit independently. A timed-out client must handle an uncertain outcome through a stable operation key and read/reconciliation policy. Do not assume failure of the response means failure of the write.</p>
           <p>For data processing, inspect skew and spill as performance signals. Disk spill is an ordinary execution mechanism; it should not silently corrupt correct aggregations. Investigate logic, nondeterministic operations or actual engine defects when results disagree.</p>
         </WorkshopAnswer>
-        <p>References: <a href="https://raft.github.io/">Raft consensus resources</a>, <a href="https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html">Spark Structured Streaming</a>, <a href="https://www.postgresql.org/docs/18/warm-standby.html">PostgreSQL standby replication</a>, <a href="https://www.postgresql.org/docs/18/sql-insert.html">PostgreSQL INSERT and conflict handling</a>, and <a href="/learn/data-engineering/idempotency-atomicity">ambiguous commit recovery</a>.</p>
+        <h3>Practice: preserve join results when salting</h3>
+        <p>This offline Python simulation checks a left join with duplicate dimension keys, an unmatched key and null keys. It tests result multiplicity, not Spark execution or performance.</p>
+        <WorkshopCode language="python" expectedOutput={"same_rows=True\njoined_rows=6"}>{`from collections import Counter
+
+orders = [(1, "hot"), (2, "hot"), (3, None), (4, "missing")]
+stores = [("hot", "north"), ("hot", "south"), (None, "null-store")]
+bucket_count = 3
+
+def left_join(salted):
+    results = []
+    for order_id, key in orders:
+        bucket = order_id % bucket_count
+        matches = [
+            label for store_key, store_bucket, label in salted
+            if key is not None and key == store_key and bucket == store_bucket
+        ]
+        results.extend((order_id, label) for label in (matches or [None]))
+    return Counter(results)
+
+baseline = Counter(
+    (order_id, label)
+    for order_id, key in orders
+    for label in ([label for store_key, label in stores
+                   if key is not None and key == store_key] or [None])
+)
+replicated = [(key, bucket, label) for key, label in stores
+              for bucket in range(bucket_count)]
+salted_result = left_join(replicated)
+print(f"same_rows={salted_result == baseline}")
+print(f"joined_rows={sum(salted_result.values())}")`}</WorkshopCode>
+        <p>Replicating the dimension into each bucket retains both matching rows; independently assigning a random bucket to each side can lose matches. Check the actual Spark plan, null semantics and duplicate-key behavior before deployment.</p>
+        <p>References: <a href="https://raft.github.io/">Raft consensus resources</a>, <a href="https://spark.apache.org/docs/latest/sql-performance-tuning.html">Spark join tuning</a>, <a href="https://cassandra.apache.org/doc/latest/cassandra/architecture/dynamo.html">Cassandra replication and placement</a>, <a href="https://spark.apache.org/docs/latest/streaming/apis-on-dataframes-and-datasets.html">Spark Structured Streaming</a>, <a href="https://www.postgresql.org/docs/18/warm-standby.html">PostgreSQL standby replication</a>, <a href="https://www.postgresql.org/docs/18/sql-insert.html">PostgreSQL INSERT and conflict handling</a>, and <a href="/learn/data-engineering/idempotency-atomicity">ambiguous commit recovery</a>.</p>
       </DEWorkshop>
 
       <KeyTakeaways items={[
@@ -1599,13 +1634,13 @@ print(f"W2_R2_always_overlap={all(bool(w & r) for w in pairs for r in pairs)}")`
         'CAP guarantees are operation-specific. Define replicas, read/write settings, failure state, and response semantics before labeling a system CP or AP.',
         'Linearizability, serializable transactions and session guarantees address different scopes; they do not form one universal hierarchy. Eventual convergence has no inherent time bound. Choose requirements for each workload.',
         'Leader-follower replication routes all writes to one leader and replicates to followers. Reads from followers may be stale — replication lag is normal. High lag means the follower is struggling. Route time-critical reads to the leader.',
-        'Multi-leader replication allows writes from multiple nodes but creates write conflicts. Last-write-wins silently discards data. Conflict-free resolution requires CRDTs or application-level merge logic.',
+        'Multi-leader replication can create conflicts. Last-write-wins can discard a concurrent update; assess whether the configured merge semantics preserve the business invariants.',
         'For fixed replica sets, W + R > N gives quorum intersection. Correctness also depends on version reconciliation, concurrent writes and failure handling; intersection alone does not prove linearizability.',
         'Wall-clock skew and partition data skew are separate failure classes. Use transaction IDs, log offsets, logical clocks or watermarks only for the ordering guarantee they actually provide.',
         'Hash partitioning can still have hot keys or uneven traffic. Range partitioning can enable pruning and can concentrate writes on an increasing key; measure the deployed system.',
         'Shuffle and broadcast joins move data differently. Inspect the physical plan, network, memory and skew; apply salting only when it preserves join results and improves the measured workload.',
         'Checkpointing supports recovery of state and progress. Depending on the source, sink and commit protocol, replay can repeat work; end-to-end effects require compatible transactional or idempotent behavior.',
-        'Consensus protocols (Raft, Paxos) are used internally by Kafka KRaft, ZooKeeper, etcd, and CockroachDB to elect leaders and commit changes across replicas. A consensus round-trip is the source of the brief unavailability during leader elections.',
+        'Consensus protocols coordinate replicated decisions in systems such as Kafka KRaft, etcd and CockroachDB; ZooKeeper uses Zab. Leader election can delay operations, depending on the protocol and failure.',
         'The Saga pattern handles distributed transactions across multiple services without two-phase commit. Each step is a local transaction. Failures trigger compensating transactions in reverse order. Every step and compensation must be idempotent because events can be delivered more than once.',
       ]} />
 
