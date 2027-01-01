@@ -1465,8 +1465,8 @@ storage or a distributed cluster.
 Validation for this partial batch: `npm run validate:de`, `npm run lint`, and
 `npm run build` passed; lint retained three unrelated warnings. The local
 production preview showed the versioned snapshot, watermark and saga
-corrections. Production deployment and live verification for this batch
-remain to be checked.
+corrections. Commit `f92de12` is on `main`; Vercel reported the production
+deployment ready and the official lesson page showed those corrections.
 
 Remaining review: verify all lesson examples and version-specific product
 claims, especially broadcast/shuffle plans, physical partition placement,
