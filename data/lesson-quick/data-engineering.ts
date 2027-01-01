@@ -1305,10 +1305,10 @@ daily = orders.join(broadcast(stores), "store_id").groupBy("city").sum("total_am
       static: true,
     },
     check: {
-      question: 'Which join strategy avoids shuffling a huge table?',
+      question: 'Which strategy can avoid shuffling the large side when the join and memory budget permit it?',
       options: ['Sort-merge join', 'Broadcast join of the small table', 'Cartesian join', 'A full outer join'],
       answer: 1,
-      explanation: 'Sending the small table to every executor lets each join its local part of the big table, with no shuffle.',
+      explanation: 'A supported broadcast join can avoid repartitioning the large side for that join, but broadcasting moves data and other stages may still shuffle. Verify the plan and memory.',
     },
   },
 

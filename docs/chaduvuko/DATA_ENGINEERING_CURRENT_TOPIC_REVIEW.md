@@ -1494,11 +1494,49 @@ specific configuration, behavior under failures and complete correctness of
 all provider examples remain unverified.
 The follow-up passed `npm run validate:de`, `npm run lint`, `npm run build`,
 and `python3 scripts/test-de-distributed-snapshot.py`; lint retained three
-unrelated warnings. Local preview showed the new join exercise. Follow-up
-production deployment and live verification are pending.
+unrelated warnings. Local preview showed the new join exercise. Vercel
+reported commit `dc1356c` ready and the official lesson displayed the exercise.
+
+## Lesson 46: Performance Tuning — review in progress
+
+Source: [`performance-tuning.tsx`](../../content/data-engineering/performance-tuning.tsx).
+The lesson, workshop and quick answer were inspected, but all eight advertised
+topics have not yet been assigned finished dispositions. This partial batch
+corrects claims about Spark action/job counts, shuffles, pruning, broadcast
+memory and diagnostics. The salted join uses separate key and salt columns.
+The cache example now executes both consumers before releasing the cache.
+
+The dbt examples now distinguish append-offset assumptions, null-safe
+watermarks, complete partition replacement and adapter-specific semantics;
+they still require validated source contracts, late-data recovery and concurrent
+writer coordination. The SQL comparison preserves NULL-key semantics, and
+the Delta maintenance example uses a dry run with explicit retention review.
+The [dbt incremental guide](https://docs.getdbt.com/docs/build/incremental-models)
+and [strategy reference](https://docs.getdbt.com/docs/build/incremental-strategy)
+describe filtering and adapter support; the
+[Delta utility documentation](https://docs.delta.io/latest/delta-utility.html)
+describes VACUUM retention and concurrent-reader risks. The
+[Spark cache API](https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.cache.html)
+documents its storage level.
+
+`python3 scripts/test-de-performance-watermark.py` adapts the extracted
+watermark predicate to SQLite and checks empty targets, inclusive boundaries,
+and exclusion of older or null timestamps; it also compares the extracted SQL
+queries with duplicate groups and NULL keys. This does not execute dbt,
+PostgreSQL, Spark, Delta Lake or a cloud warehouse, and the bounded watermark
+does not solve late-data recovery. `npm run validate:de`, `npm run lint` and
+`npm run build` passed; lint retained three unrelated warnings. The local
+production preview showed the corrected SQL and cache examples. Production
+deployment and live verification of this partial batch remain pending.
+
+Remaining review: reconcile the interview answers, error library, case study,
+and remaining optimization examples with source-specific behavior; the Data
+Engineering quick answer has no other matching registry entry. Assign topic
+dispositions only after
+the full review. The case study is illustrative, not measured production data.
 
 ## Next
 
-Review lesson 46 and continue sequentially. Eleven lessons and 65 tags remain
+Finish lesson 46 and continue sequentially. Eleven lessons and 65 tags remain
 without a finished disposition in this ledger. External service integrations
 and advertised reading times remain unverified.
